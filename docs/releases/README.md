@@ -35,14 +35,15 @@
 
 Beta 版本号采用 `X.Y.Z-beta.N`。发布命令将其标记为 GitHub 预发行版，并更新 `beta` 标签下的 `beta.json` 和 `beta-windows.json`。已开启「接收 Beta 测试版更新」的 macOS 和 Windows 客户端会检查 Beta 和稳定版并选择较新的可用版本。Gitee 镜像同步稳定版。
 
-GitHub Release 公开后，`.github/workflows/mirror-gitee.yml` 使用仓库 Secret `GITEE_RELEASE_TOKEN` 同步 `zeng_sc/zmark-releases`。工作流只下载镜像缺失的文件，并行上传 macOS ZIP 和 Windows 安装包，经 Gitee API 确认两份安装包到齐后再上传两份签名更新清单。上传日志记录每次尝试的耗时，持续低速时会提前重试。DMG 与 Linux 包由 GitHub 提供。发布记录须分别写明 source commit、CI run、各测试结果、GitHub 资产条目和 Gitee 镜像结果。Windows/Linux 桌面体验需在对应平台实机验收。
+DMG 与 Linux 包由 GitHub 提供。发布记录须分别写明 source commit、CI run、各测试结果、GitHub 资产条目和 Gitee 镜像结果。Windows/Linux 桌面体验需在对应平台实机验收。
 
-### Gitee 镜像提速计划（待实施）
+### Gitee 镜像发布规范
 
-`v0.2.17` 从 GitHub 正式版公开到确认 Gitee 四项资产齐全约 21 分钟。Actions 从 GitHub 取齐文件到开始上传约 3 秒，Windows 安装包上传耗时 4 分 40 秒，macOS ZIP 首次上传在 15 分钟后超时。取消远端任务后，本机补传同一份 ZIP 耗时 15 秒，两份清单各约 1 秒。现有日志只能确认请求超时，仍需区分文件传输慢和 Gitee 响应慢。[Actions 日志](https://github.com/2716190547/zmark/actions/runs/46365723768) · [Gitee 正式版](https://gitee.com/zeng_sc/zmark-releases/releases/tag/v0.2.17)
+从下一次稳定版起，由发布机优先同步 `zeng_sc/zmark-releases`，GitHub Actions 负责补传缺失文件。
 
-1. **发布机优先同步。** 稳定版在 GitHub 公开且资产核对通过后，由 `scripts/release.sh` 在清理临时目录前复用本地的 macOS ZIP、Windows 安装包、`latest.json` 和 `latest-windows.json`。先通过 Gitee API 确认两个安装包齐全，再上传两份原始签名清单。同步结束后核对 Gitee 最新版的标签和四项资产。
-2. **Actions 负责补偿。** 当发布机缺少 Gitee 凭据或上传失败时，由延迟补偿、定时任务或手动触发补传缺失文件。协调本机与 Actions 的上传时段，避免同时写入同一版本。上传失败后先查 API，确认文件仍缺失再重试。GitHub 发布结果与 Gitee 同步结果分别记录。
-3. **按文件记录上传指标。** 记录上传字节数、平均上传速率、首字节响应时间、总耗时和重试原因。用下一次稳定版的结果校准何时重试，分别观察传输停滞与等待服务端响应。两份清单继续在安装包齐全后上传。
+1. **发布机接手。** GitHub 正式版公开且资产核对通过后，等 `.github/workflows/mirror-gitee.yml` 的发布触发任务出现。发布机具备上传条件时，若同一版本的任务正在排队或运行，先取消并确认它已结束，再开始本机上传。若任务已完成，先用 Gitee API 核对现有资产。
+2. **只上传缺失资产。** 优先使用发布机上已有的 GitHub 发布原件。如果发布脚本的临时目录已清理，确认 GitHub 最新稳定版就是本次发布的版本后，可在发布机凭 `GITEE_TOKEN` 运行 `python3 -u .github/scripts/mirror-gitee.py`，由脚本下载并补传缺失文件。先通过 Gitee API 确认 macOS ZIP 和 Windows 安装包齐全，再上传原始的 `latest.json` 和 `latest-windows.json`。请求报错后先查 API，确认文件仍缺失再重试。
+3. **由 Actions 补传。** 发布机缺少凭据时，交给发布触发的镜像任务。若本机中断或上传失败，等本机上传结束后再手动触发工作流补传，定时任务也会补齐缺失文件。工作流使用仓库 Secret `GITEE_RELEASE_TOKEN`。
+4. **核对并记录耗时。** 以 Gitee 最新版 API 返回正式版标签和四项资产齐全为同步完成。记录从 GitHub 公开到镜像齐全的总耗时、两个安装包各自的上传耗时和重试原因。排查慢上传时同时记录上传字节数、平均上传速率和首字节响应时间，以区分传输停滞与等待响应。GitHub 发布结果与 Gitee 同步结果分别记录。
 
-验收时记录从 GitHub 公开到 Gitee 四项资产齐全的总耗时，以及两个安装包各自的上传耗时。核对四项资产齐全、补偿只处理缺失文件，并验证在发布机中断或缺少凭据时可恢复同步。本机 15 秒是单次 macOS ZIP 的实测值，Windows 和整条链路的提速幅度待下一次稳定版验证。
+`v0.2.17` 从 GitHub 正式版公开到确认 Gitee 四项资产齐全约 21 分钟。Actions 从开始下载到开始上传约 3 秒，Windows 安装包上传耗时 4 分 40 秒，macOS ZIP 首次上传在 15 分钟后超时。取消远端任务后，本机补传同一份 ZIP 耗时 15 秒，两份清单各约 1 秒。下一次稳定版会记录两个安装包的本机耗时和整条链路耗时。[Actions 日志](https://github.com/2716190547/zmark/actions/runs/46365723768) · [Gitee 正式版](https://gitee.com/zeng_sc/zmark-releases/releases/tag/v0.2.17)

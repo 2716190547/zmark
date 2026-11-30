@@ -60,6 +60,8 @@ GPUI 0.2 的窗口装饰、拖拽与灯箱变换限制已记录在 `docs/adr/002
 
 ## 构建与交付
 
+- 稳定版发布时，由发布机优先同步 Gitee，Actions 补传缺失资产。以 Gitee 最新版 API 确认两个安装包和两份签名更新清单齐全为同步完成。按 [发布指南](docs/releases/README.md#gitee-镜像发布规范) 交接上传任务并记录耗时。
+
 - 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
 - 构建失败不要报告完成。
 - 报告改动文件、实际执行的检查和结果。已提交时附 commit hash，已运行 `cargo test --workspace` 时列出 passed/failed 数量。
