@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-4B5563?style=flat-square)](#下载与安装)
 [![Languages](https://img.shields.io/badge/i18n-10%20%E7%A7%8D%E8%AF%AD%E8%A8%80-10B981?style=flat-square)](#核心特性)
 
-[简体中文](README.zh-CN.md) · [English](README.md) · [下载安装包](https://github.com/2716190547/zmark/releases/tag/v0.2.16) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
+[简体中文](README.zh-CN.md) · [English](README.md) · [下载安装包](https://github.com/2716190547/zmark/releases/latest) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
 
 </div>
 
@@ -93,9 +93,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.16`** · [版本更新说明](docs/releases/v0.2.16.md)
-
-**Beta `v0.2.17-beta.1`** 提供界面缩放、Windows 标题栏改进及可选 Beta 更新。[更新说明](docs/releases/v0.2.17-beta.1.md) · [测试版下载](https://github.com/2716190547/zmark/releases/tag/v0.2.17-beta.1)
+**稳定版 `v0.2.17`** 提供界面缩放、Windows 标题栏改进及可选 Beta 更新。[版本更新说明](docs/releases/v0.2.17.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 

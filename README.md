@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-4B5563?style=flat-square)](#download-and-install)
 [![Languages](https://img.shields.io/badge/i18n-10%20Locales-10B981?style=flat-square)](#highlights)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Download Installers](https://github.com/2716190547/zmark/releases/tag/v0.2.16) · [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub Repo](https://github.com/2716190547/zmark)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Download Installers](https://github.com/2716190547/zmark/releases/latest) · [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub Repo](https://github.com/2716190547/zmark)
 
 </div>
 
@@ -93,9 +93,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.16`** · [Release Notes](docs/releases/v0.2.16.md)
-
-**Beta `v0.2.17-beta.1`** adds interface zoom, Windows title bar improvements, and opt-in Beta updates. [Release Notes](docs/releases/v0.2.17-beta.1.md) · [Beta Downloads](https://github.com/2716190547/zmark/releases/tag/v0.2.17-beta.1)
+**Stable release `v0.2.17`** adds interface zoom, Windows title bar improvements, and opt-in Beta updates. [Release Notes](docs/releases/v0.2.17.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
