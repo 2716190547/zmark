@@ -1,6 +1,9 @@
 use gpui::prelude::*;
 use gpui::*;
-use gpui_component::{Disableable as _, Icon, Sizable as _, button::Button};
+use gpui_component::{
+    Disableable as _, Icon, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+};
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_component::select::{Select, SelectEvent, SelectState};
@@ -839,30 +842,58 @@ impl Render for SettingsWindowView {
 
         let ui_zoom = self.preferences.ui_zoom;
         let settings = cx.weak_entity();
+        let zoom_button_style = ButtonCustomVariant::new(cx)
+            .foreground(theme.text_primary)
+            .hover(theme.control_hover_bg())
+            .active(theme.control_hover_bg());
+        let zoom_button_radius = crate::views::ui_px(tk::RADIUS_INNER, window);
         let zoom_controls = render_setting_row(
             strings.ui_zoom,
             None,
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
+            render_control_track(&theme)
                 .children([
-                    ("zoom_out", Some("icons/minus.svg"), strings.lightbox_zoom_out, ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP)),
+                    (
+                        "zoom_out",
+                        Some("icons/minus.svg"),
+                        strings.lightbox_zoom_out,
+                        ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP),
+                    ),
                     ("zoom_reset", None, strings.lightbox_reset, Preferences::UI_ZOOM_DEFAULT),
-                    ("zoom_in", Some("icons/plus.svg"), strings.lightbox_zoom_in, ui_zoom + Preferences::UI_ZOOM_STEP),
+                    (
+                        "zoom_in",
+                        Some("icons/plus.svg"),
+                        strings.lightbox_zoom_in,
+                        ui_zoom + Preferences::UI_ZOOM_STEP,
+                    ),
                 ].map(|(id, icon, tooltip, value)| {
                     let settings = settings.clone();
+                    let disabled = Preferences::sanitize_ui_zoom(value) == ui_zoom;
                     let button = Button::new(id)
-                        .small()
+                        .custom(zoom_button_style)
+                        .xsmall()
+                        .rounded(zoom_button_radius)
+                        .h_full()
+                        .px_0()
+                        .text_color(if disabled && icon.is_some() {
+                            theme.text_muted
+                        } else {
+                            theme.text_primary
+                        })
                         .tooltip(tooltip)
-                        .disabled(Preferences::sanitize_ui_zoom(value) == ui_zoom)
+                        .disabled(disabled)
                         .on_click(move |_, _, cx| {
                             let _ = settings.update(cx, |view, cx| view.set_ui_zoom(value, cx));
                         });
                     if let Some(path) = icon {
-                        button.icon(Icon::default().path(path))
+                        button
+                            .w(ui_rem(tk::CONTROL_H))
+                            .accessibility_label(tooltip)
+                            .icon(Icon::default().path(path))
                     } else {
-                        button.w(ui_rem(56.)).label(format!("{ui_zoom}%"))
+                        button
+                            .w(ui_rem(tk::CONTROL_H * 2.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .label(format!("{ui_zoom}%"))
                     }
                 })),
             &theme,
@@ -1350,11 +1381,22 @@ where
         .child(label.into())
 }
 
+fn render_control_track(theme: &ThemeColors) -> Div {
+    div()
+        .h(ui_rem(tk::CONTROL_H))
+        .p(ui_rem(tk::TRACK_INSET))
+        .rounded(ui_rem(tk::RADIUS))
+        .bg(theme.control_bg())
+        .flex()
+        .gap(ui_rem(tk::TRACK_INSET))
+}
+
 /// Segmented control track. Children are [`render_segment`]s; `active` is the index of
 /// the selected one among `count` equal options (none when the value matches no option).
 /// The selected thumb is a `SlideThumb` that eases between options.
 fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme: &ThemeColors) -> Div {
-    div()
+    render_control_track(theme)
+        .w_full()
         .relative()
         .max_w_full()
         .when_some(active, |track, index| {
@@ -1373,13 +1415,6 @@ fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme
                 .gap(tk::TRACK_INSET),
             )
         })
-        .w_full()
-        .h(ui_rem(tk::CONTROL_H))
-        .p(ui_rem(tk::TRACK_INSET))
-        .rounded(ui_rem(tk::RADIUS))
-        .bg(theme.control_bg())
-        .flex()
-        .gap(ui_rem(tk::TRACK_INSET))
 }
 
 /// One option of a segmented control. The selected thumb is a raised fill
@@ -1731,7 +1766,6 @@ fn render_appearance_tab(
         .flex()
         .flex_col()
         .gap(ui_rem(tk::SECTION_GAP))
-        .child(zoom_controls)
         .child(render_section(
             None,
             div()
@@ -1753,6 +1787,11 @@ fn render_appearance_tab(
                     current_mode == ThemeMode::Dark, theme,
                     move |_, window, cx| m3(ThemeMode::Dark, window, cx),
                 )),
+            theme,
+        ))
+        .child(render_setting_group(
+            None,
+            vec![zoom_controls.into_any_element()],
             theme,
         ))
         .child(
