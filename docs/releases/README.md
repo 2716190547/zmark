@@ -13,26 +13,24 @@
 
 ## 验证与推送
 
-本机体验迭代按用户约定不运行测试，直接构建安装。准备推送构建更新时，对最终候选执行：
+本机体验迭代按用户约定直接构建安装。准备推送构建更新时，完成自行审查、提交最终候选，并运行一次完整门禁。
 
 ```sh
-scripts/full_gate.sh --bundle
-bash scripts/test_release_assets.sh
+./scripts/full_gate.sh
 ```
 
-门禁覆盖 workspace 测试、串行的 Phase H/I 六目标、rename 检查及 macOS bundle。完成自行审查后提交并推送至 `dev`（按用户指令同步合入 `master`），GitHub Actions `build-desktop` 生成三个平台的产物。
+门禁覆盖 workspace 测试、串行的 Phase H/I 六目标及 rename 检查。需要本机验收包时可加 `--bundle`。脚本通过后记录当前提交，供同一工作区的发布命令复用。门禁通过后推送至 `dev`（按用户指令同步合入 `master`）。GitHub Actions `build-desktop` 生成一份覆盖三个平台的第三方许可证声明，原生文件系统检查和打包分别运行并各自缓存，所有任务通过后该 run 才可用于发布。
 
 ## 公开发行
 
-仅使用同一次成功 CI、同一 source commit 的产物。将 Actions 产物下载到 `target/` 下的独立目录后直接传入脚本（**无需额外下载 `.sha256` 校验文件或回下载产物核对 SHA-256**；macOS 也可在同 source commit 下由 `release.sh` 直接调用 `./scripts/bundle_macos.sh` 打包），执行：
+在该提交的工作区运行发布命令，传入成功的 `build-desktop` run ID。
 
 ```sh
-ZMARK_MACOS_ZIP=/absolute/path/ZMark-<version>-macos.zip \
-ZMARK_WINDOWS_SETUP=/absolute/path/ZMark-<version>-setup.exe \
-ZMARK_LINUX_ASSETS_DIR=/absolute/path/linux-artifacts \
-./scripts/release.sh <version>
+./scripts/release.sh <version> <build-desktop-run-id>
 ```
 
-默认发布到 `2716190547/zmark`；`ZMARK_RELEASES_REPO` 仅在 0.2.13 过渡发布时临时指向归档前的旧仓库。发布脚本会再次运行测试门禁，核验 macOS 签名和版本，创建 DMG、仅基于本地待上传产物计算 SHA-256 并签名 macOS/Windows 更新清单（供应用内自动更新验签使用），随后直接创建公开发行并用 GitHub API 核对资产条目完整即可，**不再回下载草稿或公开下载产物二次比对 SHA-256**。发布说明默认读取 `docs/releases/v<version>.md`；可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
+脚本核对 CI 提交和本地 `HEAD`，自动下载三平台产物并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验，DMG 由 CI 打包和校验。脚本直接使用 CI 生成的 DMG、Linux 软件包及其公开校验文件，在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
 
-Gitee 镜像由本仓库 `.github/workflows/mirror-gitee.yml` 在 Release 发布后同步，需要仓库 Secret `GITEE_RELEASE_TOKEN`；镜像仓库保留 `zeng_sc/zmark-releases` 原名，因为已安装客户端的国内备用地址写死了它。镜像保证同步 macOS ZIP、Windows 安装程序和两份签名更新清单，DMG 与 Linux 包以 GitHub 为准。镜像上传使用 runner 预装的 curl；**无需回下载核对已上传或既有资产的 SHA-256**。GitHub 发布成功不代表镜像已经更新。发布记录须写明 source commit、CI run、各测试结果与发布资产条目确认结果。CI 通过不能替代 Windows/Linux 桌面实机体验验收。
+默认发布到 `2716190547/zmark`。发布说明默认读取 `docs/releases/v<version>.md`，可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
+
+GitHub Release 公开后，`.github/workflows/mirror-gitee.yml` 使用仓库 Secret `GITEE_RELEASE_TOKEN` 同步 `zeng_sc/zmark-releases`。工作流只下载镜像缺失的文件，并行上传 macOS ZIP 和 Windows 安装包，经 Gitee API 确认两份安装包到齐后再上传两份签名更新清单。上传日志记录每次尝试的耗时，持续低速时会提前重试。DMG 与 Linux 包由 GitHub 提供。发布记录须分别写明 source commit、CI run、各测试结果、GitHub 资产条目和 Gitee 镜像结果。Windows/Linux 桌面体验需在对应平台实机验收。

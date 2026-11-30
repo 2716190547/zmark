@@ -156,9 +156,9 @@ Linux 等平台的系统构建依赖见 [`.github/workflows/build-desktop.yml`](
   ```sh
   ./scripts/bundle_macos.sh --install
   ```
-- **发布前全量门禁校验（workspace 全量测试 + Phase H/I 专项 + 打包）**：
+- **发布前全量门禁校验（workspace 全量测试、Phase H/I 专项和 rename 检查）**：
   ```sh
-  ./scripts/full_gate.sh --bundle
+  ./scripts/full_gate.sh
   ```
 - **发布与性能文档**：参阅 [`docs/releases/README.md`](docs/releases/README.md) 与 [`docs/plans/theme-selection-and-memory-audit.md`](docs/plans/theme-selection-and-memory-audit.md)。
 

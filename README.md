@@ -156,9 +156,9 @@ Platform build dependencies (such as Ubuntu `wayland` / `x11` / `fontconfig` lib
   ```sh
   ./scripts/bundle_macos.sh --install
   ```
-- **Full pre-release verification gate (workspace tests + Phase H/I observation tests + bundle)**:
+- **Full pre-release verification gate (workspace tests, Phase H/I observation tests, and rename checks)**:
   ```sh
-  ./scripts/full_gate.sh --bundle
+  ./scripts/full_gate.sh
   ```
 - **Release & artifact guide**: see [`docs/releases/README.md`](docs/releases/README.md) and [`docs/plans/theme-selection-and-memory-audit.md`](docs/plans/theme-selection-and-memory-audit.md).
 
