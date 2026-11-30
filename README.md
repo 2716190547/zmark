@@ -93,7 +93,9 @@ ZMark/
 
 ## Download and Install
 
-**Current release: `v0.2.16`** · [Release Notes](docs/releases/v0.2.16.md)
+**Stable release `v0.2.16`** · [Release Notes](docs/releases/v0.2.16.md)
+
+**Beta `v0.2.17-beta.1`** adds interface zoom, Windows title bar improvements, and opt-in Beta updates. [Release Notes](docs/releases/v0.2.17-beta.1.md) · [Beta Downloads](https://github.com/2716190547/zmark/releases/tag/v0.2.17-beta.1)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases/tag/v0.2.16). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub). Releases up to v0.2.12 remain in the archived [zmark-releases](https://github.com/2716190547/zmark-releases/releases) repository.
 

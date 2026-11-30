@@ -795,6 +795,19 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let view_beta = cx.entity().clone();
+        let on_toggle_include_beta = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+            view_beta.update(cx, |this, cx| {
+                this.preferences.include_beta_updates = enabled;
+                if let Some(ws) = this.workspace.upgrade() {
+                    ws.update(cx, |ws, cx| {
+                        ws.set_include_beta_updates(enabled, cx);
+                    });
+                }
+                cx.notify();
+            });
+        });
+
         let view_ts = cx.entity().clone();
         let on_set_tab_size = Arc::new(move |size: usize, _window: &mut Window, cx: &mut App| {
             view_ts.update(cx, |this, cx| {
@@ -1149,6 +1162,8 @@ impl Render for SettingsWindowView {
                             &update_status,
                             update_enabled,
                             update_reason.as_deref(),
+                            self.preferences.include_beta_updates,
+                            on_toggle_include_beta,
                             on_check_update,
                             move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
                                 cx.open_url("https://github.com/2716190547/zmark");
@@ -2442,6 +2457,8 @@ fn render_about_tab(
     update_status: &UpdateStatus,
     update_enabled: bool,
     update_reason: Option<&str>,
+    include_beta_updates: bool,
+    on_toggle_include_beta: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_check_update: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_open_github: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_open_licenses: Option<impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
@@ -2488,18 +2505,34 @@ fn render_about_tab(
         )
         .child(render_setting_group(
             Some(strings.software_updates.into()),
-            vec![render_setting_row(
-                format!("{} {}", strings.version_label, crate::APP_VERSION),
-                Some(update_text).filter(|text| !text.is_empty()).map(Into::into),
-                render_secondary_button(
-                    "btn_check_updates",
-                    check_label,
+            vec![
+                render_setting_row(
+                    format!("{} {}", strings.version_label, crate::APP_VERSION),
+                    Some(update_text).filter(|text| !text.is_empty()).map(Into::into),
+                    render_secondary_button(
+                        "btn_check_updates",
+                        check_label,
+                        theme,
+                        on_check_update,
+                    ),
                     theme,
-                    on_check_update,
-                ),
-                theme,
-            )
-            .into_any_element()],
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.beta_updates_label,
+                    Some(strings.beta_updates_desc.into()),
+                    render_ios_toggle(
+                        "toggle_include_beta_updates",
+                        include_beta_updates,
+                        theme,
+                        move |_, window, cx| {
+                            on_toggle_include_beta(!include_beta_updates, window, cx);
+                        },
+                    ),
+                    theme,
+                )
+                .into_any_element(),
+            ],
             theme,
         ))
         .child(render_setting_group(

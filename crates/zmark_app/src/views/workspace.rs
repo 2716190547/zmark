@@ -330,9 +330,10 @@ impl WorkspaceView {
 
     pub fn new_with_update_config(
         state: AppState,
-        update_config: UpdateConfig,
+        mut update_config: UpdateConfig,
         cx: &mut Context<Self>,
     ) -> Self {
+        update_config.include_beta = state.preferences.include_beta_updates;
         crate::theme::init_components(cx);
         crate::actions::ensure_key_bindings(&state.preferences, cx);
         let mut preview_list = PreviewScrollState::new();
@@ -3329,7 +3330,11 @@ impl WorkspaceView {
             .unwrap_or_else(crate::updater::staged_state_path);
         if !cfg!(target_os = "windows") {
             if let Some(prepared) = crate::updater::read_staged_state(&staged_path) {
-                if crate::updater::is_newer(&self.update_config.current_version, &prepared.version) {
+                if crate::updater::is_newer_for_channel(
+                    &self.update_config.current_version,
+                    &prepared.version,
+                    self.update_config.include_beta,
+                ) {
                     self.update_status = UpdateStatus::Downloaded(prepared.version.clone());
                     self.prepared_update = Some(prepared);
                 } else {
@@ -3350,6 +3355,40 @@ impl WorkspaceView {
             }
         })
         .detach();
+    }
+
+    /// Updates the Beta update channel preference. Turning it on resets any
+    /// previous status and immediately triggers a manual update check.
+    pub fn set_include_beta_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.state.set_include_beta_updates(enabled);
+        self.update_config.include_beta = enabled;
+        if self.prepared_update.as_ref().is_some_and(|prepared| {
+            !crate::updater::is_newer_for_channel(
+                &self.update_config.current_version,
+                &prepared.version,
+                enabled,
+            )
+        }) {
+            self.prepared_update = None;
+            self.pending_restart = false;
+            self.clear_staged_update_record();
+        }
+        if self.prepared_update.is_none() && !self.update_checking {
+            self.update_status = UpdateStatus::Idle;
+        }
+        self.check_for_updates(cx, enabled);
+        cx.notify();
+    }
+
+    fn clear_staged_update_record(&self) {
+        if !cfg!(target_os = "windows") {
+            let path = self
+                .update_config
+                .staged_path
+                .clone()
+                .unwrap_or_else(crate::updater::staged_state_path);
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Checks the signed feed. Automatic checks stay quiet on network errors;
@@ -3379,12 +3418,23 @@ impl WorkspaceView {
         self.update_status = UpdateStatus::Checking;
         cx.notify();
         let config = self.update_config.clone();
+        let include_beta = config.include_beta;
         cx.spawn(async move |this, app| {
             let result = app
                 .background_executor()
                 .spawn(async move { crate::updater::run_check(&config) })
                 .await;
-            let _ = this.update(app, |this, cx| this.apply_update_result(result, manual, cx));
+            let _ = this.update(app, |this, cx| {
+                if include_beta != this.update_config.include_beta {
+                    if matches!(result, Ok(Some(_))) {
+                        this.clear_staged_update_record();
+                    }
+                    this.update_checking = false;
+                    this.check_for_updates(cx, this.update_config.include_beta);
+                    return;
+                }
+                this.apply_update_result(result, manual, cx);
+            });
         })
         .detach();
     }

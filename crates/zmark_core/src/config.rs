@@ -476,6 +476,9 @@ pub struct Preferences {
     /// Click a preview block to edit its source in place (off: the preview is read-only).
     #[serde(default)]
     pub preview_inline_edit: bool,
+    /// Subscribe to prerelease (`-beta.N`) updates in addition to stable releases.
+    #[serde(default)]
+    pub include_beta_updates: bool,
     /// One-time preference migrations (0 = pre-0.2.1 config).
     #[serde(default)]
     pub config_version: u32,
@@ -523,6 +526,7 @@ impl Default for Preferences {
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
+            include_beta_updates: false,
             config_version: CURRENT_CONFIG_VERSION,
             workspace_roots: Vec::new(),
             sidebar_hidden_paths: Vec::new(),

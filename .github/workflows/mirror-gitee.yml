@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   mirror:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

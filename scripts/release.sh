@@ -22,6 +22,19 @@ if [ "$VERSION" != "$CARGO_VERSION" ]; then
     echo "error: $VERSION does not match crates/zmark_app/Cargo.toml ($CARGO_VERSION)" >&2
     exit 1
 fi
+CHANNEL_ARGS=()
+MACOS_FEED=latest.json
+WINDOWS_FEED=latest-windows.json
+FEED_ROUTE=latest/download
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+    CHANNEL_ARGS=(--prerelease --latest=false)
+    MACOS_FEED=beta.json
+    WINDOWS_FEED=beta-windows.json
+    FEED_ROUTE=download/beta
+elif [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "error: use X.Y.Z for stable releases or X.Y.Z-beta.N for Beta releases" >&2
+    exit 1
+fi
 if [ ! -f "$RELEASE_KEY" ]; then
     echo "error: release key not found at $RELEASE_KEY" >&2
     exit 1
@@ -123,7 +136,7 @@ if [ "$PUBLIC_KEY" != "d2b3380214d08522d78227e369da57c19f6746ec96135cae65ae85e42
 fi
 cargo run -q -p release_tool -- verify --pubkey "$PUBLIC_KEY" --payload-file "$PAYLOAD" --sig "$SIGNATURE"
 
-MANIFEST="$VERIFY_DIR/latest.json"
+MANIFEST="$VERIFY_DIR/$MACOS_FEED"
 cargo run -q -p release_tool -- manifest \
     --version "$VERSION" \
     --url "$URL" \
@@ -136,7 +149,7 @@ WINDOWS_URL="https://github.com/$RELEASES_REPO/releases/download/v$VERSION/ZMark
 printf '%s\n%s\n%s\n%s' "$VERSION" "$WINDOWS_URL" "$WINDOWS_SHA256" "$PUBLISHED_AT" > "$PAYLOAD"
 WINDOWS_SIGNATURE="$(cargo run -q -p release_tool -- sign --key "$RELEASE_KEY" --payload-file "$PAYLOAD" | tr -d '\n')"
 cargo run -q -p release_tool -- verify --pubkey "$PUBLIC_KEY" --payload-file "$PAYLOAD" --sig "$WINDOWS_SIGNATURE"
-WINDOWS_MANIFEST="$VERIFY_DIR/latest-windows.json"
+WINDOWS_MANIFEST="$VERIFY_DIR/$WINDOWS_FEED"
 cargo run -q -p release_tool -- manifest --version "$VERSION" --url "$WINDOWS_URL" \
     --sha256 "$WINDOWS_SHA256" --published-at "$PUBLISHED_AT" --signature "$WINDOWS_SIGNATURE" > "$WINDOWS_MANIFEST"
 
@@ -148,6 +161,7 @@ echo "==> Publishing v$VERSION to $RELEASES_REPO..."
 gh release create "v$VERSION" \
     --repo "$RELEASES_REPO" \
     ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
+    ${CHANNEL_ARGS[@]+"${CHANNEL_ARGS[@]}"} \
     --title "ZMark v$VERSION" \
     --notes-file "$RELEASE_NOTES" \
     "${RELEASE_ASSETS[@]}"
@@ -162,8 +176,31 @@ for ASSET in "${RELEASE_ASSETS[@]}"; do
     fi
 done
 
+if [ "$FEED_ROUTE" = download/beta ]; then
+    echo "==> Updating the opt-in Beta feed..."
+    if FEED_RELEASE="$(gh release view beta --repo "$RELEASES_REPO" --json isPrerelease,isDraft \
+        --jq '.isPrerelease and (.isDraft | not)' 2>/dev/null)"; then
+        if [ "$FEED_RELEASE" != true ]; then
+            echo "error: existing beta feed release must be a public prerelease" >&2
+            exit 1
+        fi
+        gh release upload beta "$MANIFEST" "$WINDOWS_MANIFEST" --repo "$RELEASES_REPO" --clobber
+    else
+        gh release create beta "$MANIFEST" "$WINDOWS_MANIFEST" --repo "$RELEASES_REPO" \
+            ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} --prerelease --latest=false \
+            --title "ZMark Beta update feed" --notes "Signed update manifests for the opt-in ZMark Beta channel. Download installers from the matching versioned prerelease."
+    fi
+    FEED_ASSETS="$(gh release view beta --repo "$RELEASES_REPO" --json assets,isPrerelease,isDraft \
+        --jq 'select(.isPrerelease and (.isDraft | not)) | .assets[] | select(.state == "uploaded") | .name')"
+    for ASSET in "$MACOS_FEED" "$WINDOWS_FEED"; do
+        if ! grep -Fxq "$ASSET" <<< "$FEED_ASSETS"; then
+            echo "error: Beta feed is missing $ASSET" >&2
+            exit 1
+        fi
+    done
+fi
 echo "==> ZMark v$VERSION published"
-echo "    feed: https://github.com/$RELEASES_REPO/releases/latest/download/latest.json"
+echo "    feed: https://github.com/$RELEASES_REPO/releases/$FEED_ROUTE/$MACOS_FEED"
 echo "    zip:  $URL"
 echo "    sha256: $SHA256"
 echo "    assets: ${#RELEASE_ASSETS[@]} verified"

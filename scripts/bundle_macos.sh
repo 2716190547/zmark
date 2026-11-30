@@ -57,7 +57,7 @@ cat << EOF > "$BUNDLE_DIR/Contents/Info.plist"
     <key>CFBundleIdentifier</key>
     <string>com.zmark.app</string>
     <key>CFBundleVersion</key>
-    <string>$VERSION</string>
+    <string>${VERSION%%-*}</string>
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundlePackageType</key>
