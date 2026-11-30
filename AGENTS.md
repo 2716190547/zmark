@@ -60,7 +60,7 @@ GPUI 0.2 的窗口装饰、拖拽与灯箱变换限制已记录在 `docs/adr/002
 
 ## 构建与交付
 
-- 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。在本地为 `latest.json` / `latest-windows.json` 计算待上传产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
+- 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
 - 构建失败不要报告完成。
 - 报告改动文件、实际执行的检查和结果。已提交时附 commit hash，已运行 `cargo test --workspace` 时列出 passed/failed 数量。
 - 逐条对照需求说明：已完成 / 替代实现 / 未完成。

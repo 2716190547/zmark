@@ -3,12 +3,12 @@ use gpui::rgb;
 
 #[gpui::test]
 fn native_input_theme_tracks_every_palette_without_a_second_color_source(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
+    cx.add_empty_window().update(|window, cx| {
         zmark_app::theme::init_components(cx);
         for palette in ALL_PALETTES {
             for dark in [false, true] {
                 let theme = ThemeColors::resolve(palette.id, dark);
-                zmark_app::theme::sync_component_theme(&theme, cx);
+                zmark_app::theme::sync_component_theme(&theme, 1.0, window, cx);
                 let native = gpui_component::Theme::global(cx);
                 assert_eq!(native.is_dark(), dark);
                 assert_eq!(native.colors.foreground, theme.text_primary);

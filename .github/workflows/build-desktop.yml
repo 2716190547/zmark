@@ -137,6 +137,7 @@ jobs:
         if: matrix.task == 'package' && runner.os == 'Linux'
         run: |
           VERSION="$ZMARK_VERSION"
+          DEB_VERSION="${VERSION/-beta./~beta.}"
           ARCH=$(uname -m)
           PKG="ZMark-${VERSION}-linux-${ARCH}"
           mkdir -p "$PKG/usr/bin" \
@@ -161,7 +162,7 @@ jobs:
           mkdir -p "$PKG/DEBIAN"
           cat > "$PKG/DEBIAN/control" <<EOF
           Package: zmark
-          Version: ${VERSION}
+          Version: ${DEB_VERSION}
           Section: editors
           Priority: optional
           Architecture: amd64
