@@ -257,7 +257,7 @@ fn parses_toc_markers_and_html_line_breaks_cleanly() {
 
 #[test]
 fn link_char_ranges_handles_multibyte_inline_and_bare_urls() {
-    let mut group = InlineGroup::new();
+    let mut group = zmark_core::ast::InlineGroup::new();
     group.push(InlineItem::Text("中文 ".into()));
     group.push(InlineItem::Link {
         text: "文档".into(),
