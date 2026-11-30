@@ -238,22 +238,23 @@ pub(crate) fn with_text_probe(el: gpui::Div, info: TextRegionInfo, regions: Arc<
     #[cfg(feature = "test-observation")]
     let key = info.text.clone();
     let probe = gpui::canvas(
-        move |bounds, _window, _cx| {
+        move |bounds, window, _cx| {
             #[cfg(feature = "test-observation")]
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
             reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
                 bounds,
                 text: info.text.clone(),
                 font_name: info.font_name,
-                font_size: info.font_size,
+                font_size: info.font_size * scale,
                 line_height_factor: info.line_height_factor,
-                padding_left: info.padding_left,
-                padding_top: info.padding_top,
-                padding_right: info.padding_right,
+                padding_left: info.padding_left * scale,
+                padding_top: info.padding_top * scale,
+                padding_right: info.padding_right * scale,
                 flat_char_offset: info.flat_char_offset,
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,
@@ -274,22 +275,23 @@ pub(crate) fn with_text_probe_stateful(el: gpui::Stateful<gpui::Div>, info: Text
     #[cfg(feature = "test-observation")]
     let key = info.text.clone();
     let probe = gpui::canvas(
-        move |bounds, _window, _cx| {
+        move |bounds, window, _cx| {
             #[cfg(feature = "test-observation")]
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
             reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
                 bounds,
                 text: info.text.clone(),
                 font_name: info.font_name,
-                font_size: info.font_size,
+                font_size: info.font_size * scale,
                 line_height_factor: info.line_height_factor,
-                padding_left: info.padding_left,
-                padding_top: info.padding_top,
-                padding_right: info.padding_right,
+                padding_left: info.padding_left * scale,
+                padding_top: info.padding_top * scale,
+                padding_right: info.padding_right * scale,
                 flat_char_offset: info.flat_char_offset,
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,

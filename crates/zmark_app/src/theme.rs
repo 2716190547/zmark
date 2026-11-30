@@ -24,7 +24,7 @@ fn sync_component_font(cx: &mut App) {
     }
 }
 
-pub fn sync_component_theme(theme: &ThemeColors, cx: &mut App) {
+pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
     use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
     sync_component_font(cx);
     let mode = if theme.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
@@ -48,12 +48,18 @@ pub fn sync_component_theme(theme: &ThemeColors, cx: &mut App) {
     colors.scrollbar = gpui::transparent_black();
     colors.scrollbar_thumb = theme.text_muted.opacity(0.45);
     colors.scrollbar_thumb_hover = theme.text_muted.opacity(0.75);
-    if colors != Theme::global(cx).colors || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover {
+    let rem_size = px(crate::views::BASE_REM_SIZE * zoom);
+    if colors != Theme::global(cx).colors
+        || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover
+        || Theme::global(cx).font_size != rem_size
+    {
         Theme::update(cx, |native| {
             native.colors = colors;
             native.scrollbar_mode = ScrollbarMode::Hover;
+            native.font_size = rem_size;
         });
     }
+    window.set_rem_size(rem_size);
 }
 
 #[derive(Debug, Clone)]

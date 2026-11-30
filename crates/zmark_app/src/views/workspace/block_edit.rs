@@ -424,12 +424,13 @@ impl WorkspaceView {
             self.discard_block_edit();
             return None;
         };
-        let font_size = self.state.preferences.font_size;
+        let zoom = self.state.preferences.ui_scale();
+        let font_size = self.editor_font_size();
         let line_height = zmark_core::config::Preferences::sanitize_line_height(self.state.preferences.line_height);
-        let max_column = self.state.preferences.max_column_width;
+        let max_column = self.state.preferences.max_column_width * zoom;
         let pane_width = f32::from(self.preview_list.scroll_handle().bounds().size.width);
-        let column = if pane_width > 1.0 { (pane_width - 64.0).min(max_column) } else { max_column }.max(40.0);
-        let text_width = (column - 2.0 * BOX_PAD_X).max(20.0);
+        let column = if pane_width > 1.0 { (pane_width - 64.0 * zoom).min(max_column) } else { max_column }.max(40.0 * zoom);
+        let text_width = (column - 2.0 * BOX_PAD_X * zoom).max(20.0 * zoom);
 
         // Animation frames re-render without edits; reuse the shaped rows.
         let text_hash = {
@@ -573,8 +574,8 @@ impl WorkspaceView {
                         .w(px(column))
                         .max_w_full()
                         .mx_auto()
-                        .px(px(BOX_PAD_X))
-                        .py(px(BOX_PAD_Y))
+                        .px(px(BOX_PAD_X * zoom))
+                        .py(px(BOX_PAD_Y * zoom))
                         .rounded(px(6.))
                         .bg(theme.bg)
                         .border_1()

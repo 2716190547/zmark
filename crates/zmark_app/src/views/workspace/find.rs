@@ -244,20 +244,11 @@ impl WorkspaceView {
         let strings = self.state.strings;
         let count = self.find.matches.count;
         let text_start = if self.state.view_mode == ViewMode::Preview {
-            calculate_title_header_padding(
-                cfg!(target_os = "macos"),
-                window.is_fullscreen(),
-                self.state.drawer_open,
-                self.state.view_mode,
-                f32::from(window.viewport_size().width),
-                self.state.preferences.max_column_width,
-                self.editor_text_start_offset(window),
-                self.state.preferences.drawer_width,
-            ) + 8.0
+            f32::from(self.title_header_padding(window) + ui_px(8., window))
         } else {
             self.editor_text_start_offset(window)
         };
-        let gutter = (text_start - 16.0).max(0.0);
+        let gutter = (px(text_start) - ui_px(16., window)).max(px(0.));
         let mut panel = div()
             .key_context("FileFind")
             .flex()
@@ -268,18 +259,18 @@ impl WorkspaceView {
             .bg(theme.surface)
             .border_b_1()
             .border_color(theme.text_muted.opacity(0.2));
-        let mut bar = div().pl(px(gutter)).flex().items_center().gap_2();
+        let mut bar = div().pl(gutter).flex().items_center().gap_2();
         if let Some(input) = &self.find.input {
             bar = bar.child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w(ui_rem(0.))
                     .child(crate::views::drawer::render_input(input, false)),
             );
         }
         bar = bar.child(
             div()
-                .text_size(px(11.))
+                .text_size(ui_rem(11.))
                 .text_color(theme.text_muted)
                 .child(format!(
                     "{} / {}",
@@ -310,11 +301,11 @@ impl WorkspaceView {
             bar = bar.child(
                 div()
                     .id(id)
-                    .size(px(26.))
+                    .size(ui_rem(26.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.))
+                    .rounded(ui_rem(4.))
                     .cursor_pointer()
                     .tooltip(move |_, cx| {
                         cx.new(|_| TooltipView {
@@ -333,7 +324,7 @@ impl WorkspaceView {
                             }
                         }),
                     )
-                    .child(svg().path(icon).size(px(14.)).text_color(theme.text_muted)),
+                    .child(svg().path(icon).size(ui_rem(14.)).text_color(theme.text_muted)),
             );
         }
         panel = panel.child(bar);
@@ -357,13 +348,13 @@ impl WorkspaceView {
                             div()
                                 .id(("find_result", index))
                                 .debug_selector(move || format!("find_result_{index}"))
-                                .h(px(28.))
+                                .h(ui_rem(28.))
                                 .pr_0()
                                 .py_1()
-                                .rounded(px(4.))
+                                .rounded(ui_rem(4.))
                                 .flex()
                                 .items_center()
-                                .text_size(px(12.))
+                                .text_size(ui_rem(12.))
                                 .cursor_pointer()
                                 .text_color(foreground)
                                 .when(index == current, |el| el.bg(selected))
@@ -373,18 +364,18 @@ impl WorkspaceView {
                                 })
                                 .child(
                                     div()
-                                        .w(px(gutter))
+                                        .w(gutter)
                                         .flex_shrink_0()
                                         .pr_2()
                                         .text_right()
                                         .text_color(foreground.opacity(0.65))
                                         .child((line + 1).to_string()),
                                 )
-                                .child(div().min_w(px(0.)).flex_1().truncate().child(snippet))
+                                .child(div().min_w(ui_rem(0.)).flex_1().truncate().child(snippet))
                         })
                         .collect()
                 })
-                .h(px(28. * count.min(5) as f32))
+                .h(ui_rem(28. * count.min(5) as f32))
                 .w_full()
                 .track_scroll(&self.find.scroll),
             );

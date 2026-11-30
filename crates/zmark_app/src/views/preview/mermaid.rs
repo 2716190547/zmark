@@ -267,9 +267,10 @@ impl RenderOnce for Mermaid {
                     known.insert(hash, svg.size);
                 }
                 let display = display_size(svg.size, self.width);
-                let display_width = display.0;
+                let scale = f32::from(crate::views::ui_px(1., window));
+                let natural_size = (svg.size.0 * scale, svg.size.1 * scale);
                 let (width, height) =
-                    preview_pixels(svg.size, display_width, window.scale_factor());
+                    preview_pixels(natural_size, display.0 * scale, window.scale_factor());
                 let source = RasterSource {
                     path: path.clone(),
                     width,

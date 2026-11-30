@@ -34,7 +34,10 @@ actions!(
         SourceIndent,
         SourceOutdent,
         NextDocument,
-        PreviousDocument
+        PreviousDocument,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom
     ]
 );
 
@@ -89,6 +92,18 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
     let workspace_no_input_ctx = parse_ctx("Workspace && !Input && !InlineRename");
 
     let os = cx.platform_info().os;
+    let (equals, shifted_equals, plus, minus, zero) = if os == OperatingSystem::Mac {
+        ("cmd-=", "cmd-shift-=", "cmd-+", "cmd--", "cmd-0")
+    } else {
+        ("ctrl-=", "ctrl-shift-=", "ctrl-+", "ctrl--", "ctrl-0")
+    };
+    cx.bind_keys([
+        KeyBinding::new(equals, ZoomIn, None),
+        KeyBinding::new(shifted_equals, ZoomIn, None),
+        KeyBinding::new(plus, ZoomIn, None),
+        KeyBinding::new(minus, ZoomOut, None),
+        KeyBinding::new(zero, ResetZoom, None),
+    ]);
 
     // Fixed document-cycling keys. `Cmd+1…3` (Ctrl on Windows/Linux) belong to the
     // view modes, so position jumps use Ctrl on macOS and Alt elsewhere.
@@ -211,6 +226,9 @@ fn is_managed_zmark_action(action: &dyn Action) -> bool {
             | "zmark::NextDocument"
             | "zmark::PreviousDocument"
             | "zmark::ActivateDocument"
+            | "zmark::ZoomIn"
+            | "zmark::ZoomOut"
+            | "zmark::ResetZoom"
     )
 }
 

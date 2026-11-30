@@ -445,6 +445,9 @@ pub struct Preferences {
     #[serde(default)]
     pub code_font_family: String,
     pub font_size: f32,
+    /// Application interface zoom, in percent.
+    #[serde(default = "Preferences::default_ui_zoom")]
+    pub ui_zoom: u16,
     #[serde(default = "default_line_height")]
     pub line_height: f32,
     pub max_column_width: f32,
@@ -505,6 +508,7 @@ impl Default for Preferences {
             font_family: "system-ui".to_string(),
             code_font_family: String::new(),
             font_size: 16.0,
+            ui_zoom: Self::UI_ZOOM_DEFAULT,
             line_height: 1.6,
             max_column_width: 760.0,
             drawer_width: DEFAULT_DRAWER_WIDTH,
@@ -533,6 +537,24 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub const UI_ZOOM_MIN: u16 = 80;
+    pub const UI_ZOOM_MAX: u16 = 150;
+    pub const UI_ZOOM_STEP: u16 = 10;
+    pub const UI_ZOOM_DEFAULT: u16 = 100;
+
+    fn default_ui_zoom() -> u16 {
+        Self::UI_ZOOM_DEFAULT
+    }
+
+    pub fn sanitize_ui_zoom(value: u16) -> u16 {
+        let value = value.clamp(Self::UI_ZOOM_MIN, Self::UI_ZOOM_MAX);
+        ((value + Self::UI_ZOOM_STEP / 2) / Self::UI_ZOOM_STEP) * Self::UI_ZOOM_STEP
+    }
+
+    pub fn ui_scale(&self) -> f32 {
+        f32::from(Self::sanitize_ui_zoom(self.ui_zoom)) / 100.0
+    }
+
     /// Returns the active keybinding specification for `action` (`""` means unbound).
     pub fn shortcut_spec(&self, action: ShortcutActionId) -> &str {
         self.shortcuts
@@ -607,6 +629,7 @@ impl Preferences {
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
         let content = fs::read_to_string(path)?;
         let mut pref: Preferences = toml::from_str(&content)?;
+        pref.ui_zoom = Self::sanitize_ui_zoom(pref.ui_zoom);
         pref.line_height = Self::sanitize_line_height(pref.line_height);
         pref.drawer_width = Self::sanitize_drawer_width(pref.drawer_width);
         pref.max_column_width = Self::sanitize_column_width(pref.max_column_width);

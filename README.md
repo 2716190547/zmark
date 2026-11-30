@@ -130,6 +130,8 @@ Every shortcut below can be inspected and rebound interactively in **Settings �
 | Numbered list (Markdown) | `Cmd+Shift+7` | `Ctrl+Shift+7` |
 | Exit multiselect / close Find / close Modal | `Esc` | `Esc` |
 
+To zoom the workspace and Settings together, press `Cmd` on macOS or `Ctrl` on Windows/Linux with `+`, `−`, or `0` to zoom in, zoom out, or reset. **Settings → Appearance → Interface zoom** shows the saved percentage and lets you adjust it between 80% and 150%.
+
 ---
 
 ## Build from Source

@@ -17,6 +17,7 @@ use crate::views::lightbox::{render_lightbox, LightboxState};
 use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
+use crate::views::{ui_px, ui_rem};
 
 mod source;
 mod find;
@@ -939,7 +940,7 @@ impl WorkspaceView {
         let offset_y =
             (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y)).max(0.0);
         let row_h = crate::views::editor::calculate_line_row_height(
-            self.state.preferences.font_size,
+            self.editor_font_size(),
             zmark_core::config::Preferences::sanitize_line_height(
                 self.state.preferences.line_height,
             ),
@@ -1051,14 +1052,25 @@ impl WorkspaceView {
         let gutter = crate::views::editor::editor_gutter_width(
             window.text_system(),
             self.state.editor.lines.len(),
-            self.state.preferences.font_size,
+            self.editor_font_size(),
         );
-        crate::views::editor::editor_text_start_offset(gutter)
+        crate::views::editor::editor_text_start_offset(0.) * self.state.preferences.ui_scale() + gutter
+    }
+
+    fn editor_font_size(&self) -> f32 {
+        self.state.preferences.font_size * self.state.preferences.ui_scale()
+    }
+
+    fn drawer_width(&self, window: &Window) -> f32 {
+        let zoom = self.state.preferences.ui_scale();
+        let available = (f32::from(window.viewport_size().width) - 240.0 * zoom)
+            .max(zmark_core::config::MIN_DRAWER_WIDTH * zoom);
+        (self.state.preferences.drawer_width * zoom).min(available)
     }
 
     pub fn compute_editor_max_width_px(&self, window: &Window) -> f32 {
         let drawer_w = if self.state.drawer_open {
-            px(self.state.preferences.drawer_width)
+            px(self.drawer_width(window))
         } else {
             px(0.)
         };
@@ -1092,7 +1104,7 @@ impl WorkspaceView {
         window: &Window,
     ) -> Arc<Vec<crate::editor_engine::VisualLine>> {
         let max_width_px = self.compute_editor_max_width_px(window);
-        let font_size = self.state.preferences.font_size;
+        let font_size = self.editor_font_size();
         let rev = self.state.editor.revision;
         let width_bits = max_width_px.round() as u64;
         let font_bits = crate::platform::font_layout_key(font_size);
@@ -1201,7 +1213,7 @@ impl WorkspaceView {
                         (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y))
                             .max(0.0);
                     let row_h = crate::views::editor::calculate_line_row_height(
-                        self.state.preferences.font_size,
+                        self.editor_font_size(),
                         zmark_core::config::Preferences::sanitize_line_height(
                             self.state.preferences.line_height,
                         ),
@@ -1603,7 +1615,7 @@ impl WorkspaceView {
             return 0.0;
         }
         let row_h = crate::views::editor::calculate_line_row_height(
-            self.state.preferences.font_size,
+            self.editor_font_size(),
             self.state.preferences.line_height,
         )
         .max(1.0);
@@ -1733,7 +1745,7 @@ impl WorkspaceView {
         };
         let (current_y, editor_max, _) = self.editor_scroll_metrics();
         let row_h = crate::views::editor::calculate_line_row_height(
-            self.state.preferences.font_size,
+            self.editor_font_size(),
             self.state.preferences.line_height,
         )
         .max(1.0);
@@ -2386,7 +2398,7 @@ impl WorkspaceView {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .w(px(6.))
+                .w(ui_rem(6.))
                 .flex()
                 .justify_center()
                 .cursor_col_resize()
@@ -2407,7 +2419,7 @@ impl WorkspaceView {
                 )
                 .child(
                     div()
-                        .w(px(1.))
+                        .w(ui_rem(1.))
                         .h_full()
                         .when(active, |el| el.bg(accent))
                         .group_hover(id, |s| s.bg(accent)),
@@ -2423,10 +2435,10 @@ impl WorkspaceView {
                 div()
                     .relative()
                     .w_full()
-                    .max_w(px(col_w))
+                    .max_w(ui_rem(col_w))
                     .h_full()
-                    .child(handle("column_resize_left", cx).left(px(-COLUMN_HANDLE_OFFSET)))
-                    .child(handle("column_resize_right", cx).right(px(-COLUMN_HANDLE_OFFSET))),
+                    .child(handle("column_resize_left", cx).left(ui_rem(-COLUMN_HANDLE_OFFSET)))
+                    .child(handle("column_resize_right", cx).right(ui_rem(-COLUMN_HANDLE_OFFSET))),
             )
             .into_any_element()
     }
@@ -2674,6 +2686,8 @@ impl WorkspaceView {
                     let view = cx.new(|cx| {
                         SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
                     });
+                    let focus_handle = view.read(cx).focus_handle.clone();
+                    window.focus(&focus_handle, cx);
                     cx.new(|cx| gpui_component::Root::new(view, window, cx))
                 },
             );
@@ -3603,23 +3617,13 @@ impl WorkspaceView {
             os,
         );
 
-        let viewport_w = f32::from(window.viewport_size().width);
-        let col_w = self.state.preferences.max_column_width;
         // Tabs start at the canvas edge instead of the text column so more fit.
-        let header_pl = px(if show_tabs {
-            adaptive_header_padding(is_macos, is_fullscreen, drawer_open)
+        let header_pl = if show_tabs {
+            let padding = adaptive_header_padding(is_macos, is_fullscreen, drawer_open);
+            if is_macos && !is_fullscreen && !drawer_open { px(padding) } else { ui_px(padding, window) }
         } else {
-            calculate_title_header_padding(
-                is_macos,
-                is_fullscreen,
-                drawer_open,
-                view_mode,
-                viewport_w,
-                col_w,
-                self.editor_text_start_offset(window),
-                self.state.preferences.drawer_width,
-            )
-        });
+            self.title_header_padding(window)
+        };
 
         // Right padding: on Windows/Linux, reserve 138px for system window controls (min/max/close).
         let header_pr = px(crate::platform::TRAILING_WINDOW_CONTROL_INSET);
@@ -3647,7 +3651,7 @@ impl WorkspaceView {
             .id("canvas_integrated_header")
             // 38px matches the drawer header so both icon rows share one vertical
             // center (19px), which is where the native traffic lights sit.
-            .h(px(38.))
+            .h(ui_px(38., window).max(px(38.)))
             .w_full()
             .pl(header_pl)
             .pr(header_pr)
@@ -3662,7 +3666,7 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .min_w(px(0.))
+                    .min_w(ui_rem(0.))
                     // With tabs the group takes all the room left of the tools, so the
                     // tab bar always reaches them however wide they are.
                     .when(is_renaming || show_tabs, |el| el.flex_1())
@@ -3687,12 +3691,12 @@ impl WorkspaceView {
                             .id("tab_rename_box")
                             .key_context("InlineRename")
                             .debug_selector(|| "tab_rename_box".into())
-                            .min_w(px(0.))
+                            .min_w(ui_rem(0.))
                             .w_full()
                             .flex_1()
-                            .text_size(px(18.))
+                            .text_size(ui_rem(18.))
                             .font_weight(FontWeight::BOLD)
-                            .line_height(px(24.))
+                            .line_height(ui_rem(24.))
                             .px_2()
                             .py_1()
                             .flex()
@@ -3710,7 +3714,7 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .min_w(px(0.))
+                            .min_w(ui_rem(0.))
                             .px_2()
                             .py_1()
                             .rounded_md()
@@ -3729,9 +3733,9 @@ impl WorkspaceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(18.))
+                                    .text_size(ui_rem(18.))
                                     .font_weight(FontWeight::BOLD)
-                                    .line_height(px(24.))
+                                    .line_height(ui_rem(24.))
                                     .debug_selector(|| "editor_document_title".into())
                                     .text_color(if active_key.is_some() {
                                         theme.text_primary
@@ -3769,7 +3773,7 @@ impl WorkspaceView {
                                 .debug_selector(|| "canvas_header_drag_area".into())
                                 .flex_1()
                                 .h_full()
-                                .min_w(px(12.))
+                                .min_w(ui_rem(12.))
                                 .occlude()
                                 .window_control_area(WindowControlArea::Drag)
                                 .when(!cfg!(target_os = "windows"), |el| {
@@ -3786,9 +3790,9 @@ impl WorkspaceView {
                     .id("canvas_header_drag_area")
                     .debug_selector(|| "canvas_header_drag_area".into())
                     .flex_1()
-                    .when(is_renaming, |el| el.flex_none().w(px(0.)))
+                    .when(is_renaming, |el| el.flex_none().w(ui_rem(0.)))
                     .h_full()
-                    .min_w(px(20.))
+                    .min_w(ui_rem(20.))
                     .occlude()
                     .window_control_area(WindowControlArea::Drag)
                     .when(!cfg!(target_os = "windows"), |el| {
@@ -3806,16 +3810,16 @@ impl WorkspaceView {
                             canvas(move |bounds, _, _| selection.lock().unwrap().batch_bounds = Some(bounds), |_, _, _, _| {})
                                 .absolute().top_0().left_0().size_full()
                         })
-                        .child(div().text_size(px(11.)).text_color(theme.text_muted)
+                        .child(div().text_size(ui_rem(11.)).text_color(theme.text_muted)
                             .child(strings.selected_items.replace("{}", &self.sidebar_selection.lock().unwrap().selected.len().to_string())))
                         .child(render_icon_button("sidebar_batch_remove", strings.remove_from_sidebar, false, theme,
-                            svg().path("icons/minus.svg").size(px(16.)).text_color(theme.text_muted),
+                            svg().path("icons/minus.svg").size(ui_rem(16.)).text_color(theme.text_muted),
                             cx.listener(|this,_,window,cx| this.sidebar_batch(false,window,cx))))
                         .child(render_icon_button("sidebar_batch_trash", strings.trash_file, false, theme,
-                            svg().path("icons/trash.svg").size(px(16.)).text_color(theme.destructive_text()),
+                            svg().path("icons/trash.svg").size(ui_rem(16.)).text_color(theme.destructive_text()),
                             cx.listener(|this,_,window,cx| this.sidebar_batch(true,window,cx))))
                         .child(render_icon_button("sidebar_batch_cancel", strings.modal_cancel, false, theme,
-                            svg().path("icons/x.svg").size(px(16.)).text_color(theme.text_muted),
+                            svg().path("icons/x.svg").size(ui_rem(16.)).text_color(theme.text_muted),
                             cx.listener(|this,_,_,cx| {this.sidebar_selection.lock().unwrap().clear();cx.notify();})))
                         .into_any_element()
                 } else {
@@ -3834,7 +3838,7 @@ impl WorkspaceView {
                                 "mode_switch_thumb",
                                 match view_mode { ViewMode::Source => 0, ViewMode::Split => 1, ViewMode::Preview => 2 },
                                 crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
-                                div().size_full().rounded(px(6.)).bg(mode_tab_colors(true, theme).0),
+                                div().size_full().rounded(ui_rem(6.)).bg(mode_tab_colors(true, theme).0),
                             ).gap(4.0))
                             .child(render_mode_icon_tab(
                                 "btn_mode_source",
@@ -3898,7 +3902,7 @@ impl WorkspaceView {
                                                 theme,
                                                 svg()
                                                     .path("icons/refresh.svg")
-                                                    .size(px(16.))
+                                                    .size(ui_rem(16.))
                                                     .text_color(theme.accent),
                                                 reduce_motion,
                                                 self.update_press_generation,
@@ -3917,7 +3921,7 @@ impl WorkspaceView {
                             )
                             .child(render_animated_icon_button(
                                 "btn_find", tip_find, theme,
-                                svg().path("icons/search.svg").size(px(16.)).text_color(theme.text_muted),
+                                svg().path("icons/search.svg").size(ui_rem(16.)).text_color(theme.text_muted),
                                 reduce_motion, 0,
                                 cx.listener(|this, _,window,cx| this.open_find(window,cx)),
                             ))
@@ -3979,7 +3983,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("remove_root_modal_card")
-                    .w(px(400.))
+                    .w(ui_rem(400.))
                     .p_6()
                     .rounded_xl()
                     .bg(theme.surface)
@@ -4071,7 +4075,7 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("dirty_close_modal_card")
-                    .w(px(400.))
+                    .w(ui_rem(400.))
                     .p_6()
                     .rounded_xl()
                     .bg(theme.surface)
@@ -4138,6 +4142,40 @@ impl WorkspaceView {
     }
 }
 
+impl WorkspaceView {
+    fn title_header_padding(&self, window: &Window) -> Pixels {
+        let zoom = self.state.preferences.ui_scale();
+        let is_macos = cfg!(target_os = "macos");
+        let is_fullscreen = window.is_fullscreen();
+        let drawer_open = self.state.drawer_open;
+        if is_macos && !is_fullscreen && !drawer_open {
+            return px(crate::platform::LEADING_WINDOW_CONTROL_INSET);
+        }
+        let padding = calculate_title_header_padding(
+            is_macos, is_fullscreen, drawer_open, self.state.view_mode,
+            f32::from(window.viewport_size().width) / zoom,
+            self.state.preferences.max_column_width,
+            self.editor_text_start_offset(window) / zoom,
+            self.drawer_width(window) / zoom,
+        );
+        px(padding * zoom)
+    }
+
+    pub(super) fn set_ui_zoom(&mut self, percent: u16, cx: &mut Context<Self>) {
+        let percent = zmark_core::config::Preferences::sanitize_ui_zoom(percent);
+        if self.state.preferences.ui_zoom == percent {
+            return;
+        }
+        self.end_source_drag();
+        self.end_preview_selection();
+        self.end_preview_scroll_drag();
+        self.cancel_synced_scroll();
+        self.state.preferences.ui_zoom = percent;
+        self.state.save_preferences();
+        cx.notify();
+    }
+}
+
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_find();
@@ -4190,7 +4228,8 @@ impl Render for WorkspaceView {
         );
         self.state.update_appearance(is_sys_dark);
         self.state.theme.refresh_native_selection(window.is_window_active());
-        crate::theme::sync_component_theme(&self.state.theme, cx);
+        let ui_scale = self.state.preferences.ui_scale();
+        crate::theme::sync_component_theme(&self.state.theme, ui_scale, window, cx);
         cx.set_reduce_motion(self.state.preferences.reduce_motion);
         let locale = self.state.preferences.locale.resolve();
         if let Some((_, tag, _)) = zmark_core::i18n::SupportedLocale::all().iter().find(|(candidate, _, _)| *candidate == locale) {
@@ -4219,9 +4258,9 @@ impl Render for WorkspaceView {
         // relying on partially measured ListState offsets.
         let parsed = self.state.doc().parsed.clone();
         let rem = f32::from(window.rem_size());
-        let font_size = self.state.preferences.font_size;
+        let font_size = self.editor_font_size();
         let line_height = self.state.preferences.line_height;
-        let max_width = self.state.preferences.max_column_width;
+        let max_width = self.state.preferences.max_column_width * ui_scale;
         if self.editor_scrollbar_dirty.replace(false) {
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
@@ -4667,11 +4706,22 @@ impl Render for WorkspaceView {
         );
 
         let show_drawer = self.state.drawer_open || self.drawer_closing;
-        let drawer_w = self.state.preferences.drawer_width;
+        let drawer_w = self.drawer_width(window);
         let is_drawer_closing = self.drawer_closing;
 
+        use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
+        use zmark_core::config::Preferences;
         let root = div()
             .key_context("Workspace")
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                this.set_ui_zoom(this.state.preferences.ui_zoom + Preferences::UI_ZOOM_STEP, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                this.set_ui_zoom(this.state.preferences.ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ResetZoom, _, cx| {
+                this.set_ui_zoom(Preferences::UI_ZOOM_DEFAULT, cx);
+            }))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 if this.sidebar_busy { return; }
                 let selection = this.sidebar_selection.lock().unwrap();
@@ -4696,8 +4746,9 @@ impl Render for WorkspaceView {
                 if this.is_resizing_drawer {
                     if event.pressed_button == Some(MouseButton::Left) {
                         // Keep at least 240px of canvas so the sidebar never swallows the window.
-                        let canvas_floor = (this.workspace_width - 240.0).max(zmark_core::config::MIN_DRAWER_WIDTH);
-                        this.state.set_drawer_width(f32::from(event.position.x).min(canvas_floor));
+                        let zoom = this.state.preferences.ui_scale();
+                        let max_width = (this.workspace_width / zoom - 240.0).max(zmark_core::config::MIN_DRAWER_WIDTH);
+                        this.state.set_drawer_width((f32::from(event.position.x) / zoom).min(max_width));
                     } else {
                         this.end_drawer_resize();
                     }
@@ -4709,8 +4760,9 @@ impl Render for WorkspaceView {
                             let pane_w = f32::from(bounds.size.width);
                             let center = f32::from(bounds.origin.x) + pane_w * 0.5;
                             // The pointer sits in the handle, about 5px outside the text edge.
-                            let width = 2.0 * ((f32::from(event.position.x) - center).abs() - 5.0);
-                            this.state.set_column_width(width.min(pane_w - PREVIEW_COLUMN_GUTTER));
+                            let zoom = this.state.preferences.ui_scale();
+                            let width = 2.0 * ((f32::from(event.position.x) - center).abs() / zoom - 5.0);
+                            this.state.set_column_width(width.min(pane_w / zoom - PREVIEW_COLUMN_GUTTER));
                         }
                     } else {
                         this.end_column_resize();
@@ -4721,7 +4773,7 @@ impl Render for WorkspaceView {
                     if event.pressed_button == Some(MouseButton::Left) {
                         let w = this.workspace_width;
                         let x = f32::from(event.position.x);
-                        let left_offset = if this.state.drawer_open { this.state.preferences.drawer_width } else { 0.0 };
+                        let left_offset = if this.state.drawer_open { this.drawer_width(window) } else { 0.0 };
                         let avail_w = (w - left_offset).max(100.0);
                         let offset_x = (x - left_offset).max(0.0);
                         this.split_ratio = (offset_x / avail_w).clamp(0.20, 0.80);
@@ -5192,8 +5244,8 @@ impl Render for WorkspaceView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
-                    .min_h(px(0.))
+                    .min_w(ui_rem(0.))
+                    .min_h(ui_rem(0.))
                     .h_full()
                     .bg(theme.surface)
                     .flex()
@@ -5214,7 +5266,7 @@ impl Render for WorkspaceView {
                         el.child(
                             div()
                                 .id("workspace_error_banner")
-                                .h(px(36.))
+                                .h(ui_rem(36.))
                                 .px_4()
                                 .bg(rgba(0xef44441a))
                                 .border_b_1()
@@ -5230,7 +5282,7 @@ impl Render for WorkspaceView {
                                         .child(
                                             svg()
                                                 .path("icons/info.svg")
-                                                .size(px(14.))
+                                                .size(ui_rem(14.))
                                                 .text_color(rgb(0xef4444)),
                                         )
                                         .child(
@@ -5270,7 +5322,7 @@ impl Render for WorkspaceView {
                         el.child(crate::views::motion::animated(
                             div()
                                 .id("export_success_banner")
-                                .h(px(32.))
+                                .h(ui_rem(32.))
                                 .px_4()
                                 .bg(rgba(0x22c55e1a))
                                 .border_b_1()
@@ -5286,7 +5338,7 @@ impl Render for WorkspaceView {
                                         .child(
                                             svg()
                                                 .path("icons/check.svg")
-                                                .size(px(14.))
+                                                .size(ui_rem(14.))
                                                 .text_color(rgb(0x22c55e)),
                                         )
                                         .child(
@@ -5346,7 +5398,7 @@ impl Render for WorkspaceView {
                             160,
                             move |el, delta| {
                                 let value = if export_notice_closing { 1.0 - delta } else { delta };
-                                el.h(px(32. * value)).opacity(value).overflow_hidden()
+                                el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
                             },
                         ))
                     })
@@ -5354,7 +5406,7 @@ impl Render for WorkspaceView {
                     .when(has_conflict, |el| {
                         el.child(
                             div()
-                                .h(px(36.))
+                                .h(ui_rem(36.))
                                 .px_4()
                                 .bg(theme.conflict_bg)
                                 .border_b_1()
@@ -5417,7 +5469,7 @@ impl Render for WorkspaceView {
                     .when(parse_paused, |el| {
                         el.child(
                             div()
-                                .h(px(36.))
+                                .h(ui_rem(36.))
                                 .px_4()
                                 .bg(theme.surface)
                                 .border_b_1()
@@ -5618,8 +5670,8 @@ impl Render for WorkspaceView {
 
                                 div()
                                     .flex_1()
-                                    .min_w(px(0.))
-                                    .min_h(px(0.))
+                                    .min_w(ui_rem(0.))
+                                    .min_h(ui_rem(0.))
                                     .size_full()
                                     .overflow_hidden()
                                     .child(if self.state.active.is_none() {
@@ -5634,24 +5686,24 @@ impl Render for WorkspaceView {
                                             .child(
                                                 svg()
                                                     .path("icons/files.svg")
-                                                    .size(px(40.))
+                                                    .size(ui_rem(40.))
                                                     .text_color(theme.border),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(14.))
+                                                    .text_size(ui_rem(14.))
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .child(strings.no_document_open),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(12.))
+                                                    .text_size(ui_rem(12.))
                                                     .child(strings.no_document_open_desc),
                                             )
                                             .into_any_element()
                                     } else {
                                         let text_start = self.editor_text_start_offset(window);
-                                        let gutter_width = text_start - crate::views::editor::EDITOR_CONTAINER_PADDING_X - crate::views::editor::EDITOR_ROW_PADDING_X - crate::views::editor::EDITOR_GUTTER_MARGIN_RIGHT;
+                                        let gutter_width = text_start - crate::views::editor::editor_text_start_offset(0.) * ui_scale;
                                         match view_mode {
                                             ViewMode::Source => {
                                                 let view_bounds = cx.entity().clone();
@@ -5663,7 +5715,7 @@ impl Render for WorkspaceView {
                                                             .flex_1()
                                                             .h_full()
                                                             .relative()
-                                                            .min_w(px(0.))
+                                                            .min_w(ui_rem(0.))
                                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                                                                 window.focus(&this.focus_handle, cx);
                                                                 this.search_focused = false;
@@ -5693,7 +5745,7 @@ impl Render for WorkspaceView {
                                                                 self.source_display_cursor(),
                                                                 theme,
                                                                 strings,
-                                                                self.state.preferences.font_size,
+                                                                self.editor_font_size(),
                                                                 self.state.preferences.line_height,
                                                                 self.state.preferences.show_line_numbers,
                                                                 &self.editor_scroll_handle,
@@ -5713,7 +5765,7 @@ impl Render for WorkspaceView {
                                                 div().size_full().flex()
                                                     .child(div()
                                                     .flex_1().h_full().relative()
-                                                    .min_w(px(0.))
+                                                    .min_w(ui_rem(0.))
                                                     .child(
                                                         canvas(
                                                             move |bounds, _window, cx| {
@@ -5732,6 +5784,7 @@ impl Render for WorkspaceView {
                                                         theme,
                                                         strings,
                                                         self.state.preferences.max_column_width,
+                                                        ui_scale,
                                                         self.state.preferences.font_size,
                                                         &self.preview_list,
                                                         visible_range.clone(),
@@ -5760,8 +5813,8 @@ impl Render for WorkspaceView {
                                                     let view_bounds = cx.entity().clone();
                                                     div()
                                                         .w(relative(self.split_ratio))
-                                                        .min_w(px(0.))
-                                                        .min_h(px(0.))
+                                                        .min_w(ui_rem(0.))
+                                                        .min_h(ui_rem(0.))
                                                         .h_full()
                                                         .flex()
                                                         .overflow_hidden()
@@ -5771,8 +5824,8 @@ impl Render for WorkspaceView {
                                                         .child(
                                                             div()
                                                                 .flex_1()
-                                                                .min_w(px(0.))
-                                                                .min_h(px(0.))
+                                                                .min_w(ui_rem(0.))
+                                                                .min_h(ui_rem(0.))
                                                                 .h_full()
                                                                 .flex()
                                                                 .flex_col()
@@ -5806,7 +5859,7 @@ impl Render for WorkspaceView {
                                                                     self.source_display_cursor(),
                                                                     theme,
                                                                     strings,
-                                                                    self.state.preferences.font_size,
+                                                                    self.editor_font_size(),
                                                                     self.state.preferences.line_height,
                                                                     self.state.preferences.show_line_numbers,
                                                                     &self.editor_scroll_handle,
@@ -5823,7 +5876,7 @@ impl Render for WorkspaceView {
                                                 // Draggable Resizable Divider: 5px hit zone with 1px hairline
                                                 .child(
                                                     div()
-                                                        .w(px(5.))
+                                                        .w(ui_rem(5.))
                                                         .h_full()
                                                         .flex()
                                                         .justify_center()
@@ -5844,7 +5897,7 @@ impl Render for WorkspaceView {
                                                         )
                                                         .child(
                                                             div()
-                                                                .w(px(1.))
+                                                                .w(ui_rem(1.))
                                                                 .h_full()
                                                                 .bg(theme.border),
                                                         ),
@@ -5853,8 +5906,8 @@ impl Render for WorkspaceView {
                                                 .child(
                                                     div()
                                                         .w(relative(1.0 - self.split_ratio))
-                                                        .min_w(px(0.))
-                                                        .min_h(px(0.))
+                                                        .min_w(ui_rem(0.))
+                                                        .min_h(ui_rem(0.))
                                                         .h_full()
                                                         .flex()
                                                         .flex_col()
@@ -5863,7 +5916,7 @@ impl Render for WorkspaceView {
                                                             let view_bounds = cx.entity().clone();
                                                             div().size_full().flex().child(div()
                                                                 .flex_1().h_full().relative()
-                                                                .min_w(px(0.))
+                                                                .min_w(ui_rem(0.))
                                                                 .child(
                                                                     canvas(
                                                                         move |bounds, _window, cx| {
@@ -5881,6 +5934,7 @@ impl Render for WorkspaceView {
                                                                     theme,
                                                                     strings,
                                                                     self.state.preferences.max_column_width,
+                                                                    ui_scale,
                                                                     self.state.preferences.font_size,
                                                                     &self.preview_list,
                                                                     visible_range.clone(),
@@ -5913,8 +5967,8 @@ impl Render for WorkspaceView {
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
-                                .left(px(drawer_w - 3.0))
-                                .w(px(6.))
+                                .left(px(drawer_w - 3.0 * ui_scale))
+                                .w(ui_rem(6.))
                                 .flex()
                                 .justify_center()
                                 .cursor_col_resize()
@@ -5935,7 +5989,7 @@ impl Render for WorkspaceView {
                                 )
                                 .child(
                                     div()
-                                        .w(px(2.))
+                                        .w(ui_rem(2.))
                                         .h_full()
                                         .when(self.is_resizing_drawer, |el| el.bg(theme.accent))
                                         .group_hover("drawer_resize", |s| s.bg(theme.accent)),
@@ -5991,7 +6045,7 @@ impl Render for TooltipView {
             .bg(rgba(0x18181bf2))
             .border_1()
             .border_color(rgba(0x3f3f4640))
-            .text_size(px(11.))
+            .text_size(ui_rem(11.))
             .text_color(rgb(0xf4f4f5))
             .font_family(crate::platform::ui_font())
             .shadow_md()
@@ -6018,9 +6072,9 @@ where
             let t = text.clone();
             cx.new(|_| TooltipView { text: t }).into()
         })
-        .w(px(28.))
-        .h(px(28.))
-        .rounded(px(6.))
+        .w(ui_rem(28.))
+        .h(ui_rem(28.))
+        .rounded(ui_rem(6.))
         .cursor_pointer()
         .flex()
         .items_center()
@@ -6280,9 +6334,9 @@ where
             let t = text.clone();
             cx.new(|_| TooltipView { text: t }).into()
         })
-        .w(px(28.))
-        .h(px(28.))
-        .rounded(px(6.))
+        .w(ui_rem(28.))
+        .h(ui_rem(28.))
+        .rounded(ui_rem(6.))
         .cursor_pointer()
         .flex()
         .items_center()
@@ -6329,8 +6383,8 @@ fn render_modal_button(
     };
     div()
         .id(id)
-        .min_w(px(72.))
-        .h(px(32.))
+        .min_w(ui_rem(72.))
+        .h(ui_rem(32.))
         .px_3()
         .rounded_md()
         .cursor_pointer()
@@ -6441,32 +6495,32 @@ fn render_window_control_button(
 fn render_sidebar_icon(color: Hsla) -> impl IntoElement {
     svg()
         .path("icons/panel-left.svg")
-        .size(px(16.))
+        .size(ui_rem(16.))
         .text_color(color)
 }
 
 fn render_source_mode_icon(color: Hsla) -> impl IntoElement {
-    svg().path("icons/code.svg").size(px(16.)).text_color(color)
+    svg().path("icons/code.svg").size(ui_rem(16.)).text_color(color)
 }
 
 fn render_split_mode_icon(color: Hsla) -> impl IntoElement {
     svg()
         .path("icons/columns-2.svg")
-        .size(px(16.))
+        .size(ui_rem(16.))
         .text_color(color)
 }
 
 fn render_preview_mode_icon(color: Hsla) -> impl IntoElement {
     svg()
         .path("icons/book-open.svg")
-        .size(px(16.))
+        .size(ui_rem(16.))
         .text_color(color)
 }
 
 fn render_export_icon(color: Hsla) -> impl IntoElement {
     svg()
         .path("icons/download.svg")
-        .size(px(16.))
+        .size(ui_rem(16.))
         .text_color(color)
 }
 
@@ -6514,7 +6568,7 @@ fn scrollbar_key_step(key: &str, current_ratio: f32, max_scroll: f32) -> Option<
 fn render_settings_icon(color: Hsla) -> impl IntoElement {
     svg()
         .path("icons/settings.svg")
-        .size(px(16.))
+        .size(ui_rem(16.))
         .text_color(color)
 }
 

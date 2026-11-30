@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use crate::theme::ThemeColors;
+use crate::views::ui_rem;
 
 mod selection;
 mod mermaid;
@@ -59,6 +60,7 @@ pub fn render_preview_pane_with_callbacks(
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     max_column_width: f32,
+    ui_scale: f32,
     font_size: f32,
     scroll_state: &PreviewScrollState,
     visible_range: std::ops::Range<usize>,
@@ -85,7 +87,7 @@ pub fn render_preview_pane_with_callbacks(
     let origins = scroll_state.origins();
     let total = scroll_state.total_height();
     let scroll_handle = scroll_state.scroll_handle().clone();
-    let pane_width = f32::from(scroll_handle.bounds().size.width);
+    let pane_width = f32::from(scroll_handle.bounds().size.width) / ui_scale;
     let media_width = if pane_width > 1.0 { pane_width - 64.0 } else { max_column_width }
         .min(max_column_width).max(1.0);
     let wheel_cb = callbacks.on_wheel.clone();
@@ -94,8 +96,8 @@ pub fn render_preview_pane_with_callbacks(
     let mut pane = div()
         .flex_1()
         .w_full()
-        .min_w(px(0.))
-        .min_h(px(0.))
+        .min_w(ui_rem(0.))
+        .min_h(ui_rem(0.))
         .h_full()
         .flex()
         .flex_col()
@@ -173,7 +175,7 @@ pub fn render_preview_pane_with_callbacks(
         let block_container = div()
             .relative()
             .w_full()
-            .max_w(px(max_column_width))
+            .max_w(ui_rem(max_column_width))
             .mx_auto()
             .child(
                 canvas(
@@ -339,8 +341,8 @@ pub fn render_preview_pane_with_callbacks(
         .id("preview_scroll_view")
         .flex_1()
         .w_full()
-        .min_w(px(0.))
-        .min_h(px(0.))
+        .min_w(ui_rem(0.))
+        .min_h(ui_rem(0.))
         .h_full()
         .overflow_y_scroll()
         .track_scroll(&scroll_handle)
@@ -388,7 +390,7 @@ pub fn render_preview_pane_with_callbacks(
                 .bg(theme.bg)
                 .border_1()
                 .border_color(theme.border)
-                .text_size(px(10.))
+                .text_size(ui_rem(10.))
                 .font_family(crate::platform::ui_font())
                 .text_color(theme.text_muted)
                 .id("preview_syntax_failure_badge")
@@ -473,7 +475,7 @@ fn compute_table_column_layout(
 }
 
 fn table_cell_box(el: gpui::Div, min_w: f32, weight: f32) -> gpui::Div {
-    let mut el = el.min_w(px(min_w));
+    let mut el = el.min_w(ui_rem(min_w));
     el.style().flex_grow = Some(weight);
     el.style().flex_shrink = Some(1.0);
     el.style().flex_basis = Some(Length::Definite(px(0.).into()));
@@ -489,12 +491,12 @@ fn render_toc_block(
     font_size: f32,
 ) -> AnyElement {
     // One step below body text, never smaller than the sidebar's 13px rows.
-    let toc_size = px((font_size - 2.0).max(13.0));
+    let toc_size = ui_rem((font_size - 2.0).max(13.0));
     let min_level = headings.iter().map(|h| h.level).min().unwrap_or(1);
     let mut card = div()
         .id(SharedString::from(format!("preview_toc_{block_ix}")))
         .w_full()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .my_2()
         .px_4()
         .py_3()
@@ -513,7 +515,7 @@ fn render_toc_block(
                 .text_size(toc_size)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(svg().path("icons/list.svg").size(px(13.)).text_color(theme.text_muted))
+                .child(svg().path("icons/list.svg").size(ui_rem(13.)).text_color(theme.text_muted))
                 .child(strings.tab_outline),
         );
 
@@ -536,10 +538,10 @@ fn render_toc_block(
             let target_block = heading.block_index;
             let mut row = div()
                 .id(SharedString::from(format!("preview_toc_item_{block_ix}_{idx}")))
-                .pl(px(6.0 + indent))
+                .pl(ui_rem(6.0 + indent))
                 .pr_2()
                 .py_1()
-                .rounded(px(5.))
+                .rounded(ui_rem(5.))
                 .text_size(toc_size)
                 .text_color(text_color)
                 .when(is_top, |el| el.font_weight(FontWeight::MEDIUM))
@@ -622,12 +624,12 @@ fn render_block_element(
             let font_size = base_font_size * size_mult;
             let mut el = div()
                 .w_full()
-                .min_w(px(0.))
-                .text_size(px(font_size))
+                .min_w(ui_rem(0.))
+                .text_size(ui_rem(font_size))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_primary)
-                .pt(px(pt))
-                .pb(px(pb));
+                .pt(ui_rem(pt))
+                .pb(ui_rem(pb));
 
             if border_bottom {
                 el = el.border_b_1().border_color(theme.heading_rule());
@@ -669,8 +671,8 @@ fn render_block_element(
 
             let el = div()
                 .w_full()
-                .min_w(px(0.))
-                .text_size(px(base_font_size))
+                .min_w(ui_rem(0.))
+                .text_size(ui_rem(base_font_size))
                 .line_height(relative(crate::platform::preview_line_height()))
                 .text_color(theme.text_primary)
                 .child(render_styled_inlines(content, theme, base_font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion));
@@ -765,13 +767,13 @@ fn render_block_element(
 
             div()
                 .w_full()
-                .min_w(px(0.))
+                .min_w(ui_rem(0.))
                 .border_l(px(3.))
                 .border_color(theme.blockquote_border())
                 .bg(theme.blockquote_bg())
-                .pl(px(14.))
-                .pr(px(12.))
-                .py(px(10.))
+                .pl(ui_rem(14.))
+                .pr(ui_rem(12.))
+                .py(ui_rem(10.))
                 .rounded_r_md()
                 .opacity(0.88)
                 .flex()
@@ -822,7 +824,7 @@ fn render_block_element(
                         table_cell_box(div(), min_w, weight)
                             .p_3()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(base_font_size * 0.95))
+                            .text_size(ui_rem(base_font_size * 0.95))
                             .text_color(theme.text_primary)
                             .child(render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
                         TextRegionInfo {
@@ -860,7 +862,7 @@ fn render_block_element(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
                                 .p_3()
-                                .text_size(px(base_font_size * 0.95))
+                                .text_size(ui_rem(base_font_size * 0.95))
                                 .text_color(theme.text_primary)
                                 .child(render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
                             TextRegionInfo {
@@ -892,7 +894,7 @@ fn render_block_element(
             div()
                 .id("preview_table_scroll")
                 .w_full()
-                .min_w(px(0.))
+                .min_w(ui_rem(0.))
                 .overflow_x_scroll().restrict_scroll_to_axis()
                 .my_2()
                 .child(
@@ -900,7 +902,7 @@ fn render_block_element(
                         .w_full()
                         // Fit the pane and wrap cell text; only tables with many
                         // columns exceed it and scroll horizontally.
-                        .min_w(px(min_table_w))
+                        .min_w(ui_rem(min_table_w))
                         .rounded_md()
                         .border_1()
                         .border_color(theme.table_border())
@@ -922,7 +924,7 @@ fn render_block_element(
         BlockElement::TableOfContents => div().into_any_element(),
         BlockElement::Spacer { lines } => div()
             .w_full()
-            .h(px((*lines as f32) * 14.0))
+            .h(ui_rem((*lines as f32) * 14.0))
             .into_any_element(),
         BlockElement::Rule => div()
             .w_full()
@@ -947,7 +949,7 @@ fn render_styled_inlines(
         return render_styled_text_only(group, theme, font_size, selected_char_range).into_any_element();
     }
     let mut offset = 0;
-    div().w_full().min_w(px(0.)).flex().flex_col().gap_2()
+    div().w_full().min_w(ui_rem(0.)).flex().flex_col().gap_2()
         .children(group.0.iter().map(|item| {
             let single = InlineGroup(vec![item.clone()]);
             let len = single.plain_text().chars().count();
@@ -977,8 +979,8 @@ fn render_styled_inlines(
                             let natural_size = image.natural_size;
                             let mut container = div().id(SharedString::from(format!("local_image_container:{url}")))
                                 .debug_selector(|| format!("local_image_container:{url}"))
-                                .relative().w_full().max_w(px(max_display_width))
-                                .max_h(px(max_display_width / ratio)).min_w(px(0.))
+                                .relative().w_full().max_w(ui_rem(max_display_width))
+                                .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
                                 .tooltip(move |_, cx| cx.new(|_| CodeTooltipView { text: description.clone() }).into());
                             // Percentage-sized Img otherwise falls back to intrinsic SVG height.
                             container.style().aspect_ratio = Some(ratio);
@@ -1002,7 +1004,7 @@ fn render_styled_inlines(
                             )
                         }
                         crate::local_images::ImageState::RecoveryCandidates(candidates) => {
-                            let mut status = div().w_full().min_w(px(0.)).p_3().rounded_md().border_1()
+                            let mut status = div().w_full().min_w(ui_rem(0.)).p_3().rounded_md().border_1()
                                 .border_color(theme.border).text_color(theme.text_muted)
                                 .child(format!("{alt} · Windows 图片路径无法直接使用 · {url}"));
                             if candidates.is_empty() || source_range.is_none() || on_image_recovery.is_none() {
@@ -1031,8 +1033,8 @@ fn render_styled_inlines(
                                 // so nothing below moves when it arrives again.
                                 if let Some((width, height)) = known_size {
                                     let (ratio, max_display_width) = image_display_box(width, height);
-                                    let mut placeholder = div().relative().w_full().max_w(px(max_display_width))
-                                        .max_h(px(max_display_width / ratio)).min_w(px(0.))
+                                    let mut placeholder = div().relative().w_full().max_w(ui_rem(max_display_width))
+                                        .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
                                         .rounded_md().bg(theme.hover_bg())
                                         .debug_selector(|| format!("local_image_status:{url}"));
                                     placeholder.style().aspect_ratio = Some(ratio);
@@ -1040,7 +1042,7 @@ fn render_styled_inlines(
                                 }
                                 // Loading: reserve the space with a quiet block instead of flashing
                                 // a text box that the image then replaces (the "stutter").
-                                return div().w_full().min_w(px(0.)).h(px(LOADING_IMAGE_HEIGHT))
+                                return div().w_full().min_w(ui_rem(0.)).h(ui_rem(LOADING_IMAGE_HEIGHT))
                                     .rounded_md().bg(theme.hover_bg())
                                     .debug_selector(|| format!("local_image_status:{url}"))
                                     .into_any_element();
@@ -1049,7 +1051,7 @@ fn render_styled_inlines(
                                 crate::local_images::ImageState::Failed(reason) => reason,
                                 _ => String::new(),
                             };
-                            div().w_full().min_w(px(0.)).p_3().rounded_md().border_1()
+                            div().w_full().min_w(ui_rem(0.)).p_3().rounded_md().border_1()
                                 .border_color(theme.border).text_color(theme.text_muted)
                                 .debug_selector(|| format!("local_image_status:{url}"))
                                 .child(format!("{alt} · {reason} · {url}")).into_any_element()
@@ -1544,7 +1546,7 @@ fn render_mermaid_container(
     let mut container = div()
         .id(("mermaid_diagram_container", code_hash))
         .w_full()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .my_3()
         .rounded_xl()
         .border_1()
@@ -1566,10 +1568,10 @@ fn render_mermaid_container(
         let btn = div()
             .id(("mermaid_zoom_btn", code_hash))
             .absolute()
-            .top(px(8.))
-            .right(px(8.))
-            .w(px(28.))
-            .h(px(28.))
+            .top(ui_rem(8.))
+            .right(ui_rem(8.))
+            .w(ui_rem(28.))
+            .h(ui_rem(28.))
             .rounded_md()
             .cursor_pointer()
             .flex()
@@ -1588,7 +1590,7 @@ fn render_mermaid_container(
             .child(
                 svg()
                     .path("icons/maximize.svg")
-                    .size(px(14.))
+                    .size(ui_rem(14.))
                     .text_color(theme.selection_text()),
             );
 
@@ -1603,7 +1605,7 @@ fn render_mermaid_container(
     }
 
     container
-        .child(div().w(px(display.0)).h(px(display.1)).when_some(image, |el, image| {
+        .child(div().w(ui_rem(display.0)).h(ui_rem(display.1)).when_some(image, |el, image| {
             el.child(img(image).size_full())
         }))
         .into_any_element()
@@ -1645,7 +1647,7 @@ impl Render for CodeTooltipView {
             .bg(rgba(0x18181bf2))
             .border_1()
             .border_color(rgba(0x3f3f4640))
-            .text_size(px(11.))
+            .text_size(ui_rem(11.))
             .text_color(rgb(0xf4f4f5))
             .font_family(crate::platform::ui_font())
             .shadow_md()
@@ -1694,8 +1696,8 @@ fn render_list_element(
                         })
                 })
                 .mt_1()
-                .w(px(14.))
-                .h(px(14.))
+                .w(ui_rem(14.))
+                .h(ui_rem(14.))
                 .rounded_sm()
                 .border_1()
                 .border_color(theme.syntax_bullet)
@@ -1706,7 +1708,7 @@ fn render_list_element(
                 .child(if checked {
                     svg()
                         .path("icons/check.svg")
-                        .size(px(9.))
+                        .size(ui_rem(9.))
                         .text_color(rgb(0xffffff))
                         .into_any_element()
                 } else {
@@ -1716,9 +1718,9 @@ fn render_list_element(
         } else if ordered {
             div()
                 .flex_shrink_0()
-                .w(px(20.))
+                .w(ui_rem(20.))
                 .text_right()
-                .text_size(px(base_font_size))
+                .text_size(ui_rem(base_font_size))
                 .font_family(crate::platform::mono_font())
                 .text_color(theme.syntax_bullet)
                 .child(format!("{}.", idx + 1))
@@ -1731,9 +1733,9 @@ fn render_list_element(
             };
             div()
                 .flex_shrink_0()
-                .w(px(12.))
+                .w(ui_rem(12.))
                 .text_center()
-                .text_size(px(base_font_size))
+                .text_size(ui_rem(base_font_size))
                 .text_color(theme.syntax_bullet)
                 .child(bullet)
                 .into_any_element()
@@ -1757,8 +1759,8 @@ fn render_list_element(
                         with_text_probe(
                             div()
                                 .flex_1()
-                                .min_w(px(0.))
-                                .text_size(px(base_font_size))
+                                .min_w(ui_rem(0.))
+                                .text_size(ui_rem(base_font_size))
                                 .line_height(relative(crate::platform::preview_list_line_height()))
                                 .text_color(theme.text_primary)
                                 .child(render_styled_inlines(content, theme, base_font_size, child_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
@@ -1804,7 +1806,7 @@ fn render_list_element(
                     first_child_el = Some(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w(ui_rem(0.))
                             .child(rendered)
                             .into_any_element(),
                     );
@@ -1868,7 +1870,7 @@ fn render_list_element(
 
         let first_row = div()
             .w_full()
-            .min_w(px(0.))
+            .min_w(ui_rem(0.))
             .flex()
             .items_start()
             .gap_2()
@@ -1878,7 +1880,7 @@ fn render_list_element(
         item_elements.push(
             div()
                 .w_full()
-                .min_w(px(0.))
+                .min_w(ui_rem(0.))
                 .flex()
                 .flex_col()
                 .child(first_row)
@@ -1888,7 +1890,7 @@ fn render_list_element(
 
     div()
         .w_full()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .flex()
         .flex_col()
         .gap_1p5()
@@ -2011,9 +2013,9 @@ fn render_code_block(
     let mut content = div()
         .id(SharedString::from(format!("code_content_scroll_{}", hash)))
         .w_full()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .p_3()
-        .text_size(px(code_font_size))
+        .text_size(ui_rem(code_font_size))
         .font_family(crate::platform::mono_font())
         .line_height(relative(crate::platform::preview_line_height()))
         .text_color(theme.syntax_code)
@@ -2046,10 +2048,10 @@ fn render_code_block(
     let copy_btn = div()
         .id(SharedString::from(format!("copy_code_btn_{}", hash)))
         .absolute()
-        .top(px(8.))
-        .right(px(8.))
-        .w(px(26.))
-        .h(px(26.))
+        .top(ui_rem(8.))
+        .right(ui_rem(8.))
+        .w(ui_rem(26.))
+        .h(ui_rem(26.))
         .rounded_md()
         .flex()
         .items_center()
@@ -2084,7 +2086,7 @@ fn render_code_block(
                 } else {
                     "icons/copy.svg"
                 })
-                .size(px(13.))
+                .size(ui_rem(13.))
                 .text_color(if is_copied {
                     theme.accent
                 } else {
@@ -2115,7 +2117,7 @@ fn render_code_block(
         .group(group_name)
         .relative()
         .w_full()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .rounded_md()
         .bg(theme.code_bg)
         .child(content)
@@ -2124,9 +2126,9 @@ fn render_code_block(
             el.child(
                 div()
                     .absolute()
-                    .bottom(px(6.))
-                    .right(px(10.))
-                    .text_size(px(11.))
+                    .bottom(ui_rem(6.))
+                    .right(ui_rem(10.))
+                    .text_size(ui_rem(11.))
                     .font_family(crate::platform::mono_font())
                     .text_color(theme.text_muted.opacity(0.6))
                     .child(label),
