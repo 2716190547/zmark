@@ -254,3 +254,24 @@ fn parses_toc_markers_and_html_line_breaks_cleanly() {
     assert_eq!(doc.blocks[4], BlockElement::TableOfContents);
     assert!(matches!(doc.blocks[5], BlockElement::Heading { level: 2, .. }));
 }
+
+#[test]
+fn link_char_ranges_handles_multibyte_inline_and_bare_urls() {
+    let mut group = InlineGroup::new();
+    group.push(InlineItem::Text("中文 ".into()));
+    group.push(InlineItem::Link {
+        text: "文档".into(),
+        url: "https://example.com/docs".into(),
+        title: None,
+    });
+    group.push(InlineItem::Text(" 和 https://a.com?next=http://b.com 结束".into()));
+
+    let ranges = group.link_char_ranges();
+    assert_eq!(
+        ranges,
+        vec![
+            (3..5, "https://example.com/docs".to_string()),
+            (8..39, "https://a.com?next=http://b.com".to_string()),
+        ]
+    );
+}

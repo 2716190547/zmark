@@ -208,6 +208,7 @@ pub struct WorkspaceView {
     pub preview_focused: bool,
     pub search_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub preview_selection: Option<crate::views::preview::PreviewSelectionRange>,
+    pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
     pub preview_autoscroll_task: Option<gpui::Task<()>>,
     /// Eased scroll started by an outline click; dropped on any manual scroll.
@@ -406,6 +407,7 @@ impl WorkspaceView {
             preview_focused: false,
             search_input: None,
             preview_selection: None,
+            pending_preview_link: None,
             is_preview_selecting: false,
             preview_autoscroll_task: None,
             outline_scroll_task: None,
@@ -4805,7 +4807,9 @@ impl Render for WorkspaceView {
                     cx.notify();
                 }
                 if this.is_resizing_column {
-                    if event.pressed_button == Some(MouseButton::Left) {
+                    if !this.state.preferences.preview_width_resizable {
+                        this.is_resizing_column = false;
+                    } else if event.pressed_button == Some(MouseButton::Left) {
                         if let Some(bounds) = this.preview_content_bounds {
                             let pane_w = f32::from(bounds.size.width);
                             let center = f32::from(bounds.origin.x) + pane_w * 0.5;
@@ -4901,6 +4905,30 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, _: &ToggleSettings, _window, cx| {
                 if !this.workspace_shortcut_blocked() {
                     this.open_settings_window(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::PreviewOpenLink, window, cx| {
+                if let Some(url) = this.pending_preview_link.take() {
+                    this.open_preview_link(&url, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::PreviewCopyLink, _window, cx| {
+                if let Some(url) = this.pending_preview_link.take() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::PreviewCopy, _window, cx| {
+                this.copy_preview_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::PreviewSelectAll, _window, cx| {
+                let blocks = &this.state.doc().parsed.blocks;
+                if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
+                    let end_offset = last_block.to_plain_text().chars().count();
+                    let start = crate::views::preview::PreviewCharPosition::new(0, 0);
+                    let end = crate::views::preview::PreviewCharPosition::new(last_ix, end_offset);
+                    this.preview_selection = Some(crate::views::preview::PreviewSelection::new(start, end));
+                    this.preview_focused = true;
+                    cx.notify();
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenFileDialog, _window, cx| {
@@ -5094,15 +5122,7 @@ impl Render for WorkspaceView {
                     let preview = this.state.view_mode == ViewMode::Preview
                         || (this.state.view_mode == ViewMode::Split && this.preview_focused);
                     if preview {
-                        if let Some(selection) = this.preview_selection {
-                            let text = crate::views::preview::serialize_preview_selection(
-                                &this.state.doc().parsed,
-                                selection,
-                            );
-                            if !text.is_empty() {
-                                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            }
-                        }
+                        this.copy_preview_selection(cx);
                     }
                     return;
                 }
@@ -5706,6 +5726,29 @@ impl Render for WorkspaceView {
                                         });
                                     });
 
+                                let right_view = cx.entity().clone();
+                                let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
+                                    Arc::new(move |block_ix, offset, position, hit_url, window, app| {
+                                        right_view.update(app, |this, cx| {
+                                            this.preview_right_click(
+                                                block_ix,
+                                                offset,
+                                                position,
+                                                hit_url,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    });
+
+                                let link_view = cx.entity().clone();
+                                let on_open_link: crate::views::preview::OnOpenLinkCallback =
+                                    Arc::new(move |url, window, app| {
+                                        link_view.update(app, |this, cx| {
+                                            this.open_preview_link(&url, window, cx);
+                                        });
+                                    });
+
                                 let preview_callbacks = crate::views::preview::PreviewCallbacks {
                                     on_copy: Some(on_copy.clone()),
                                     on_open_lightbox: Some(on_open_lightbox.clone()),
@@ -5716,6 +5759,8 @@ impl Render for WorkspaceView {
                                     on_select_heading: Some(on_select_heading.clone()),
                                     on_wheel: Some(on_wheel),
                                     on_block_press: Some(on_block_press),
+                                    on_right_click: Some(on_right_click),
+                                    on_open_link: Some(on_open_link),
                                 };
 
                                 div()
@@ -5850,7 +5895,9 @@ impl Render for WorkspaceView {
                                                         block_editor.clone(),
                                                         block_motions.clone(),
                                                     ))
-                                                    .child(self.render_column_resize_handles(cx))
+                                                    .when(self.state.preferences.preview_width_resizable, |el| {
+                                                        el.child(self.render_column_resize_handles(cx))
+                                                    })
                                                     .child(self.render_preview_scrollbar()))
                                                     .into_any_element()
                                             }
@@ -6000,7 +6047,9 @@ impl Render for WorkspaceView {
                                                                     block_editor.clone(),
                                                                     block_motions.clone(),
                                                                 ))
-                                                                .child(self.render_column_resize_handles(cx))
+                                                                .when(self.state.preferences.preview_width_resizable, |el| {
+                                                        el.child(self.render_column_resize_handles(cx))
+                                                    })
                                                                 .child(self.render_preview_scrollbar()))
                                                         }),
                                                 )
@@ -6477,7 +6526,7 @@ pub(crate) fn render_window_controls(
     let hover = theme.hover_bg();
     // Different viewBox padding needs different sizes to match the visible glyphs.
     let (maximize_icon, maximize_size) = if is_maximized {
-        ("icons/copy.svg", 13.)
+        ("icons/restore.svg", 14.)
     } else {
         ("icons/square.svg", 14.)
     };

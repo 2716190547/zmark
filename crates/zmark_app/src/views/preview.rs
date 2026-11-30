@@ -40,6 +40,13 @@ pub type OnPreviewAutoscrollCallback = Arc<dyn Fn(f32, &mut Window, &mut App) + 
 /// A press on block `ix`: rendered char offset, click count, window position.
 pub type OnBlockPressCallback = Arc<dyn Fn(usize, usize, usize, Point<Pixels>, &mut Window, &mut App) + Send + Sync>;
 pub type OnPreviewWheelCallback = Arc<dyn Fn(&ScrollEvent, &mut Window, &mut App) + Send + Sync>;
+pub type OnOpenLinkCallback = Arc<dyn Fn(String, &mut Window, &mut App) + Send + Sync>;
+/// Right-click in the preview pane: `(block_ix, block_char_offset, position, hit_url)`.
+pub type OnPreviewRightClickCallback = Arc<
+    dyn Fn(Option<usize>, usize, Point<Pixels>, Option<String>, &mut Window, &mut App)
+        + Send
+        + Sync,
+>;
 
 #[derive(Clone, Default)]
 pub struct PreviewCallbacks {
@@ -53,6 +60,8 @@ pub struct PreviewCallbacks {
     pub on_wheel: Option<OnPreviewWheelCallback>,
     /// Replaces the plain selection start on block presses (block editing).
     pub on_block_press: Option<OnBlockPressCallback>,
+    pub on_right_click: Option<OnPreviewRightClickCallback>,
+    pub on_open_link: Option<OnOpenLinkCallback>,
 }
 
 pub fn render_preview_pane_with_callbacks(
@@ -102,6 +111,17 @@ pub fn render_preview_pane_with_callbacks(
         .flex()
         .flex_col()
         .bg(theme.surface);
+
+    if let Some(on_right_pane) = callbacks.on_right_click.clone() {
+        let regions_right = regions.clone();
+        pane = pane.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+            let url = {
+                let reg = regions_right.lock().unwrap();
+                link_at_point(&reg, window.text_system(), event.position)
+            };
+            on_right_pane(None, 0, event.position, url, window, cx);
+        });
+    }
 
     if let Some(ref on_selection_change) = callbacks.on_selection_change {
         let on_sel_up = on_selection_change.clone();
@@ -224,6 +244,32 @@ pub fn render_preview_pane_with_callbacks(
             .pb_4()
             .child(block_container);
 
+        if let Some(ref on_right_click) = item_callbacks.on_right_click {
+            let on_right = on_right_click.clone();
+            let text_for_right: Arc<str> = Arc::from(flat.text.as_str());
+            let bounds_cell_right = block_bounds_cell.clone();
+            let regions_right = item_regions.clone();
+            item = item.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+                let text_system = window.text_system();
+                let (offset, url) = {
+                    let reg = regions_right.lock().unwrap();
+                    let offset = hit_test_char_offset_in_block(
+                        text_system,
+                        &reg,
+                        ix,
+                        &text_for_right,
+                        event.position,
+                        font_size,
+                        bounds_cell_right.get(),
+                    );
+                    let url = link_at_point(&reg, text_system, event.position);
+                    (offset, url)
+                };
+                cx.stop_propagation();
+                on_right(Some(ix), offset, event.position, url, window, cx);
+            });
+        }
+
         if let Some(ref on_selection_change) = item_callbacks.on_selection_change {
             let on_sel_down = on_selection_change.clone();
             let on_sel_move = on_selection_change.clone();
@@ -235,10 +281,31 @@ pub fn render_preview_pane_with_callbacks(
             let bounds_cell_move = block_bounds_cell.clone();
             let regions_down = item_regions.clone();
             let regions_move = item_regions.clone();
+            let on_open_link = item_callbacks.on_open_link.clone();
 
             item = item
                 .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
+                    let cmd_held = if cfg!(target_os = "macos") {
+                        event.modifiers.platform
+                    } else {
+                        event.modifiers.control
+                    };
                     let text_system = window.text_system();
+                    if cmd_held {
+                        let url = {
+                            let reg = regions_down.lock().unwrap();
+                            link_at_point(&reg, text_system, event.position)
+                        };
+                        if let Some(url) = url {
+                            cx.stop_propagation();
+                            if let Some(ref cb) = on_open_link {
+                                cb(url, window, cx);
+                            } else {
+                                cx.open_url(&url);
+                            }
+                            return;
+                        }
+                    }
                     let offset = {
                         let reg = regions_down.lock().unwrap();
                         hit_test_char_offset_in_block(
@@ -657,6 +724,7 @@ fn render_block_element(
                     flat_char_offset,
                     content_key: None,
                     fence_open_line: None,
+                    links: content.link_char_ranges(),
                 },
                 regions,
             )
@@ -691,6 +759,7 @@ fn render_block_element(
                     flat_char_offset,
                     content_key: None,
                     fence_open_line: None,
+                    links: content.link_char_ranges(),
                 },
                 regions,
             )
@@ -839,6 +908,7 @@ fn render_block_element(
                             flat_char_offset: cell_start,
                             content_key: None,
                             fence_open_line: None,
+                            links: h.link_char_ranges(),
                         },
                         regions.clone(),
                     )
@@ -877,6 +947,7 @@ fn render_block_element(
                                 flat_char_offset: cell_start,
                                 content_key: None,
                                 fence_open_line: None,
+                                links: cell.link_char_ranges(),
                             },
                             regions.clone(),
                         )
@@ -1776,6 +1847,7 @@ fn render_list_element(
                                 flat_char_offset,
                                 content_key: None,
                                 fence_open_line: None,
+                                links: content.link_char_ranges(),
                             },
                             regions.clone(),
                         )
@@ -2041,6 +2113,7 @@ fn render_code_block(
             flat_char_offset: base_char_offset,
             content_key,
             fence_open_line: occurrence.map(|b| b.fence_open_line),
+            links: Vec::new(),
         },
         regions,
     );

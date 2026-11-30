@@ -781,6 +781,24 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let view_pw = cx.entity().clone();
+        let on_toggle_preview_width_resizable =
+            Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                view_pw.update(cx, |this, cx| {
+                    this.preferences.preview_width_resizable = enabled;
+                    if let Some(ws) = this.workspace.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            ws.state.set_preview_width_resizable(enabled);
+                            if !enabled {
+                                ws.is_resizing_column = false;
+                            }
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                });
+            });
+
         let view_rm = cx.entity().clone();
         let on_toggle_reduce_motion = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
             view_rm.update(cx, |this, cx| {
@@ -1075,6 +1093,7 @@ impl Render for SettingsWindowView {
                             self.preferences.show_line_numbers,
                             self.preferences.show_tab_bar,
                             self.preferences.preview_inline_edit,
+                            self.preferences.preview_width_resizable,
                             tab_size,
                             line_height,
                             column_width,
@@ -1085,6 +1104,7 @@ impl Render for SettingsWindowView {
                             on_toggle_line_numbers,
                             on_toggle_tab_bar,
                             on_toggle_inline_edit,
+                            on_toggle_preview_width_resizable,
                             on_set_tab_size,
                             on_set_line_height,
                             on_set_column_width,
@@ -1957,6 +1977,7 @@ fn render_editor_save_tab(
     show_line_numbers: bool,
     show_tab_bar: bool,
     preview_inline_edit: bool,
+    preview_width_resizable: bool,
     tab_size: usize,
     line_height: f32,
     column_width: f32,
@@ -1967,6 +1988,7 @@ fn render_editor_save_tab(
     on_toggle_line_numbers: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_tab_bar: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_inline_edit: Arc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_toggle_preview_width_resizable: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_set_tab_size: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_set_line_height: Arc<dyn Fn(f32, &mut Window, &mut App)>,
     on_set_column_width: Arc<dyn Fn(f32, &mut Window, &mut App)>,
@@ -1976,6 +1998,7 @@ fn render_editor_save_tab(
     let t_ln = on_toggle_line_numbers;
     let t_tb = on_toggle_tab_bar;
     let t_ie = on_toggle_inline_edit;
+    let t_pw = on_toggle_preview_width_resizable;
     let t_ts2 = on_set_tab_size.clone();
     let t_ts4 = on_set_tab_size;
 
@@ -2092,6 +2115,20 @@ fn render_editor_save_tab(
                                 move |_, window, cx| on_set(w_opt, window, cx),
                             )
                         })),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.preview_width_resizable_label,
+                    Some(strings.preview_width_resizable_desc.into()),
+                    render_ios_toggle(
+                        "toggle_preview_width_resizable",
+                        preview_width_resizable,
+                        theme,
+                        move |_, window, cx| {
+                            t_pw(!preview_width_resizable, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),

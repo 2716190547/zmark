@@ -476,6 +476,9 @@ pub struct Preferences {
     /// Click a preview block to edit its source in place (off: the preview is read-only).
     #[serde(default)]
     pub preview_inline_edit: bool,
+    /// Allow dragging the preview column edges to adjust reading width.
+    #[serde(default = "default_true")]
+    pub preview_width_resizable: bool,
     /// Subscribe to prerelease (`-beta.N`) updates in addition to stable releases.
     #[serde(default)]
     pub include_beta_updates: bool,
@@ -526,6 +529,7 @@ impl Default for Preferences {
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
+            preview_width_resizable: true,
             include_beta_updates: false,
             config_version: CURRENT_CONFIG_VERSION,
             workspace_roots: Vec::new(),

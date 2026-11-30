@@ -610,6 +610,11 @@ impl AppState {
         let _ = self.preferences.save_to_path(&self.preferences_path);
     }
 
+    pub fn set_preview_width_resizable(&mut self, enabled: bool) {
+        self.preferences.preview_width_resizable = enabled;
+        let _ = self.preferences.save_to_path(&self.preferences_path);
+    }
+
     pub fn set_include_beta_updates(&mut self, enabled: bool) {
         self.preferences.include_beta_updates = enabled;
         let _ = self.preferences.save_to_path(&self.preferences_path);

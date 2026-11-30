@@ -414,6 +414,119 @@ impl WorkspaceView {
         }
     }
 
+    /// Handles right-click in the preview pane: inline-edit mode opens the block
+    /// editor and shows the editor context menu; read-only preview shows the preview
+    /// context menu.
+    pub fn preview_right_click(
+        &mut self,
+        block_ix: Option<usize>,
+        offset: usize,
+        position: Point<Pixels>,
+        hit_url: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.lightbox.is_open {
+            return;
+        }
+
+        if let Some(ix) = block_ix {
+            let ix = self.exit_block_edit(cx).map_or(ix, |shift| shift.apply(ix));
+            if self.block_click_edits(ix) && self.enter_block_edit(ix, offset, window, cx) {
+                self.source_menu().show(position, window, cx);
+                return;
+            }
+        } else {
+            self.exit_block_edit(cx);
+        }
+
+        self.preview_focused = true;
+        window.focus(&self.focus_handle, cx);
+        self.pending_preview_link = hit_url;
+        self.preview_menu().show(position, window, cx);
+        cx.notify();
+    }
+
+    pub fn open_preview_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(anchor) = url.strip_prefix('#') {
+            let target = anchor.to_lowercase();
+            let headings = self.state.doc().parsed.headings();
+            if let Some(h) = headings.iter().find(|h| {
+                let slug = h
+                    .text
+                    .trim()
+                    .to_lowercase()
+                    .chars()
+                    .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                    .collect::<String>();
+                slug == target || h.text.trim().eq_ignore_ascii_case(anchor)
+            }) {
+                self.cancel_pending_preview_seek();
+                self.end_preview_scroll_drag();
+                self.cancel_synced_scroll();
+                let scroll_target = self
+                    .preview_list
+                    .offset_for_block(h.block_index, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.animate_preview_scroll_to(scroll_target, window, cx);
+            }
+            return;
+        }
+        cx.open_url(url);
+    }
+
+    pub fn preview_menu(&self) -> gpui_component::native_menu::NativeMenu {
+        use crate::actions::{PreviewCopy, PreviewCopyLink, PreviewOpenLink, PreviewSelectAll};
+        use gpui_component::native_menu::NativeMenu;
+
+        let labels = preview_menu_labels(self.state.preferences.locale.resolve());
+        let has_selection = self
+            .preview_selection
+            .is_some_and(|s| s.anchor != s.head);
+        let has_link = self.pending_preview_link.is_some();
+
+        let mut menu = NativeMenu::new();
+        if has_link {
+            menu = menu
+                .menu(labels[0], Box::new(PreviewOpenLink))
+                .menu(labels[1], Box::new(PreviewCopyLink))
+                .separator();
+        }
+        menu.menu_with_disabled(labels[2], !has_selection, Box::new(PreviewCopy))
+            .menu(labels[3], Box::new(PreviewSelectAll))
+    }
+
+    pub(crate) fn copy_preview_selection(&self, cx: &mut App) {
+        if let Some(selection) = self.preview_selection {
+            let text = crate::views::preview::serialize_preview_selection(
+                &self.state.doc().parsed,
+                selection,
+            );
+            if !text.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+    }
+}
+
+fn preview_menu_labels(locale: zmark_core::i18n::SupportedLocale) -> [&'static str; 4] {
+    use zmark_core::i18n::SupportedLocale::*;
+    match locale {
+        ZhCn => ["打开链接", "复制链接", "复制", "全选"],
+        ZhTw => ["開啟連結", "複製連結", "複製", "全選"],
+        Ja => ["リンクを開く", "リンクをコピー", "コピー", "すべて選択"],
+        Ko => ["링크 열기", "링크 복사", "복사", "모두 선택"],
+        Fr => ["Ouvrir le lien", "Copier le lien", "Copier", "Tout sélectionner"],
+        De => ["Link öffnen", "Link kopieren", "Kopieren", "Alles auswählen"],
+        Es => ["Abrir enlace", "Copiar enlace", "Copiar", "Seleccionar todo"],
+        Ru => ["Открыть ссылку", "Копировать ссылку", "Копировать", "Выбрать всё"],
+        Pt => ["Abrir link", "Copiar link", "Copiar", "Selecionar tudo"],
+        Auto | En => ["Open Link", "Copy Link", "Copy", "Select All"],
+    }
+}
+
+impl WorkspaceView {
+
     /// Wraps the edited lines at the preview column width and returns the editor
     /// element builder for the preview list, or `None` when no block is open.
     pub fn block_editor_slot(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<BlockEditorSlot> {
@@ -530,6 +643,7 @@ impl WorkspaceView {
                         .w(px(2.)).h(px(font_size * 1.2)).bg(theme.accent).into_any_element()
                 });
                 let press_view = view.clone();
+                let press_right = view.clone();
                 let geometry = (registry.clone(), v.clone(), tokens.clone(), positions.clone());
                 div()
                     .debug_selector(move || format!("block_edit_row_{index}"))
@@ -544,6 +658,10 @@ impl WorkspaceView {
                     .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                         cx.stop_propagation();
                         press_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                    })
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        press_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
                     })
                     .children(quads)
                     .children(token_elements)
@@ -562,6 +680,7 @@ impl WorkspaceView {
             debug_assert_eq!(row_elements.len(), row_count);
 
             let box_view = view.clone();
+            let box_right = view.clone();
             let input_view = view.clone();
             div()
                 .w_full()
@@ -584,6 +703,10 @@ impl WorkspaceView {
                         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                             cx.stop_propagation();
                             box_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                        })
+                        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                            cx.stop_propagation();
+                            box_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
                         })
                         .children(row_elements)
                         .child(canvas(|bounds, _, _| bounds, move |bounds, _, window, cx| {

@@ -609,6 +609,22 @@ impl WorkspaceView {
         if !matches!(event.button, MouseButton::Left | MouseButton::Middle) {
             return;
         }
+        if event.button == MouseButton::Left {
+            let cmd_held = if cfg!(target_os = "macos") {
+                event.modifiers.platform
+            } else {
+                event.modifiers.control
+            };
+            if cmd_held {
+                if let Some(line_text) = self.state.editor.lines.get(line) {
+                    if let Some(url) = source_link_at(line_text, col) {
+                        cx.stop_propagation();
+                        cx.open_url(&url);
+                        return;
+                    }
+                }
+            }
+        }
         if event.button == MouseButton::Middle {
             let offset = self.state.editor.offset_for_position((line, col));
             self.state.editor.set_column_ranges(vec![offset..offset]);
@@ -1338,5 +1354,94 @@ impl EntityInputHandler for WorkspaceView {
             .sum::<usize>()
             + col;
         Some(char_to_utf16(chars_in_lines(&lines), offset))
+    }
+}
+
+/// Extracts a Markdown link `[text](url)`, `<url>`, or bare `http(s)://` URL at `col` (char index).
+fn source_link_at(line: &str, col: usize) -> Option<String> {
+    let byte_at = line
+        .char_indices()
+        .nth(col)
+        .map(|(b, _)| b)
+        .unwrap_or(line.len());
+
+    // 1. Markdown inline links: `[label](url)` (excluding images `![alt](url)`).
+    let mut search = 0usize;
+    while let Some(rel_open) = line[search..].find('[') {
+        let open = search + rel_open;
+        let is_image = open > 0 && line.as_bytes()[open - 1] == b'!';
+        if !is_image {
+            if let Some(rel_mid) = line[open + 1..].find("](") {
+                let mid = open + 1 + rel_mid;
+                let label = &line[open + 1..mid];
+                if !label.contains('[') && !label.contains(']') {
+                    if let Some(rel_close) = line[mid + 2..].find(')') {
+                        let close = mid + 2 + rel_close;
+                        if byte_at >= open && byte_at <= close {
+                            let raw = line[mid + 2..close].trim();
+                            let url = raw.split_whitespace().next().unwrap_or("");
+                            if !url.is_empty() {
+                                return Some(url.to_string());
+                            }
+                        }
+                        search = close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        search = open + 1;
+    }
+
+    // 2. Autolinks `<https://...>`, `<http://...>`, `<mailto:...>`.
+    search = 0;
+    while let Some(rel_open) = line[search..].find('<') {
+        let open = search + rel_open;
+        if let Some(rel_close) = line[open + 1..].find('>') {
+            let close = open + 1 + rel_close;
+            if byte_at >= open && byte_at <= close {
+                let inner = line[open + 1..close].trim();
+                if inner.starts_with("http://")
+                    || inner.starts_with("https://")
+                    || inner.starts_with("mailto:")
+                {
+                    return Some(inner.to_string());
+                }
+            }
+            search = close + 1;
+        } else {
+            break;
+        }
+    }
+
+    // 3. Bare `https://` or `http://` URLs.
+    for (range, url) in zmark_core::ast::bare_url_ranges(line) {
+        if byte_at >= range.start && byte_at < range.end {
+            return Some(url.to_string());
+        }
+    }
+
+    None
+}
+
+#[cfg(test)]
+mod source_link_tests {
+    use super::source_link_at;
+
+    #[test]
+    fn does_not_span_across_unrelated_brackets() {
+        let line = "[a] and [b](https://example.com)";
+        // Clicking "and" (col 5) must not match `[b](...)`.
+        assert_eq!(source_link_at(line, 5), None);
+        // Clicking inside `[b](...)` (col 9) must match.
+        assert_eq!(source_link_at(line, 9).as_deref(), Some("https://example.com"));
+    }
+
+    #[test]
+    fn detects_autolink_and_bare_url_with_unicode_prefix() {
+        let line = "看 <https://a.com> 或 https://b.com/x";
+        assert_eq!(source_link_at(line, 4).as_deref(), Some("https://a.com"));
+        assert_eq!(source_link_at(line, 22).as_deref(), Some("https://b.com/x"));
+        assert_eq!(source_link_at(line, 0), None);
     }
 }
