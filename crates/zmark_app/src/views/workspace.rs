@@ -3950,7 +3950,7 @@ impl WorkspaceView {
                     ).into_any_element() }
 )
             .when(cfg!(target_os = "windows") && !is_fullscreen, |el| {
-                el.child(render_window_controls(theme))
+                el.child(render_window_controls(theme, window.is_maximized()))
             })
     }
 
@@ -6362,9 +6362,21 @@ enum ModalButtonRole {
 /// canvas header is the single title bar. These client-drawn buttons use the
 /// native non-client hit-test areas, which keeps minimise/maximise/close and
 /// Snap behaviour identical to a system caption bar.
-pub(crate) fn render_window_controls(theme: &crate::theme::ThemeColors) -> impl IntoElement {
+pub(crate) fn render_window_controls(
+    theme: &crate::theme::ThemeColors,
+    is_maximized: bool,
+) -> impl IntoElement {
+    const CLOSE_BUTTON: &str = "btn_window_close";
+    const CLOSE_HOVER_BG: u32 = 0xC42B1C;
+
     let color = theme.text_primary;
     let hover = theme.hover_bg();
+    // Different viewBox padding needs different sizes to match the visible glyphs.
+    let (maximize_icon, maximize_size) = if is_maximized {
+        ("icons/copy.svg", 13.)
+    } else {
+        ("icons/square.svg", 14.)
+    };
     div()
         .id("windows_window_controls")
         .flex()
@@ -6374,21 +6386,32 @@ pub(crate) fn render_window_controls(theme: &crate::theme::ThemeColors) -> impl 
         .child(render_window_control_button(
             "btn_window_minimize",
             WindowControlArea::Min,
-            render_window_minimize_icon(color),
+            svg().path("icons/minus.svg").size(px(18.)).text_color(color),
             hover,
         ))
         .child(render_window_control_button(
             "btn_window_maximize",
             WindowControlArea::Max,
-            render_window_maximize_icon(color),
+            svg()
+                .path(maximize_icon)
+                .size(px(maximize_size))
+                .text_color(color),
             hover,
         ))
-        .child(render_window_control_button(
-            "btn_window_close",
-            WindowControlArea::Close,
-            render_window_close_icon(color),
-            hover,
-        ))
+        .child(
+            render_window_control_button(
+                CLOSE_BUTTON,
+                WindowControlArea::Close,
+                svg()
+                    .path("icons/x.svg")
+                    .id("window_close_glyph")
+                    .size(px(18.))
+                    .text_color(color)
+                    .group_hover(CLOSE_BUTTON, |style| style.text_color(white())),
+                rgb(CLOSE_HOVER_BG).into(),
+            )
+            .group(CLOSE_BUTTON),
+        )
 }
 
 fn render_window_control_button(
@@ -6396,7 +6419,7 @@ fn render_window_control_button(
     area: WindowControlArea,
     icon: impl IntoElement + 'static,
     hover: Hsla,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .id(id)
         .w(px(crate::platform::WINDOW_CONTROL_BUTTON_WIDTH))
@@ -6412,25 +6435,6 @@ fn render_window_control_button(
         .occlude()
         .window_control_area(area)
         .child(icon)
-}
-
-fn render_window_minimize_icon(color: Hsla) -> impl IntoElement {
-    div().w(px(10.)).h(px(1.)).bg(color)
-}
-
-fn render_window_maximize_icon(color: Hsla) -> impl IntoElement {
-    div()
-        .w(px(10.))
-        .h(px(10.))
-        .border_1()
-        .border_color(color)
-}
-
-fn render_window_close_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/x.svg")
-        .size(px(10.))
-        .text_color(color)
 }
 
 // Standard Lucide SVG icons rendered natively by GPUI

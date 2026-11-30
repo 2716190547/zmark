@@ -1096,7 +1096,10 @@ impl Render for SettingsWindowView {
                         .border_b_1()
                         .border_color(theme.border)
                         .child(div().flex_1().h_full().occlude().window_control_area(WindowControlArea::Drag))
-                        .child(crate::views::workspace::render_window_controls(&theme)),
+                        .child(crate::views::workspace::render_window_controls(
+                            &theme,
+                            window.is_maximized(),
+                        )),
                 )
             })
     }
