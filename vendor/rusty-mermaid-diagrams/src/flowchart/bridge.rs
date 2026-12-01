@@ -24,11 +24,12 @@ const NODE_LABEL_MAX_WIDTH: f64 = 280.0;
 
 /// Diagrams with at least this many vertices get the roomier "large" spacing below.
 const LARGE_DIAGRAM_VERTICES: usize = 12;
-/// Narrower wrap and tighter columns keep wide diagrams from sprawling sideways,
-/// while the taller rank gap spends the saved width on readability.
+/// Narrower wrap keeps wide diagrams from sprawling sideways, while taller rank
+/// and edge gaps keep cross-subgraph edges legible instead of bunching.
 const LARGE_NODE_LABEL_MAX_WIDTH: f64 = 200.0;
-const LARGE_NODESEP: f64 = 40.0;
-const LARGE_RANKSEP: f64 = 50.0;
+const LARGE_NODESEP: f64 = 52.0;
+const LARGE_RANKSEP: f64 = 72.0;
+const LARGE_EDGESEP: f64 = 30.0;
 
 /// Layout result: node positions and edge points.
 #[derive(Debug)]
@@ -58,7 +59,8 @@ pub fn layout(diagram: &FlowDiagram) -> LayoutResult {
 /// Layout with a custom text measurer.
 pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) -> LayoutResult {
     let text_style = TextStyle::default();
-    let large = diagram.vertices.len() >= LARGE_DIAGRAM_VERTICES;
+    let large = diagram.vertices.len() >= LARGE_DIAGRAM_VERTICES
+        || (diagram.subgraphs.len() >= 2 && diagram.edges.len() >= 15);
     let max_label_width = if large { LARGE_NODE_LABEL_MAX_WIDTH } else { NODE_LABEL_MAX_WIDTH };
     let labels: Vec<String> = diagram
         .vertices
@@ -74,6 +76,7 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
     if large {
         config.nodesep = LARGE_NODESEP;
         config.ranksep = LARGE_RANKSEP;
+        config.edgesep = LARGE_EDGESEP;
     }
     let extracted = extract_directed_subgraphs(diagram, &mut graph, &id_map, measurer);
 
@@ -88,6 +91,7 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
     let (mut nodes, mut max_x, mut max_y) =
         extract_flow_nodes(diagram, labels, &graph, &id_map, &node_styles);
     let mut edges = extract_edge_layouts(diagram, &graph, &nid_to_id, measurer);
+    spread_edge_ports(&nodes, &mut edges);
     let (mut subgraphs, sg_max_x, sg_max_y) = extract_subgraph_layouts(diagram, &graph, &id_map);
     max_x = max_x.max(sg_max_x);
     max_y = max_y.max(sg_max_y);
@@ -575,6 +579,121 @@ fn extract_edge_layouts(
     }
 
     edges
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PortFace {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+fn detect_port_face(node: &NodeLayout, pt: Point) -> Option<PortFace> {
+    let hw = node.width / 2.0;
+    let hh = node.height / 2.0;
+    if hw <= 1.0 || hh <= 1.0 {
+        return None;
+    }
+    let dx_top = (pt.y - (node.y - hh)).abs();
+    let dx_bot = (pt.y - (node.y + hh)).abs();
+    let dx_left = (pt.x - (node.x - hw)).abs();
+    let dx_right = (pt.x - (node.x + hw)).abs();
+    let min_d = dx_top.min(dx_bot).min(dx_left).min(dx_right);
+    if min_d > 4.0 {
+        return None;
+    }
+    if (min_d - dx_top).abs() < 1e-6 {
+        Some(PortFace::Top)
+    } else if (min_d - dx_bot).abs() < 1e-6 {
+        Some(PortFace::Bottom)
+    } else if (min_d - dx_left).abs() < 1e-6 {
+        Some(PortFace::Left)
+    } else {
+        Some(PortFace::Right)
+    }
+}
+
+/// Spreads multiple edge endpoints that share the same rectangular node face so
+/// fan-out/fan-in edges separate cleanly instead of pinching at the center.
+fn spread_edge_ports(nodes: &[NodeLayout], edges: &mut [EdgeLayout]) {
+    let node_map: BTreeMap<&str, &NodeLayout> =
+        nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    // (node_id, is_outgoing, face) -> Vec<(edge_idx, sort_key, tie_key)>
+    let mut groups: BTreeMap<(String, bool, PortFace), Vec<(usize, f64, f64)>> = BTreeMap::new();
+
+    for (idx, edge) in edges.iter().enumerate() {
+        if edge.points.len() < 2 {
+            continue;
+        }
+        let last = edge.points.len() - 1;
+        for is_outgoing in [true, false] {
+            let nid = if is_outgoing { &edge.src } else { &edge.dst };
+            let Some(&node) = node_map.get(nid.as_str()) else {
+                continue;
+            };
+            if !matches!(node.shape, Shape::Rect | Shape::RoundedRect | Shape::Subroutine) {
+                continue;
+            }
+            let end_pt = if is_outgoing { edge.points[0] } else { edge.points[last] };
+            let adj_pt = if is_outgoing { edge.points[1] } else { edge.points[last - 1] };
+            let far_pt = if is_outgoing { edge.points[last] } else { edge.points[0] };
+            let Some(face) = detect_port_face(node, end_pt) else {
+                continue;
+            };
+            let (sort_key, tie_key) = match face {
+                PortFace::Top | PortFace::Bottom => (adj_pt.x, far_pt.x),
+                PortFace::Left | PortFace::Right => (adj_pt.y, far_pt.y),
+            };
+            groups
+                .entry((nid.clone(), is_outgoing, face))
+                .or_default()
+                .push((idx, sort_key, tie_key));
+        }
+    }
+
+    for ((nid, is_outgoing, face), mut items) in groups {
+        if items.len() < 2 {
+            continue;
+        }
+        let Some(&node) = node_map.get(nid.as_str()) else {
+            continue;
+        };
+        items.sort_by(|a, b| {
+            a.1.total_cmp(&b.1)
+                .then_with(|| a.2.total_cmp(&b.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let count = items.len();
+        let span_dim = match face {
+            PortFace::Top | PortFace::Bottom => node.width,
+            PortFace::Left | PortFace::Right => node.height,
+        };
+        let max_half = (span_dim * 0.5 - 8.0).max(0.0);
+        let spread_half = (span_dim * 0.36)
+            .min((count - 1) as f64 * 11.0)
+            .min(max_half);
+        if spread_half <= 1.0 {
+            continue;
+        }
+
+        for (i, (edge_idx, _, _)) in items.into_iter().enumerate() {
+            let t = (i as f64 / (count - 1) as f64) * 2.0 - 1.0; // [-1.0, 1.0]
+            let offset = t * spread_half;
+            let edge = &mut edges[edge_idx];
+            let pt = if is_outgoing {
+                &mut edge.points[0]
+            } else {
+                let last = edge.points.len() - 1;
+                &mut edge.points[last]
+            };
+            match face {
+                PortFace::Top | PortFace::Bottom => pt.x = node.x + offset,
+                PortFace::Left | PortFace::Right => pt.y = node.y + offset,
+            }
+        }
+    }
 }
 
 /// Inner edge data from an extracted subgraph layout.
