@@ -169,17 +169,6 @@ flowchart LR
     }
 
     #[test]
-    fn hsl_round_trip_keeps_colors() {
-        for c in [[0x00, 0x71, 0xE3], [0xD9, 0x53, 0x2F], [0x2E, 0x9E, 0x5B], [0x80, 0x80, 0x80]] {
-            let (h, s, l) = rgb_to_hsl(c);
-            let back = hsl_to_rgb(h, s, l);
-            for i in 0..3 {
-                assert!((back[i] as i32 - c[i] as i32).abs() <= 1, "{c:?} -> {back:?}");
-            }
-        }
-    }
-
-    #[test]
     fn edges_take_a_tint_from_the_accent() {
         let code = "flowchart TD\n    A --> B\n";
         let accent = [0xD9, 0x53, 0x2F];
@@ -1131,6 +1120,15 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
     fixed
 }
 
+fn mix_rgb(base: [u8; 3], accent: [u8; 3], share: f32) -> [u8; 3] {
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        let mixed = base[i] as f32 * (1.0 - share) + accent[i] as f32 * share;
+        out[i] = mixed.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
 fn rgb([r, g, b]: [u8; 3]) -> rusty_mermaid::Color {
     rusty_mermaid::Color::rgb(r, g, b)
 }
@@ -1139,100 +1137,38 @@ fn rgba([r, g, b]: [u8; 3], a: u8) -> rusty_mermaid::Color {
     rusty_mermaid::Color::rgba(r, g, b, a)
 }
 
-fn rgb_to_hsl([r, g, b]: [u8; 3]) -> (f32, f32, f32) {
-    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let d = max - min;
-    if d < 1e-6 {
-        return (0.0, 0.0, l);
-    }
-    let s = d / (1.0 - (2.0 * l - 1.0).abs());
-    let h = if max == r {
-        ((g - b) / d).rem_euclid(6.0)
-    } else if max == g {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    } * 60.0;
-    (h, s, l)
-}
+/// Light themes mix toward a dark neutral gray, dark themes toward a pale one.
+const LIGHT_INK: [u8; 3] = [70, 72, 80];
+const DARK_INK: [u8; 3] = [200, 204, 214];
+const LIGHT_PAPER: [u8; 3] = [255, 255, 255];
+const DARK_PAPER: [u8; 3] = [32, 33, 40];
 
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
-    let h = h.rem_euclid(360.0);
-    let (s, l) = (s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = l - c / 2.0;
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let byte = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
-    [byte(r), byte(g), byte(b)]
-}
-
-/// Hue of the accent, with a fallback for near-gray accents that have no usable hue.
-fn accent_hue(accent: [u8; 3]) -> (f32, f32) {
-    let (h, s, _) = rgb_to_hsl(accent);
-    if s < 0.12 { (220.0, 0.10) } else { (h, s) }
-}
-
-/// Edge color: a muted complement of the accent. It reads as a warm or cool neutral that
-/// sits apart from the accent-colored nodes without clashing with them.
+/// Edge color: a neutral ink with 35% of the app accent, so edges follow the palette
+/// while staying readable against the tinted nodes.
 pub fn edge_color_for_accent(accent: [u8; 3], is_dark: bool) -> [u8; 3] {
-    let (h, s) = accent_hue(accent);
-    let sat = (s * 0.35).clamp(0.08, 0.28);
-    hsl_to_rgb(h + 180.0, sat, if is_dark { 0.68 } else { 0.38 })
+    let ink = if is_dark { DARK_INK } else { LIGHT_INK };
+    mix_rgb(ink, accent, 0.35)
 }
 
-/// Builds a harmonized palette from the app accent: nodes in the accent hue, subgraphs in
-/// its split complement (+150°) as a pale wash, edges in a muted complement, and notes in
-/// an adjacent hue (+40°). Saturation is capped so vivid accents stay calm in diagrams.
+/// Recolors nodes, subgraphs, edges and the other structural colors from the app accent,
+/// replacing the stock lavender nodes and sage subgraphs.
 fn apply_accent(theme: &mut rusty_mermaid::Theme, accent: [u8; 3], is_dark: bool) {
-    let (h, s) = accent_hue(accent);
-    let sat = |k: f32, lo: f32, hi: f32| (s * k).clamp(lo, hi);
-    let group_h = h + 150.0;
-    let note_h = h + 40.0;
+    let (paper, ink) = if is_dark { (DARK_PAPER, DARK_INK) } else { (LIGHT_PAPER, LIGHT_INK) };
+    let tint = |share: f32| mix_rgb(paper, accent, share);
+    let stroke = mix_rgb(ink, accent, if is_dark { 0.55 } else { 0.70 });
+    let edge = edge_color_for_accent(accent, is_dark);
 
-    let (node_fill, node_stroke, group_fill, group_stroke, label_bg, note_fill, note_stroke);
-    if is_dark {
-        node_fill = hsl_to_rgb(h, sat(0.45, 0.10, 0.40), 0.24);
-        node_stroke = hsl_to_rgb(h, sat(0.70, 0.15, 0.60), 0.62);
-        group_fill = hsl_to_rgb(group_h, sat(0.30, 0.06, 0.22), 0.16);
-        group_stroke = hsl_to_rgb(group_h, sat(0.35, 0.08, 0.28), 0.40);
-        label_bg = hsl_to_rgb(group_h, sat(0.25, 0.05, 0.18), 0.18);
-        note_fill = hsl_to_rgb(note_h, sat(0.45, 0.10, 0.35), 0.22);
-        note_stroke = hsl_to_rgb(note_h, sat(0.60, 0.12, 0.50), 0.55);
-    } else {
-        node_fill = hsl_to_rgb(h, sat(0.80, 0.15, 0.75), 0.94);
-        node_stroke = hsl_to_rgb(h, sat(0.65, 0.15, 0.55), 0.55);
-        group_fill = hsl_to_rgb(group_h, sat(0.45, 0.10, 0.40), 0.965);
-        group_stroke = hsl_to_rgb(group_h, sat(0.30, 0.08, 0.28), 0.72);
-        label_bg = hsl_to_rgb(group_h, sat(0.35, 0.08, 0.30), 0.975);
-        note_fill = hsl_to_rgb(note_h, sat(0.85, 0.20, 0.80), 0.92);
-        note_stroke = hsl_to_rgb(note_h, sat(0.55, 0.15, 0.50), 0.55);
-    }
-
-    theme.node_fill = rgb(node_fill);
-    theme.node_stroke = rgb(node_stroke);
-    theme.edge_stroke = rgb(edge_color_for_accent(accent, is_dark));
-    theme.edge_label_bg = rgba(label_bg, 230);
-    theme.end_inner_fill = rgb(node_stroke);
-    theme.composite_fill = rgb(group_fill);
-    theme.composite_stroke = rgb(node_stroke);
-    theme.subgraph_fill = rgb(group_fill);
-    theme.subgraph_stroke = rgb(group_stroke);
-    theme.note_fill = rgb(note_fill);
-    theme.note_stroke = rgb(note_stroke);
-    theme.lifeline_stroke = rgb(group_stroke);
-    theme.activation_fill = rgba(node_fill, 220);
-    theme.activation_stroke = rgb(node_stroke);
+    theme.node_fill = rgb(tint(if is_dark { 0.22 } else { 0.12 }));
+    theme.node_stroke = rgb(stroke);
+    theme.edge_stroke = rgb(edge);
+    theme.edge_label_bg = rgba(tint(if is_dark { 0.12 } else { 0.06 }), 220);
+    theme.end_inner_fill = rgb(stroke);
+    theme.composite_fill = rgb(tint(if is_dark { 0.08 } else { 0.03 }));
+    theme.composite_stroke = rgb(stroke);
+    theme.subgraph_fill = rgba(tint(if is_dark { 0.10 } else { 0.05 }), if is_dark { 255 } else { 200 });
+    theme.subgraph_stroke = rgb(mix_rgb(paper, stroke, if is_dark { 0.55 } else { 0.50 }));
+    theme.lifeline_stroke = rgb(mix_rgb(paper, stroke, 0.60));
+    theme.activation_fill = rgba(tint(if is_dark { 0.30 } else { 0.20 }), 200);
 }
 
 /// Like [`render_to_svg_themed`], with nodes, subgraphs and edges colored from the app's
