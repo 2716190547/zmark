@@ -6074,6 +6074,7 @@ dependencies = [
  "rusty-mermaid-dagre",
  "rusty-mermaid-graph",
  "thiserror 2.0.21",
+ "unicode-linebreak",
  "winnow 0.7.15",
 ]
 

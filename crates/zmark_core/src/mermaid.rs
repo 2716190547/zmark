@@ -35,6 +35,25 @@ graph TD
     }
 
     #[test]
+    fn flowchart_wraps_long_labels_before_layout() {
+        let chinese = "图".repeat(18);
+        let source = format!(
+            r#"flowchart TD
+    A["An architecture diagram with automatic line wrapping"] --> B["{chinese}节点<br/>完成"]
+"#,
+        );
+        let manual = format!(
+            r#"flowchart TD
+    A["An architecture diagram with<br/>automatic line wrapping"] --> B["{chinese}<br/>节点<br/>完成"]
+"#,
+        );
+
+        let svg = render_to_svg(&source).expect("automatic wrapping should render");
+        assert_eq!(svg, render_to_svg(&manual).expect("manual breaks should render"));
+        assert_eq!(svg.matches("dy=\"16.8\"").count(), 3);
+    }
+
+    #[test]
     fn test_render_complex_flowchart_with_subgraphs() {
         let code = r#"
 flowchart TD

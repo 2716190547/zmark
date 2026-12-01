@@ -3,9 +3,11 @@ use std::collections::{BTreeMap, HashSet};
 use rusty_mermaid_core::{
     BBox, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_line_circle, intersect_line_ellipse, intersect_polygon, intersect_rect,
+    parse_inline_markdown,
 };
 use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, NodeLabel};
 use rusty_mermaid_graph::{Graph, NodeId};
+use unicode_linebreak::linebreaks;
 
 use rusty_mermaid_core::Shape;
 
@@ -18,6 +20,7 @@ const PADDING_X: f64 = 16.0;
 const PADDING_Y: f64 = 8.0;
 const DOUBLE_CIRCLE_PAD: f64 = 10.0;
 const EDGE_LABEL_FONT_SIZE: f64 = 12.0;
+const NODE_LABEL_MAX_WIDTH: f64 = 280.0;
 
 /// Layout result: node positions and edge points.
 #[derive(Debug)]
@@ -46,7 +49,13 @@ pub fn layout(diagram: &FlowDiagram) -> LayoutResult {
 
 /// Layout with a custom text measurer.
 pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) -> LayoutResult {
-    let (mut graph, id_map) = build_flow_graph(diagram, measurer);
+    let text_style = TextStyle::default();
+    let labels: Vec<String> = diagram
+        .vertices
+        .iter()
+        .map(|vertex| wrap_node_label(&vertex.label, measurer, &text_style))
+        .collect();
+    let (mut graph, id_map) = build_flow_graph(diagram, &labels, measurer);
 
     let config = DagreConfig {
         rankdir: diagram.direction,
@@ -63,7 +72,7 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
     let nid_to_id: BTreeMap<NodeId, &str> = id_map.iter().map(|(&id, &nid)| (nid, id)).collect();
 
     let (mut nodes, mut max_x, mut max_y) =
-        extract_flow_nodes(diagram, &graph, &id_map, &node_styles);
+        extract_flow_nodes(diagram, labels, &graph, &id_map, &node_styles);
     let mut edges = extract_edge_layouts(diagram, &graph, &nid_to_id, measurer);
     let (mut subgraphs, sg_max_x, sg_max_y) = extract_subgraph_layouts(diagram, &graph, &id_map);
     max_x = max_x.max(sg_max_x);
@@ -91,6 +100,39 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
         width: max_x,
         height: max_y,
     }
+}
+
+fn wrap_node_label(label: &str, measurer: &impl TextMeasure, style: &TextStyle) -> String {
+    let text = strip_html_tags(label);
+    if measurer.measure(&text, style).width <= NODE_LABEL_MAX_WIDTH {
+        return text;
+    }
+
+    let mut wrapped = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            wrapped.push('\n');
+        }
+        // SVG resolves inline emphasis one line at a time.
+        if parse_inline_markdown(line).is_some() {
+            wrapped.push_str(line);
+            continue;
+        }
+
+        let mut start = 0;
+        let mut last_break = 0;
+        for (end, _) in linebreaks(line) {
+            let candidate = line[start..end].trim_end_matches([' ', '\t']);
+            if last_break > start && measurer.measure(candidate, style).width > NODE_LABEL_MAX_WIDTH {
+                wrapped.push_str(line[start..last_break].trim_end_matches([' ', '\t']));
+                wrapped.push('\n');
+                start = last_break;
+            }
+            last_break = end;
+        }
+        wrapped.push_str(&line[start..]);
+    }
+    wrapped
 }
 
 fn apply_subgraph_positions(
@@ -182,6 +224,7 @@ fn recenter_compounds(
 
 fn extract_flow_nodes(
     diagram: &FlowDiagram,
+    labels: Vec<String>,
     graph: &Graph<NodeLabel, EdgeLabel>,
     id_map: &BTreeMap<&str, NodeId>,
     node_styles: &BTreeMap<&str, Style>,
@@ -191,7 +234,7 @@ fn extract_flow_nodes(
     let mut max_x: f64 = 0.0;
     let mut max_y: f64 = 0.0;
 
-    for vertex in &diagram.vertices {
+    for (vertex, label) in diagram.vertices.iter().zip(labels) {
         if sg_ids.contains(vertex.id.as_str()) {
             continue;
         }
@@ -199,7 +242,7 @@ fn extract_flow_nodes(
             let Some(n) = graph.node(nid) else { continue };
             nodes.push(NodeLayout {
                 id: vertex.id.clone(),
-                label: strip_html_tags(&vertex.label),
+                label,
                 shape: vertex.shape,
                 x: n.x,
                 y: n.y,
@@ -321,15 +364,15 @@ fn expand_bounds_and_shift(
 /// Build the dagre graph from the flowchart IR: vertices, subgraph hierarchy, edges.
 fn build_flow_graph<'a>(
     diagram: &'a FlowDiagram,
+    labels: &[String],
     measurer: &impl TextMeasure,
 ) -> (Graph<NodeLabel, EdgeLabel>, BTreeMap<&'a str, NodeId>) {
     let mut graph = Graph::new();
     let style = TextStyle::default();
     let mut id_map: BTreeMap<&str, NodeId> = BTreeMap::new();
 
-    for vertex in &diagram.vertices {
-        let text = strip_html_tags(&vertex.label);
-        let ts = measurer.measure(&text, &style);
+    for (vertex, text) in diagram.vertices.iter().zip(labels) {
+        let ts = measurer.measure(text, &style);
         let text_w = ts.width + PADDING_X * 2.0;
         let text_h = ts.height + PADDING_Y * 2.0;
 
