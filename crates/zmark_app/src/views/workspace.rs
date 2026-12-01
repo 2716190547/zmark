@@ -254,6 +254,10 @@ pub struct WorkspaceView {
     /// Crisp re-rasterization of the open SVG lightbox at its current zoom, with its pixel size.
     pub lightbox_sharp: Option<(Arc<gpui::RenderImage>, (u32, u32))>,
     pub lightbox_sharp_want: (u32, u32),
+    /// Visible slice the pending/current sharp image covers when the whole diagram is
+    /// over the raster budget; `None` means it covers the whole diagram.
+    pub lightbox_sharp_want_crop: Option<crate::views::lightbox::SharpCrop>,
+    pub lightbox_sharp_crop: Option<crate::views::lightbox::SharpCrop>,
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
     pub lightbox_sharp_task: Option<gpui::Task<()>>,
     pub syntax_active_task: Option<gpui::Task<()>>,
@@ -441,6 +445,8 @@ impl WorkspaceView {
             local_image_task: None,
             lightbox_sharp: None,
             lightbox_sharp_want: (0, 0),
+            lightbox_sharp_want_crop: None,
+            lightbox_sharp_crop: None,
             lightbox_local_image: None,
             lightbox_sharp_task: None,
             syntax_active_task: None,
@@ -2322,6 +2328,8 @@ impl WorkspaceView {
     fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
         self.lightbox_sharp_task = None;
         self.lightbox_sharp_want = (0, 0);
+        self.lightbox_sharp_want_crop = None;
+        self.lightbox_sharp_crop = None;
         if let Some((image, _)) = self.lightbox_sharp.take() {
             crate::views::lightbox::drop_image_from_atlas(cx, image, window);
         }
@@ -2330,7 +2338,11 @@ impl WorkspaceView {
     /// After zoom settles, re-rasterizes the SVG at zoom x screen scale so enlarged
     /// diagrams stay sharp. The old image stays on screen until the new one is ready.
     fn schedule_lightbox_sharp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let want = crate::views::lightbox::sharp_target_px(&self.lightbox, window.scale_factor());
+        let crop = crate::views::lightbox::sharp_crop(&self.lightbox, window.scale_factor());
+        let want = match crop {
+            Some(crop) => crop.px,
+            None => crate::views::lightbox::sharp_target_px(&self.lightbox, window.scale_factor()),
+        };
         if want == (0, 0) {
             if self.lightbox_sharp.is_some() || self.lightbox_sharp_task.is_some() {
                 self.clear_lightbox_sharp(window, cx);
@@ -2338,18 +2350,31 @@ impl WorkspaceView {
             return;
         }
         let current = self.lightbox_sharp.as_ref().map(|(_, px)| *px);
-        if want == self.lightbox_sharp_want || Some(want) == current {
+        let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
+        if pending || (Some(want) == current && crop == self.lightbox_sharp_crop) {
             return;
         }
         let Some(path) = self.lightbox.svg_path.clone() else { return };
+        let natural = self.lightbox.natural_size;
         self.lightbox_sharp_want = want;
+        self.lightbox_sharp_want_crop = crop;
         let renderer = cx.svg_renderer();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
             let image = cx
                 .background_executor()
                 .spawn(async move {
-                    let bytes = std::fs::read(&path).ok()?;
+                    let mut bytes = std::fs::read(&path).ok()?;
+                    if let Some(crop) = crop {
+                        let (x, y, w, h) = crop.region;
+                        let text = String::from_utf8(bytes).ok()?;
+                        bytes = zmark_core::mermaid::crop_svg_to_region(
+                            &text,
+                            (natural.0 as f64, natural.1 as f64),
+                            (x as f64, y as f64, w as f64, h as f64),
+                        )
+                        .into_bytes();
+                    }
                     let svg = renderer.parse_svg(&bytes).ok()?;
                     renderer
                         .render_parsed(
@@ -2364,10 +2389,14 @@ impl WorkspaceView {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // A newer request or a closed lightbox makes this result stale.
-                if this.lightbox_sharp_want != want || !this.lightbox.is_open {
+                if this.lightbox_sharp_want != want
+                    || this.lightbox_sharp_want_crop != crop
+                    || !this.lightbox.is_open
+                {
                     return;
                 }
                 if let Some(image) = image {
+                    this.lightbox_sharp_crop = crop;
                     if let Some((old, _)) = this.lightbox_sharp.replace((image, want)) {
                         crate::views::lightbox::drop_image_from_atlas(cx, old, window);
                     }
@@ -6098,7 +6127,8 @@ impl Render for WorkspaceView {
                     .when(self.lightbox.is_open, |root| {
                         let sharp = self.lightbox_sharp.as_ref().map(|(image, _)| image.clone())
                             .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
-                        root.child(render_lightbox(&mut self.lightbox, sharp, window.viewport_size(), theme, strings, reduce_motion, cx))
+                        let sharp_region = sharp.as_ref().and(self.lightbox_sharp_crop).map(|crop| crop.region);
+                        root.child(render_lightbox(&mut self.lightbox, sharp, sharp_region, window.viewport_size(), theme, strings, reduce_motion, cx))
                     })
                     .when(self.state.pending_remove_root.is_some(), |root| {
                         root.child(self.render_remove_root_modal(theme, cx))

@@ -120,6 +120,45 @@ flowchart LR
     }
 
     #[test]
+    fn crop_svg_to_region_maps_natural_units_onto_viewbox() {
+        let raw = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000.00 1000.00" width="1000.00" height="500.00"><g></g></svg>"#;
+        let cropped = crop_svg_to_region(raw, (1000.0, 500.0), (100.0, 50.0, 200.0, 100.0));
+        assert!(cropped.contains(r#"viewBox="200.000 100.000 400.000 200.000""#), "{cropped}");
+        assert_eq!(extract_svg_dimensions(&cropped), (200.0, 100.0));
+        assert!(cropped.ends_with("<g></g></svg>"));
+        assert_eq!(crop_svg_to_region(raw, (1000.0, 500.0), (0.0, 0.0, 0.0, 10.0)), raw);
+    }
+
+    #[test]
+    fn flowchart_quoted_edge_and_cylinder_labels_drop_their_quotes() {
+        let code = "flowchart TB\n    A -->|\"REST API\"| B\n    C[(\"MySQL<br/>3306\")]\n    B --> C\n";
+        let svg = render_to_svg(code).expect("should render");
+        assert!(!svg.contains("&quot;"), "quotes are syntax, not label text: {svg}");
+        assert!(svg.contains("REST API"));
+        assert!(svg.contains("MySQL"));
+    }
+
+    #[test]
+    fn large_flowchart_groups_fit_their_children() {
+        let mut code = String::from("flowchart TB\n    subgraph G[\"Solo\"]\n        S[one]\n    end\n    subgraph H[\"Wide\"]\n");
+        for i in 0..12 {
+            code.push_str(&format!("        N{i}[node {i}]\n"));
+        }
+        code.push_str("    end\n    S --> N0\n");
+        let svg = render_to_svg(&code).expect("should render");
+        let rects: Vec<f64> = svg
+            .match_indices("rx=\"5\"")
+            .filter_map(|(i, _)| {
+                let head = &svg[..i];
+                let w = head.rfind("width=\"")? + 7;
+                head[w..].split('"').next()?.parse().ok()
+            })
+            .collect();
+        let narrow = rects.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(narrow < 300.0, "a one-node group must not span the whole diagram: {rects:?}");
+    }
+
+    #[test]
     fn test_apply_texture_budget_clamps_dimensions() {
         // Test 1: Wide diagram (width > max_dimension)
         let raw_wide = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3602.72 1539.60" width="3602.72" height="1539.60"><g></g></svg>"#;
@@ -1298,6 +1337,44 @@ pub fn apply_texture_pixel_budget(svg: &str, target_w: f64, target_h: f64) -> St
     new_tag = set_or_insert_attr(&new_tag, "height", &format!("{:.2}", target_h));
 
     format!("{}{}{}", &svg[..tag_start], new_tag, &svg[tag_end..])
+}
+
+/// Narrows an SVG to one rectangle of it so the rasterizer spends its pixel budget on
+/// that part only. `region` is `(x, y, w, h)` in the diagram's natural size
+/// (`natural` = `extract_svg_dimensions`), which can differ from the viewBox when a
+/// texture budget rewrote width/height.
+pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64, f64)) -> String {
+    let (tag_start, tag_end, root_tag) = match find_root_svg_tag(svg) {
+        Some(res) => res,
+        None => return svg.to_string(),
+    };
+    let (nat_w, nat_h) = natural;
+    let (rx, ry, rw, rh) = region;
+    if !(nat_w > 0.0 && nat_h > 0.0 && rw > 0.0 && rh > 0.0) {
+        return svg.to_string();
+    }
+
+    let vb = get_tag_attr(root_tag, "viewBox")
+        .or_else(|| get_tag_attr(root_tag, "viewbox"))
+        .and_then(|vb| {
+            let parts: Vec<f64> = vb
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            (parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0).then(|| (parts[0], parts[1], parts[2], parts[3]))
+        })
+        .unwrap_or((0.0, 0.0, nat_w, nat_h));
+    let (sx, sy) = (vb.2 / nat_w, vb.3 / nat_h);
+
+    let mut tag = set_or_insert_attr(
+        root_tag,
+        "viewBox",
+        &format!("{:.3} {:.3} {:.3} {:.3}", vb.0 + rx * sx, vb.1 + ry * sy, rw * sx, rh * sy),
+    );
+    tag = set_or_insert_attr(&tag, "width", &format!("{:.2}", rw));
+    tag = set_or_insert_attr(&tag, "height", &format!("{:.2}", rh));
+    format!("{}{}{}", &svg[..tag_start], tag, &svg[tag_end..])
 }
 
 fn find_root_svg_tag(svg: &str) -> Option<(usize, usize, &str)> {

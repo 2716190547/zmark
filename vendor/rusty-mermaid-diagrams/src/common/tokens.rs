@@ -146,7 +146,14 @@ pub fn text_until<'i>(close_delim: char, input: &mut &'i str) -> ModalResult<&'i
             *input = &input[c.len_utf8()..];
         } else if c == close_delim && depth == 0 {
             let consumed = &start[..start.len() - input.len()];
-            return Ok(consumed);
+            // `A[("text")]` and `-->|"text"|` quote the whole label; the quotes are
+            // syntax, not content.
+            let unquoted = consumed
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .filter(|inner| !inner.contains('"'))
+                .unwrap_or(consumed);
+            return Ok(unquoted);
         } else {
             if c == '[' || c == '(' || c == '{' {
                 depth += 1;

@@ -22,6 +22,14 @@ const DOUBLE_CIRCLE_PAD: f64 = 10.0;
 const EDGE_LABEL_FONT_SIZE: f64 = 12.0;
 const NODE_LABEL_MAX_WIDTH: f64 = 280.0;
 
+/// Diagrams with at least this many vertices get the roomier "large" spacing below.
+const LARGE_DIAGRAM_VERTICES: usize = 12;
+/// Narrower wrap and tighter columns keep wide diagrams from sprawling sideways,
+/// while the taller rank gap spends the saved width on readability.
+const LARGE_NODE_LABEL_MAX_WIDTH: f64 = 200.0;
+const LARGE_NODESEP: f64 = 40.0;
+const LARGE_RANKSEP: f64 = 80.0;
+
 /// Layout result: node positions and edge points.
 #[derive(Debug)]
 pub struct LayoutResult {
@@ -50,23 +58,29 @@ pub fn layout(diagram: &FlowDiagram) -> LayoutResult {
 /// Layout with a custom text measurer.
 pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) -> LayoutResult {
     let text_style = TextStyle::default();
+    let large = diagram.vertices.len() >= LARGE_DIAGRAM_VERTICES;
+    let max_label_width = if large { LARGE_NODE_LABEL_MAX_WIDTH } else { NODE_LABEL_MAX_WIDTH };
     let labels: Vec<String> = diagram
         .vertices
         .iter()
-        .map(|vertex| wrap_node_label(&vertex.label, measurer, &text_style))
+        .map(|vertex| wrap_node_label(&vertex.label, measurer, &text_style, max_label_width))
         .collect();
     let (mut graph, id_map) = build_flow_graph(diagram, &labels, measurer);
 
-    let config = DagreConfig {
+    let mut config = DagreConfig {
         rankdir: diagram.direction,
         ..Default::default()
     };
+    if large {
+        config.nodesep = LARGE_NODESEP;
+        config.ranksep = LARGE_RANKSEP;
+    }
     let extracted = extract_directed_subgraphs(diagram, &mut graph, &id_map, measurer);
 
     rusty_mermaid_dagre::pipeline::layout(&mut graph, &config);
 
     apply_subgraph_positions(&extracted, &id_map, &mut graph);
-    recenter_compounds(diagram, &extracted, &id_map, &mut graph);
+    recenter_compounds(diagram, &extracted, &id_map, &mut graph, measurer, &text_style);
 
     let node_styles = resolve_node_styles(diagram);
     let nid_to_id: BTreeMap<NodeId, &str> = id_map.iter().map(|(&id, &nid)| (nid, id)).collect();
@@ -102,9 +116,14 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
     }
 }
 
-fn wrap_node_label(label: &str, measurer: &impl TextMeasure, style: &TextStyle) -> String {
+fn wrap_node_label(
+    label: &str,
+    measurer: &impl TextMeasure,
+    style: &TextStyle,
+    max_width: f64,
+) -> String {
     let text = strip_html_tags(label);
-    if measurer.measure(&text, style).width <= NODE_LABEL_MAX_WIDTH {
+    if measurer.measure(&text, style).width <= max_width {
         return text;
     }
 
@@ -123,7 +142,7 @@ fn wrap_node_label(label: &str, measurer: &impl TextMeasure, style: &TextStyle) 
         let mut last_break = 0;
         for (end, _) in linebreaks(line) {
             let candidate = line[start..end].trim_end_matches([' ', '\t']);
-            if last_break > start && measurer.measure(candidate, style).width > NODE_LABEL_MAX_WIDTH {
+            if last_break > start && measurer.measure(candidate, style).width > max_width {
                 wrapped.push_str(line[start..last_break].trim_end_matches([' ', '\t']));
                 wrapped.push('\n');
                 start = last_break;
@@ -191,11 +210,21 @@ fn apply_subgraph_positions(
     }
 }
 
+/// Horizontal space between a subgraph border and its outermost children.
+const SUBGRAPH_PADDING_X: f64 = 24.0;
+/// Space a subgraph title needs beside its text (label offset on both sides).
+const SUBGRAPH_LABEL_PADDING_X: f64 = 24.0;
+
+/// Fit each compound's box to what it holds. dagre spans a compound from its left to
+/// its right border node, and edges crossing the compound's ranks push those borders
+/// far apart, so a one-node group can come out wider than the whole row of nodes.
 fn recenter_compounds(
     diagram: &FlowDiagram,
     extracted: &[ExtractedLayout],
     id_map: &BTreeMap<&str, NodeId>,
     graph: &mut Graph<NodeLabel, EdgeLabel>,
+    measurer: &impl TextMeasure,
+    text_style: &TextStyle,
 ) {
     for sg in diagram.subgraphs.iter().rev() {
         if extracted.iter().any(|ex| ex.sg_id == sg.id) {
@@ -217,6 +246,16 @@ fn recenter_compounds(
             && max_x.is_finite()
             && let Some(n) = graph.node_mut(nid)
         {
+            let label_w = sg
+                .label
+                .as_deref()
+                .map(|label| measurer.measure(label, text_style).width + SUBGRAPH_LABEL_PADDING_X)
+                .unwrap_or(0.0);
+            let fitted = (max_x - min_x + 2.0 * SUBGRAPH_PADDING_X).max(label_w);
+            // Only ever shrink: dagre already kept sibling groups apart at the old width.
+            if fitted < n.width {
+                n.width = fitted;
+            }
             n.x = (min_x + max_x) / 2.0;
         }
     }
