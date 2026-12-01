@@ -104,7 +104,7 @@ pub struct PaletteDescriptor {
 }
 
 pub const ALL_PALETTES: &[PaletteDescriptor] = &[
-    PaletteDescriptor { id: "default", name: "Default", preview_color: Hsla { h: 13.0 / 360.0, s: 0.48, l: 0.45, a: 1.0 } },
+    PaletteDescriptor { id: "default", name: "Default", preview_color: Hsla { h: 128.0 / 360.0, s: 0.16, l: 0.35, a: 1.0 } },
     PaletteDescriptor { id: "claude", name: "Claude Warm", preview_color: Hsla { h: 35.0 / 360.0, s: 0.9, l: 0.5, a: 1.0 } },
     PaletteDescriptor { id: "macos", name: "macOS Vibrant", preview_color: Hsla { h: 211.0 / 360.0, s: 1.0, l: 0.45, a: 1.0 } },
     PaletteDescriptor { id: "tokyo-night", name: "Tokyo Night", preview_color: Hsla { h: 224.0 / 360.0, s: 0.88, l: 0.72, a: 1.0 } },
@@ -429,7 +429,7 @@ impl ThemeColors {
                 border: rgb(0x32302d).into(),  // Warm dark hairline divider (#32302D)
                 text_primary: rgb(0xf3f1ed).into(), // Warm light stone text (#F3F1ED)
                 text_muted: rgb(0x938e86).into(),   // Warm muted secondary text (#938E86)
-                accent: rgb(0xc8745c).into(),  // Muted terracotta highlight (#C8745C)
+                accent: rgb(0x82a186).into(),  // Muted sage gray-green highlight (#82A186)
                 code_bg: rgb(0x282623).into(),
                 conflict_bg: rgb(0x382218).into(),
                 conflict_border: rgb(0x5e3322).into(),
@@ -457,7 +457,7 @@ impl ThemeColors {
                 border: rgb(0xe6e4de).into(),  // Delicate warm stone hairline divider (#E6E4DE)
                 text_primary: rgb(0x2c2c2c).into(), // Neutral carbon text (#2C2C2C)
                 text_muted: rgb(0x8c8c8c).into(),   // Neutral secondary text (#8C8C8C)
-                accent: rgb(0xa8523b).into(),  // Muted terracotta matching Logo (#A8523B)
+                accent: rgb(0x4c6950).into(),  // Muted sage gray-green accent (#4C6950)
                 code_bg: rgb(0xf6f5ef).into(), // Warm paper code block (#F6F5EF)
                 conflict_bg: rgb(0xfef3e8).into(),
                 conflict_border: rgb(0xfcd9b8).into(),
