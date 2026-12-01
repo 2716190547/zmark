@@ -1027,13 +1027,18 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     render_to_svg_accented(code, is_dark, None)
 }
 
-/// Blends the app's accent color into the edge color: 60% accent, 40% a neutral that
-/// keeps lines readable (dark gray on light themes, pale gray on dark ones).
+/// Share of the accent color mixed into the edge color.
+const EDGE_ACCENT_SHARE: f32 = 0.20;
+
+/// Edge color: an olive-brown, the complement of the purple node strokes (and kin to
+/// the olive subgraph boxes), with a share of the app accent mixed in so it still
+/// follows the palette. Light themes use a dark olive, dark themes a pale one.
 pub fn edge_color_for_accent(accent: [u8; 3], is_dark: bool) -> [u8; 3] {
-    let neutral: [f32; 3] = if is_dark { [207.0, 211.0, 230.0] } else { [68.0, 68.0, 78.0] };
+    let base: [f32; 3] = if is_dark { [185.0, 178.0, 124.0] } else { [104.0, 106.0, 60.0] };
     let mut out = [0u8; 3];
     for i in 0..3 {
-        out[i] = (accent[i] as f32 * 0.6 + neutral[i] * 0.4).round().clamp(0.0, 255.0) as u8;
+        let mixed = base[i] * (1.0 - EDGE_ACCENT_SHARE) + accent[i] as f32 * EDGE_ACCENT_SHARE;
+        out[i] = mixed.round().clamp(0.0, 255.0) as u8;
     }
     out
 }
@@ -1052,7 +1057,8 @@ pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>
         theme.edge_stroke = rusty_mermaid::Color::rgb(r, g, b);
     } else if !is_dark {
         // The stock #333 edges read as black next to the lavender nodes.
-        theme.edge_stroke = rusty_mermaid::Color::rgb(0x6F, 0x6B, 0xB0);
+        let [r, g, b] = edge_color_for_accent([0x93, 0x70, 0xDB], false);
+        theme.edge_stroke = rusty_mermaid::Color::rgb(r, g, b);
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
