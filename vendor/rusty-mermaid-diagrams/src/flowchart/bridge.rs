@@ -28,7 +28,7 @@ const LARGE_DIAGRAM_VERTICES: usize = 12;
 /// while the taller rank gap spends the saved width on readability.
 const LARGE_NODE_LABEL_MAX_WIDTH: f64 = 200.0;
 const LARGE_NODESEP: f64 = 40.0;
-const LARGE_RANKSEP: f64 = 80.0;
+const LARGE_RANKSEP: f64 = 50.0;
 
 /// Layout result: node positions and edge points.
 #[derive(Debug)]

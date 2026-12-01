@@ -385,15 +385,19 @@ pub struct SharpCrop {
 }
 
 const CROP_STEP: f32 = 128.0;
-const CROP_SLACK: f32 = 0.15;
+const CROP_SLACK: f32 = 0.05;
 
-/// When zoom x screen scale would exceed the raster budget (4000px per side, 16MP),
-/// rasterizing the whole diagram makes it blurry. Instead, returns the part on screen
-/// (plus a little slack so small pans keep it covered) to rasterize at full density.
-/// `None` when the whole diagram fits the budget or nothing is on screen.
+/// Peak memory is about 4 bytes per pixel, twice while a new image replaces the old one
+/// (plus a GPU copy), so the crop budget stays well under the whole-image 16MP cap:
+/// 6MP is about 24MB per image.
+const CROP_MAX_PIXELS: f32 = 6_000_000.0;
+const CROP_MAX_SIDE: f32 = 3200.0;
+
+/// When zoom x screen scale would exceed the crop budget, rasterizing the whole diagram
+/// makes it blurry. Instead, returns the part on screen (plus a little slack so small
+/// pans keep it covered), rasterized as densely as the budget allows. `None` when the
+/// whole diagram fits the budget or nothing is on screen.
 pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop> {
-    const MAX_SIDE: f32 = 4000.0;
-    const MAX_PIXELS: f32 = 16_000_000.0;
     let is_svg = state
         .svg_path
         .as_ref()
@@ -406,7 +410,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let (disp_w, disp_h) = (state.natural_size.0 * zoom, state.natural_size.1 * zoom);
     let (full_w, full_h) = (disp_w * scale_factor, disp_h * scale_factor);
     if !(full_w.is_finite() && full_h.is_finite() && zoom > 0.0)
-        || (full_w.max(full_h) <= MAX_SIDE && full_w * full_h <= MAX_PIXELS)
+        || (full_w.max(full_h) <= CROP_MAX_SIDE && full_w * full_h <= CROP_MAX_PIXELS)
     {
         return None;
     }
@@ -427,7 +431,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let ((x0, x1), (y0, y1)) = (snap(x0, x1, disp_w), snap(y0, y1, disp_h));
 
     let (w, h) = ((x1 - x0) * scale_factor, (y1 - y0) * scale_factor);
-    let shrink = (MAX_SIDE / w.max(h)).min((MAX_PIXELS / (w * h)).sqrt()).min(1.0);
+    let shrink = (CROP_MAX_SIDE / w.max(h)).min((CROP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);
     Some(SharpCrop {
         region: (x0 / zoom, y0 / zoom, (x1 - x0) / zoom, (y1 - y0) / zoom),
         px: (((w * shrink).round() as u32).max(1), ((h * shrink).round() as u32).max(1)),

@@ -1010,11 +1010,16 @@ pub fn render_to_svg(code: &str) -> Result<String, String> {
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
-    let theme = if is_dark {
+    let mut theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
         rusty_mermaid::Theme::light()
     };
+    if !is_dark {
+        // The stock #333 edges read as black next to the lavender nodes; an indigo that
+        // shares the node stroke's hue stays clearly visible without dominating.
+        theme.edge_stroke = rusty_mermaid::Color::rgb(0x6F, 0x6B, 0xB0);
+    }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         rusty_mermaid::to_svg(&sanitized, &theme)
