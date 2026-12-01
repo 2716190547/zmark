@@ -3072,9 +3072,11 @@ mod session_restore_tests {
     fn closing_the_welcome_guide_hides_it_until_restored() {
         let dir = tempfile::tempdir().unwrap();
         let prefs_path = dir.path().join("config.toml");
+        // Pin the locale: `Auto` follows `LANG`, and the restored guide must match.
+        let prefs = Preferences { locale: SupportedLocale::En, ..Preferences::default() };
         let mut state = AppState::new_with_preferences_at(
             crate::welcome::document(SupportedLocale::En),
-            Preferences::default(),
+            prefs,
             prefs_path.clone(),
         );
         state.mark_initial_welcome();
