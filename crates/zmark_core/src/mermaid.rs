@@ -174,6 +174,28 @@ flowchart LR
     }
 
     #[test]
+    fn edge_label_line_breaks_keep_chinese_intact() {
+        let code = "flowchart LR\n    A -->|写接口返回统计信息<br/>回写 chunk_count| B\n";
+        let svg = render_to_svg(code).expect("should render");
+        assert!(svg.contains("写接口返回统计信息"), "{svg}");
+        assert!(svg.contains("回写 chunk_count"));
+        assert!(!svg.contains("&lt;br"));
+        assert!(svg.contains("PingFang SC"), "text with Chinese names a Simplified Chinese font first");
+    }
+
+    #[test]
+    fn plain_latin_text_keeps_the_monospace_stack() {
+        let svg = render_to_svg("flowchart LR\n    A[Alpha] --> B[Beta]\n").expect("should render");
+        assert!(!svg.contains("PingFang SC"));
+    }
+
+    #[test]
+    fn br_replacement_leaves_other_angle_brackets_alone() {
+        assert_eq!(replace_br_tags("a<br/>b<BR>c<br />d"), "a\nb\nc\nd");
+        assert_eq!(replace_br_tags("1 < 2 <b>x</b> <brand>"), "1 < 2 <b>x</b> <brand>");
+    }
+
+    #[test]
     fn test_apply_texture_budget_clamps_dimensions() {
         // Test 1: Wide diagram (width > max_dimension)
         let raw_wide = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3602.72 1539.60" width="3602.72" height="1539.60"><g></g></svg>"#;
@@ -1027,6 +1049,67 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     render_to_svg_accented(code, is_dark, None)
 }
 
+/// Font stack for text that contains Chinese. The renderer picks one font per text run and
+/// falls back to whichever installed font has a missing glyph first, which on macOS is
+/// Arial Unicode MS (Japanese/Traditional forms). Naming a Simplified Chinese font first
+/// makes it the run's font, so those glyphs come out right.
+const CJK_FONT_FAMILY: &str = "'PingFang SC', 'Hiragino Sans GB', 'Heiti SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'Intel One Mono', 'SF Mono', 'Menlo', monospace";
+
+fn contains_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c as u32,
+            0x2E80..=0x2FDF | 0x3000..=0x303F | 0x31C0..=0x31EF | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F)
+    })
+}
+
+/// Replaces `<br>` variants with newlines. The SVG backend does this byte by byte, which
+/// turns every non-ASCII character in the same text into mojibake.
+fn replace_br_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let is_br = tail.len() >= 3 && tail.is_char_boundary(3) && tail[..3].eq_ignore_ascii_case("<br");
+        let close = is_br.then(|| tail.find('>')).flatten();
+        match close {
+            Some(end) if tail[3..end].trim().trim_start_matches('/').trim().is_empty() => {
+                out.push('\n');
+                rest = &tail[end + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Rebuilds a scene with `<br>` resolved and a Chinese-capable font on text that needs one.
+fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
+    let mut fixed = rusty_mermaid::Scene::new(scene.width, scene.height);
+    for (index, element) in scene.elements().iter().enumerate() {
+        let mut primitive = element.primitive.clone();
+        if let rusty_mermaid::Primitive::Text { content, style, .. } = &mut primitive {
+            if content.contains('<') {
+                *content = replace_br_tags(content);
+            }
+            if contains_cjk(content) {
+                style.font_family = CJK_FONT_FAMILY.to_string();
+            }
+        }
+        match scene.element_id(index) {
+            Some(id) => fixed.push_identified(primitive, id.clone()),
+            None => fixed.push(primitive),
+        }
+    }
+    fixed
+}
+
 /// Share of the accent color mixed into the edge color.
 const EDGE_ACCENT_SHARE: f32 = 0.20;
 
@@ -1062,7 +1145,10 @@ pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rusty_mermaid::to_svg(&sanitized, &theme)
+        rusty_mermaid::render(&sanitized, &theme).map(|scene| {
+            let scene = fix_scene_text(&scene);
+            rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme)
+        })
     }));
 
     let raw_svg = match render_result {

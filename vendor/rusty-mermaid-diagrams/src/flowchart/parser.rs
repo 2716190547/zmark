@@ -6,7 +6,8 @@ use winnow::token::{any, take_while};
 use crate::common::error::{ParseError, ParseErrorKind};
 use crate::common::styling::{class_apply_body, class_def_body, style_properties, style_stmt_body};
 use crate::common::tokens::{
-    direction, node_id, quoted_string, skip, style_class, text_until, unescape_unicode, ws,
+    direction, node_id, quoted_string, skip, strip_html_tags, style_class, text_until,
+    unescape_unicode, ws,
 };
 
 use super::ir::*;
@@ -455,7 +456,8 @@ fn parse_edge_operator(
         None
     };
 
-    let label = label.map(|l| unescape_unicode(&l));
+    // Resolve `<br/>` and entities here so layout measures the text that gets drawn.
+    let label = label.map(|l| strip_html_tags(&unescape_unicode(&l)));
 
     Ok((label, stroke, start_arrow, end_arrow, minlen))
 }
