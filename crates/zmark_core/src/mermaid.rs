@@ -159,6 +159,21 @@ flowchart LR
     }
 
     #[test]
+    fn edges_take_a_tint_from_the_accent() {
+        let code = "flowchart TD\n    A --> B\n";
+        let accent = [0xD9, 0x53, 0x2F];
+        let [r, g, b] = edge_color_for_accent(accent, false);
+        let svg = render_to_svg_accented(code, false, Some(accent)).expect("should render");
+        assert!(svg.contains(&format!("#{r:02x}{g:02x}{b:02x}")), "{svg}");
+        assert_ne!(
+            svg,
+            render_to_svg_accented(code, false, Some([0x00, 0x71, 0xE3])).unwrap(),
+            "a different accent gives a different edge color"
+        );
+        assert_ne!(edge_color_for_accent(accent, true), edge_color_for_accent(accent, false));
+    }
+
+    #[test]
     fn test_apply_texture_budget_clamps_dimensions() {
         // Test 1: Wide diagram (width > max_dimension)
         let raw_wide = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3602.72 1539.60" width="3602.72" height="1539.60"><g></g></svg>"#;
@@ -1009,15 +1024,34 @@ pub fn render_to_svg(code: &str) -> Result<String, String> {
 
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
+    render_to_svg_accented(code, is_dark, None)
+}
+
+/// Blends the app's accent color into the edge color: 60% accent, 40% a neutral that
+/// keeps lines readable (dark gray on light themes, pale gray on dark ones).
+pub fn edge_color_for_accent(accent: [u8; 3], is_dark: bool) -> [u8; 3] {
+    let neutral: [f32; 3] = if is_dark { [207.0, 211.0, 230.0] } else { [68.0, 68.0, 78.0] };
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        out[i] = (accent[i] as f32 * 0.6 + neutral[i] * 0.4).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+/// Like [`render_to_svg_themed`], with edges and arrowheads tinted from the app's accent.
+/// `None` keeps the built-in edge color.
+pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     let mut theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
         rusty_mermaid::Theme::light()
     };
-    if !is_dark {
-        // The stock #333 edges read as black next to the lavender nodes; an indigo that
-        // shares the node stroke's hue stays clearly visible without dominating.
+    if let Some(accent) = accent {
+        let [r, g, b] = edge_color_for_accent(accent, is_dark);
+        theme.edge_stroke = rusty_mermaid::Color::rgb(r, g, b);
+    } else if !is_dark {
+        // The stock #333 edges read as black next to the lavender nodes.
         theme.edge_stroke = rusty_mermaid::Color::rgb(0x6F, 0x6B, 0xB0);
     }
 
