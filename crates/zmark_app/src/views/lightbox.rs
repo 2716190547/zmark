@@ -1,8 +1,7 @@
 use gpui::prelude::*;
 use gpui::*;
-use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 use zmark_core::i18n::I18nStrings;
 
 use crate::theme::ThemeColors;
@@ -13,57 +12,11 @@ const LIGHTBOX_PADDING: f32 = 16.0;
 const LIGHTBOX_HUD_SPACE: f32 = 88.0;
 const DEFAULT_IMAGE_SIZE: (f32, f32) = (800.0, 640.0);
 
-#[derive(Debug)]
-pub struct LightboxDiagramCache {
-    entries: HashMap<(u64, bool, u8), PathBuf>,
-    order: VecDeque<(u64, bool, u8)>,
-    max_size: usize,
+#[inline]
+fn is_svg_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
-
-impl LightboxDiagramCache {
-    pub fn new(max_size: usize) -> Self {
-        Self {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-            max_size,
-        }
-    }
-
-    pub fn get(&mut self, key: &(u64, bool, u8)) -> Option<PathBuf> {
-        if let Some(path) = self.entries.get(key).cloned() {
-            if let Some(pos) = self.order.iter().position(|k| k == key) {
-                self.order.remove(pos);
-            }
-            self.order.push_back(*key);
-            Some(path)
-        } else {
-            None
-        }
-    }
-
-    pub fn insert(&mut self, key: (u64, bool, u8), path: PathBuf) {
-        if let Some(pos) = self.order.iter().position(|k| k == &key) {
-            self.order.remove(pos);
-        }
-        if let Some(old_path) = self.entries.insert(key, path.clone()) {
-            if old_path != path {
-                let _ = std::fs::remove_file(old_path);
-            }
-        }
-        self.order.push_back(key);
-
-        while self.order.len() > self.max_size {
-            if let Some(evicted_key) = self.order.pop_front() {
-                if let Some(evicted_path) = self.entries.remove(&evicted_key) {
-                    let _ = std::fs::remove_file(evicted_path);
-                }
-            }
-        }
-    }
-}
-
-pub static LIGHTBOX_DIAGRAM_CACHE: LazyLock<Mutex<LightboxDiagramCache>> =
-    LazyLock::new(|| Mutex::new(LightboxDiagramCache::new(1)));
 
 #[cfg(any(test, debug_assertions))]
 pub static TEST_RELEASE_CALL_COUNT: std::sync::atomic::AtomicUsize =
@@ -104,7 +57,6 @@ pub fn release_lightbox_image(path: &std::path::Path, window: &mut Window, cx: &
 pub struct LightboxState {
     pub is_open: bool,
     pub svg_path: Option<PathBuf>,
-    pub hidpi_svg_path: Option<PathBuf>,
     pub is_dark: Option<bool>,
     pub code_hash: Option<u64>,
     pub zoom: f32,
@@ -132,7 +84,6 @@ impl LightboxState {
         Self {
             is_open: false,
             svg_path: None,
-            hidpi_svg_path: None,
             is_dark: None,
             code_hash: None,
             zoom: 1.0,
@@ -149,45 +100,26 @@ impl LightboxState {
     }
 
     pub fn displayed_path(&self) -> Option<&PathBuf> {
-        self.hidpi_svg_path.as_ref().or(self.svg_path.as_ref())
+        self.svg_path.as_ref()
     }
 
-    /// Opens the lightbox with a shared/fallback SVG path.
-    /// If an exclusive HiDPI image was active, returns it for reclamation.
-    /// The shared path itself is NOT returned, protecting preview assets from being dropped on close.
-    pub fn open(&mut self, svg_path: PathBuf, code_hash: u64) -> Option<PathBuf> {
+    /// Opens the lightbox with the given image/SVG path.
+    pub fn open(&mut self, svg_path: PathBuf, code_hash: u64) {
         let size = lightbox_image_size(&svg_path);
-        self.open_with_size(svg_path, code_hash, size)
+        self.open_with_size(svg_path, code_hash, size);
     }
 
-    pub fn open_with_size(&mut self, svg_path: PathBuf, code_hash: u64, size: (f32, f32)) -> Option<PathBuf> {
-        let old_exclusive = self.hidpi_svg_path.take();
+    pub fn open_with_size(&mut self, svg_path: PathBuf, code_hash: u64, size: (f32, f32)) {
         self.natural_size = size;
         self.is_open = true;
         self.svg_path = Some(svg_path);
         self.code_hash = Some(code_hash);
         self.fit_zoom = 1.0;
         self.fit();
-        old_exclusive
     }
 
-    /// Opens the lightbox with an exclusive HiDPI SVG path.
-    /// Returns any previous exclusive HiDPI image for reclamation.
-    pub fn open_hidpi(
-        &mut self,
-        svg_path: PathBuf,
-        hidpi_svg_path: PathBuf,
-        code_hash: u64,
-    ) -> Option<PathBuf> {
-        let old_exclusive = self.open(svg_path, code_hash);
-        self.hidpi_svg_path = Some(hidpi_svg_path);
-        old_exclusive
-    }
-
-    /// Closes the lightbox and returns any exclusive HiDPI SVG path for reclamation.
-    /// If only a shared fallback path was displayed, returns None to avoid dropping preview assets.
-    pub fn close(&mut self) -> Option<PathBuf> {
-        let old_exclusive = self.hidpi_svg_path.take();
+    /// Closes the lightbox and resets view state.
+    pub fn close(&mut self) {
         self.is_open = false;
         self.svg_path = None;
         self.is_dark = None;
@@ -195,7 +127,6 @@ impl LightboxState {
         self.natural_size = DEFAULT_IMAGE_SIZE;
         self.fit_zoom = 1.0;
         self.reset();
-        old_exclusive
     }
 
     pub fn zoom_in(&mut self) {
@@ -328,10 +259,7 @@ impl LightboxState {
 }
 
 fn lightbox_image_size(path: &std::path::Path) -> (f32, f32) {
-    let (w, h) = if path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
-    {
+    let (w, h) = if is_svg_path(path) {
         std::fs::read_to_string(path)
             .map(|svg| zmark_core::mermaid::extract_svg_dimensions(&svg))
             .map(|(w, h)| (w as f32, h as f32))
@@ -348,14 +276,16 @@ fn lightbox_image_size(path: &std::path::Path) -> (f32, f32) {
     }
 }
 
+/// Physical pixel ceiling for a whole-SVG sharp rasterization in the lightbox.
+/// Kept under 4MP (pre-step target 3.6MP, max side 2560px) so CPU + GPU memory stays ~<= 30MB.
+const SHARP_MAX_SIDE: f32 = 2560.0;
+const SHARP_MAX_PIXELS: f32 = 3_600_000.0;
+
 /// Physical pixel size to re-rasterize the open SVG at, or (0, 0) when no re-render applies
 /// (raster image, nothing open). Rounded to 64px steps so small zoom changes reuse the result,
-/// and capped at 4096px per side and 16 megapixels.
+/// and capped at 2560px per side and ~3.7 megapixels.
 pub fn sharp_target_px(state: &LightboxState, scale_factor: f32) -> (u32, u32) {
-    let is_svg = state
-        .svg_path
-        .as_ref()
-        .is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
+    let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
     if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 {
         return (0, 0);
     }
@@ -363,15 +293,17 @@ pub fn sharp_target_px(state: &LightboxState, scale_factor: f32) -> (u32, u32) {
         state.natural_size.0 * state.zoom * scale_factor,
         state.natural_size.1 * state.zoom * scale_factor,
     );
-    let shrink = (4096.0 / w.max(h)).min((16_000_000.0 / (w * h)).sqrt()).min(1.0);
+    let shrink = (SHARP_MAX_SIDE / w.max(h))
+        .min((SHARP_MAX_PIXELS / (w * h)).sqrt())
+        .min(1.0);
     (w, h) = (w * shrink, h * shrink);
     // Step only the long side and derive the other from the natural ratio. Rounding
     // both sides separately changed the aspect ratio, so the sharp image arrived
     // letterboxed inside the `Contain` box and the diagram's height jumped.
     let long = w.max(h).max(1.0);
-    let stepped = (((long / 64.0).ceil() as u32).saturating_mul(64)).clamp(64, 4000) as f32;
+    let stepped = (((long / 64.0).ceil() as u32).saturating_mul(64)).clamp(64, 2560) as f32;
     let scale = stepped / long;
-    let side = |v: f32| ((v * scale).round() as u32).clamp(1, 4000);
+    let side = |v: f32| ((v * scale).round() as u32).clamp(1, 2560);
     (side(w), side(h))
 }
 
@@ -385,23 +317,19 @@ pub struct SharpCrop {
 }
 
 const CROP_STEP: f32 = 128.0;
-const CROP_SLACK: f32 = 0.05;
+const CROP_SLACK: f32 = 0.12;
 
-/// Peak memory is about 4 bytes per pixel, twice while a new image replaces the old one
-/// (plus a GPU copy), so the crop budget stays well under the whole-image 16MP cap:
-/// 6MP is about 24MB per image.
-const CROP_MAX_PIXELS: f32 = 6_000_000.0;
-const CROP_MAX_SIDE: f32 = 3200.0;
+/// Peak memory is ~4 B/px CPU + ~4 B/px GPU (plus brief replacement overlap), so cap cropped
+/// slices at 3MP / 2560px (~12MB CPU + ~12MB GPU).
+const CROP_MAX_PIXELS: f32 = 3_000_000.0;
+const CROP_MAX_SIDE: f32 = 2560.0;
 
 /// When zoom x screen scale would exceed the crop budget, rasterizing the whole diagram
-/// makes it blurry. Instead, returns the part on screen (plus a little slack so small
-/// pans keep it covered), rasterized as densely as the budget allows. `None` when the
-/// whole diagram fits the budget or nothing is on screen.
+/// makes it blurry. Instead, returns the part on screen (plus slack so small pans keep it
+/// covered), rasterized as densely as the budget allows. `None` when the whole diagram fits
+/// the budget or nothing is on screen.
 pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop> {
-    let is_svg = state
-        .svg_path
-        .as_ref()
-        .is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")));
+    let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
     let (vw, vh) = state.viewport;
     if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 || vw <= 0.0 || vh <= 0.0 {
         return None;
@@ -442,6 +370,7 @@ pub fn render_lightbox(
     state: &mut LightboxState,
     sharp: Option<Arc<RenderImage>>,
     sharp_region: Option<(f32, f32, f32, f32)>,
+    fallback_image: Option<Arc<RenderImage>>,
     viewport: Size<Pixels>,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
@@ -560,16 +489,17 @@ pub fn render_lightbox(
                                 cx.notify();
                             }),
                         )
-                        .children(match (sharp, sharp_region, state.displayed_path()) {
-                            // Cropped: the sharp image covers only the visible slice, so the
-                            // whole-diagram fallback stays underneath for everything else.
-                            (Some(image), Some((rx, ry, rw, rh)), fallback) => Some(
+                        .children(match (sharp, sharp_region, fallback_image, state.svg_path.as_ref()) {
+                            // Cropped: the sharp image covers only the visible slice; reuse an
+                            // already-decoded RenderImage underneath instead of loading the full
+                            // SVG through GPUI's ImgResourceLoader.
+                            (Some(image), Some((rx, ry, rw, rh)), fallback, _) => Some(
                                 div()
                                     .relative()
                                     .w(px(image_width * zoom))
                                     .h(px(image_height * zoom))
-                                    .children(fallback.map(|path| {
-                                        img(path.clone())
+                                    .children(fallback.map(|fb| {
+                                        img(fb)
                                             .absolute()
                                             .top_0()
                                             .left_0()
@@ -588,18 +518,33 @@ pub fn render_lightbox(
                                     )
                                     .into_any_element(),
                             ),
-                            (Some(image), None, _) => Some(
+                            (Some(image), None, _, _) => Some(
                                 img(image)
                                     .w(px(image_width * zoom))
                                     .h(px(image_height * zoom))
                                     .object_fit(ObjectFit::Contain)
                                     .into_any_element(),
                             ),
-                            (None, _, Some(path)) => Some(
+                            (None, _, Some(fb), _) => Some(
+                                img(fb)
+                                    .w(px(image_width * zoom))
+                                    .h(px(image_height * zoom))
+                                    .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                            ),
+                            // Non-SVG raster fallback when no decoded LocalImage is attached.
+                            // SVGs wait for `lightbox_sharp` rather than triggering 2x ImgResourceLoader.
+                            (None, _, None, Some(path)) if !is_svg_path(path) => Some(
                                 img(path.clone())
                                     .w(px(image_width * zoom))
                                     .h(px(image_height * zoom))
                                     .object_fit(ObjectFit::Contain)
+                                    .into_any_element(),
+                            ),
+                            (None, _, None, Some(_)) => Some(
+                                div()
+                                    .w(px(image_width * zoom))
+                                    .h(px(image_height * zoom))
                                     .into_any_element(),
                             ),
                             _ => None,

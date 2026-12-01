@@ -258,6 +258,7 @@ pub struct WorkspaceView {
     /// over the raster budget; `None` means it covers the whole diagram.
     pub lightbox_sharp_want_crop: Option<crate::views::lightbox::SharpCrop>,
     pub lightbox_sharp_crop: Option<crate::views::lightbox::SharpCrop>,
+    pub lightbox_fallback: Option<Arc<gpui::RenderImage>>,
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
     pub lightbox_sharp_task: Option<gpui::Task<()>>,
     pub syntax_active_task: Option<gpui::Task<()>>,
@@ -447,6 +448,7 @@ impl WorkspaceView {
             lightbox_sharp_want: (0, 0),
             lightbox_sharp_want_crop: None,
             lightbox_sharp_crop: None,
+            lightbox_fallback: None,
             lightbox_local_image: None,
             lightbox_sharp_task: None,
             syntax_active_task: None,
@@ -489,6 +491,14 @@ impl WorkspaceView {
             }
             if let Some((_, _, image)) = images.loading.take() {
                 images.retired.push(image);
+            }
+            if let Some((image, _)) = view.lightbox_sharp.take() {
+                drop_image_with_optional_window(cx, image, None, view.window_handle);
+            }
+            if let Some(fallback) = view.lightbox_fallback.take() {
+                if Arc::strong_count(&fallback) == 1 {
+                    drop_image_with_optional_window(cx, fallback, None, view.window_handle);
+                }
             }
             if let Some(image) = view.lightbox_local_image.take() { images.retired.push(image); }
             let mut released = std::collections::HashSet::new();
@@ -2036,6 +2046,23 @@ impl WorkspaceView {
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
         self.reveal_active_tab();
+        self.lightbox_sharp_task = None;
+        self.lightbox_sharp_want = (0, 0);
+        self.lightbox_sharp_want_crop = None;
+        self.lightbox_sharp_crop = None;
+        if let Some((image, _)) = self.lightbox_sharp.take() {
+            drop_image_with_optional_window(cx, image, window.as_deref_mut(), self.window_handle);
+        }
+        if let Some(fallback) = self.lightbox_fallback.take() {
+            if Arc::strong_count(&fallback) == 1 {
+                drop_image_with_optional_window(
+                    cx,
+                    fallback,
+                    window.as_deref_mut(),
+                    self.window_handle,
+                );
+            }
+        }
         if let Some(image) = self.lightbox_local_image.take() {
             if let Some(render) = &image.render { cx.drop_image(render.clone(), window.as_deref_mut()); }
         }
@@ -2050,26 +2077,7 @@ impl WorkspaceView {
         self.preview_selection = None;
         self.is_preview_selecting = false;
         self.search_focused = false;
-        if let Some(exclusive_path) = self.lightbox.close() {
-            if let Some(window) = window {
-                crate::views::lightbox::release_lightbox_image(&exclusive_path, window, cx);
-            } else if let Some(handle) = self.window_handle {
-                let p_clone = exclusive_path.clone();
-                if handle
-                    .update(cx, |_view, window, cx| {
-                        crate::views::lightbox::release_lightbox_image(&p_clone, window, cx);
-                    })
-                    .is_err()
-                {
-                    let resource =
-                        gpui::Resource::Path(std::sync::Arc::from(exclusive_path.as_path()));
-                    cx.remove_asset::<gpui::ImgResourceLoader>(&resource);
-                }
-            } else {
-                let resource = gpui::Resource::Path(std::sync::Arc::from(exclusive_path.as_path()));
-                cx.remove_asset::<gpui::ImgResourceLoader>(&resource);
-            }
-        }
+        self.lightbox.close();
         // Park the outgoing document's preview layout; it is keyed by the buffer
         // it was measured for, so an edited or reloaded document starts fresh.
         if let Some(old) = self.preview_doc.take() {
@@ -2356,11 +2364,14 @@ impl WorkspaceView {
         }
         let Some(path) = self.lightbox.svg_path.clone() else { return };
         let natural = self.lightbox.natural_size;
+        let immediate = self.lightbox_sharp.is_none() && self.lightbox_sharp_want == (0, 0);
         self.lightbox_sharp_want = want;
         self.lightbox_sharp_want_crop = crop;
         let renderer = cx.svg_renderer();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            if !immediate {
+                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+            }
             let image = cx
                 .background_executor()
                 .spawn(async move {
@@ -2399,9 +2410,6 @@ impl WorkspaceView {
                     this.lightbox_sharp_crop = crop;
                     if let Some((old, _)) = this.lightbox_sharp.replace((image, want)) {
                         crate::views::lightbox::drop_image_from_atlas(cx, old, window);
-                    }
-                    if let Some(fallback) = this.lightbox.hidpi_svg_path.take() {
-                        crate::views::lightbox::release_lightbox_image(&fallback, window, cx);
                     }
                     cx.notify();
                 }
@@ -2491,14 +2499,17 @@ impl WorkspaceView {
         self.end_drawer_resize();
         self.end_column_resize();
         self.clear_lightbox_sharp(window, cx);
+        if let Some(fallback) = self.lightbox_fallback.take() {
+            if Arc::strong_count(&fallback) == 1 {
+                crate::views::lightbox::drop_image_from_atlas(cx, fallback, window);
+            }
+        }
         if let Some(image) = self.lightbox_local_image.take() {
             let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
                 crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
             if !shared { image.release(window, cx); }
         }
-        if let Some(exclusive_path) = self.lightbox.close() {
-            crate::views::lightbox::release_lightbox_image(&exclusive_path, window, cx);
-        }
+        self.lightbox.close();
     }
 
     pub fn open_lightbox(
@@ -2532,11 +2543,10 @@ impl WorkspaceView {
             });
         self.close_lightbox(window, cx);
         self.lightbox_local_image = target;
-        let evicted = if let Some(image) = &self.lightbox_local_image {
-            self.lightbox.open_with_size(image_path, 0, image.natural_size)
-        } else { self.lightbox.open(image_path, 0) };
-        if let Some(evicted) = evicted {
-            crate::views::lightbox::release_lightbox_image(&evicted, window, cx);
+        if let Some(image) = &self.lightbox_local_image {
+            self.lightbox.open_with_size(image_path, 0, image.natural_size);
+        } else {
+            self.lightbox.open(image_path, 0);
         }
     }
 
@@ -2544,7 +2554,7 @@ impl WorkspaceView {
         &mut self,
         svg_path: std::path::PathBuf,
         code_hash: u64,
-        scale_factor: f32,
+        _scale_factor: f32,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -2556,74 +2566,13 @@ impl WorkspaceView {
         );
         self.state.update_appearance(is_sys_dark);
 
-        let scale_bucket = zmark_core::mermaid::scale_factor_to_bucket(scale_factor);
         let is_dark = self.theme(cx).is_dark;
         self.lightbox.is_dark = Some(is_dark);
 
         let actual_svg_path = resolve_lightbox_svg_path(&svg_path, code_hash, is_dark);
-
-        let orig_svg = std::fs::read_to_string(&actual_svg_path).ok();
-        let targets = orig_svg.as_ref().map(|svg| {
-            let (w, h) = zmark_core::mermaid::extract_svg_dimensions(svg);
-            let mut fitted = LightboxState::new();
-            fitted.open_with_size(actual_svg_path.clone(), code_hash, (w as f32, h as f32));
-            fitted.update_viewport(window.viewport_size());
-            zmark_core::mermaid::calculate_hidpi_dimensions(w * fitted.zoom as f64, h * fitted.zoom as f64, scale_factor)
-        });
-        let cached_path = crate::views::lightbox::LIGHTBOX_DIAGRAM_CACHE.lock().unwrap()
-            .get(&(code_hash, is_dark, scale_bucket));
-        let cached_path = cached_path.filter(|path| {
-            std::fs::read_to_string(path).ok().is_some_and(|svg|
-                Some(zmark_core::mermaid::extract_svg_dimensions(&svg)) == targets)
-        });
-
-        let hidpi_path = if let Some(path) = cached_path {
-            Some(path)
-        } else {
-            if let (Some(orig_svg), Some((target_w, target_h))) = (orig_svg, targets) {
-                let hidpi_svg = zmark_core::mermaid::apply_texture_pixel_budget(
-                    &orig_svg, target_w, target_h,
-                );
-                let cache_dir = std::env::temp_dir().join("zmark").join("mermaid_hidpi");
-                let filename = format!(
-                    "{:016x}_{}_{}_v3.svg",
-                    code_hash,
-                    if is_dark { "dark" } else { "light" },
-                    scale_bucket
-                );
-                let out_path = cache_dir.join(filename);
-
-                if std::fs::create_dir_all(&cache_dir).is_ok()
-                    && std::fs::write(&out_path, &hidpi_svg).is_ok()
-                    && out_path.is_file()
-                {
-                    {
-                        let mut cache = crate::views::lightbox::LIGHTBOX_DIAGRAM_CACHE
-                            .lock()
-                            .unwrap();
-                        cache.insert((code_hash, is_dark, scale_bucket), out_path.clone());
-                    }
-                    Some(out_path)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-
-        if let Some(hidpi_path) = hidpi_path {
-            if let Some(evicted) = self
-                .lightbox
-                .open_hidpi(actual_svg_path, hidpi_path, code_hash)
-            {
-                crate::views::lightbox::release_lightbox_image(&evicted, window, cx);
-            }
-        } else {
-            if let Some(evicted) = self.lightbox.open(actual_svg_path, code_hash) {
-                crate::views::lightbox::release_lightbox_image(&evicted, window, cx);
-            }
-        }
+        self.lightbox_fallback =
+            crate::views::preview::cached_diagram_image(&actual_svg_path, window, cx);
+        self.lightbox.open(actual_svg_path, code_hash);
     }
 
     pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
@@ -4453,10 +4402,14 @@ impl Render for WorkspaceView {
                     let saved_zoom = self.lightbox.zoom;
                     let saved_pan_x = self.lightbox.pan_x;
                     let saved_pan_y = self.lightbox.pan_y;
+                    let saved_fitted = self.lightbox.is_fitted;
                     self.open_lightbox_with_scale(svg_path, code_hash, scale_factor, window, cx);
                     self.lightbox.zoom = saved_zoom;
                     self.lightbox.pan_x = saved_pan_x;
                     self.lightbox.pan_y = saved_pan_y;
+                    self.lightbox.is_fitted = saved_fitted;
+                    self.lightbox.update_viewport(window.viewport_size());
+                    self.schedule_lightbox_sharp(window, cx);
                 }
             }
         }
@@ -6128,7 +6081,9 @@ impl Render for WorkspaceView {
                         let sharp = self.lightbox_sharp.as_ref().map(|(image, _)| image.clone())
                             .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
                         let sharp_region = sharp.as_ref().and(self.lightbox_sharp_crop).map(|crop| crop.region);
-                        root.child(render_lightbox(&mut self.lightbox, sharp, sharp_region, window.viewport_size(), theme, strings, reduce_motion, cx))
+                        let fallback_image = self.lightbox_fallback.clone()
+                            .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
+                        root.child(render_lightbox(&mut self.lightbox, sharp, sharp_region, fallback_image, window.viewport_size(), theme, strings, reduce_motion, cx))
                     })
                     .when(self.state.pending_remove_root.is_some(), |root| {
                         root.child(self.render_remove_root_modal(theme, cx))
@@ -6214,6 +6169,25 @@ where
         base.bg(theme.control_selection_bg()).child(icon)
     } else {
         base.hover(|s| s.bg(theme.hover_bg())).child(icon)
+    }
+}
+
+/// Drops a `RenderImage` from the window sprite atlas using either the active
+/// `Window` reference or a stored `AnyWindowHandle` fallback.
+fn drop_image_with_optional_window(
+    cx: &mut App,
+    image: Arc<gpui::RenderImage>,
+    window: Option<&mut Window>,
+    handle: Option<gpui::AnyWindowHandle>,
+) {
+    if let Some(w) = window {
+        crate::views::lightbox::drop_image_from_atlas(cx, image, w);
+    } else if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::views::lightbox::drop_image_from_atlas(cx, image.clone(), window);
+        });
+    } else {
+        cx.drop_image(image, None);
     }
 }
 

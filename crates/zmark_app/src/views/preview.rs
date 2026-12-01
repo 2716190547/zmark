@@ -1583,6 +1583,15 @@ pub fn cached_diagram_path(code_hash: u64, is_dark: bool) -> Option<std::path::P
     DIAGRAM_CACHE.lock().unwrap().get(&(code_hash, is_dark))
 }
 
+/// Returns the preview's cached `RenderImage` for a diagram SVG path without re-decoding.
+pub fn cached_diagram_image(
+    path: &std::path::Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    mermaid::cached_raster_for_path(path, window, cx)
+}
+
 /// Use GPUI's post-frame callback: RenderOnce marks visibility after Workspace::render.
 pub fn finish_diagram_frame(pinned: Option<&std::path::Path>) -> bool {
     let mut cache = DIAGRAM_CACHE.lock().unwrap();

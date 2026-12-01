@@ -192,6 +192,25 @@ pub(super) fn release_images(paths: &[PathBuf], window: &mut Window, cx: &mut Ap
     }
 }
 
+/// Returns the most recently painted preview `RenderImage` for `path`, if still cached.
+pub(super) fn cached_raster_for_path(
+    path: &std::path::Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let source = REQUESTS
+        .lock()
+        .unwrap()
+        .rasters
+        .iter()
+        .filter(|(source, _)| source.path == path)
+        .max_by_key(|(_, frame)| **frame)
+        .map(|(source, _)| source.clone())?;
+    window
+        .get_asset::<RasterAsset>(&source, cx)
+        .and_then(|res| res.ok())
+}
+
 pub(super) fn themed_path(
     hash: u64,
     dark: bool,

@@ -194,10 +194,8 @@ async fn lightbox_100_percent_uses_original_svg_not_hidpi_texture(cx: &mut TestA
     cx.update(|window, cx| {
         view.update(cx, |ws, cx| {
             ws.open_lightbox(path.clone(), 0xface_bead_1234_5678, window, cx);
-            assert!(
-                ws.lightbox.hidpi_svg_path.is_some(),
-                "test must use the real HiDPI path"
-            );
+            assert!(ws.lightbox.is_open);
+            assert_eq!(ws.lightbox.svg_path.as_deref(), Some(path.as_path()));
             cx.notify();
         });
         let _ = window.draw(cx);
@@ -400,7 +398,17 @@ fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     }
     state.set_zoom(5.0);
     let (w, h) = sharp_target_px(&state, 2.0);
-    assert!(w.max(h) <= 4000 && (w as u64) * (h as u64) <= 16_000_000, "capped: {w}x{h}");
+    assert!(w.max(h) <= 2560 && (w as u64) * (h as u64) <= 4_000_000, "capped: {w}x{h}");
+
+    state.update_viewport(size(px(1200.), px(800.)));
+    state.set_zoom(4.0);
+    let crop = zmark_app::views::lightbox::sharp_crop(&state, 2.0)
+        .expect("4x zoom of 400x200 at 2x scale exceeds 2560px and uses sharp_crop");
+    assert!(
+        crop.px.0.max(crop.px.1) <= 2560 && (crop.px.0 as u64) * (crop.px.1 as u64) <= 3_000_000,
+        "crop capped: {:?}",
+        crop.px
+    );
 
     let png = dir.path().join("p.png");
     image::DynamicImage::new_rgba8(10, 10).save(&png).unwrap();
