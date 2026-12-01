@@ -9,14 +9,29 @@ use std::{
 struct Source {
     code: Arc<str>,
     dark: bool,
-    /// App accent as sRGB; edges are tinted from it, so a palette change re-renders.
-    accent: [u8; 3],
+    /// Editor colors the diagram borrows, so a palette change re-renders.
+    palette: DiagramPalette,
 }
 
-fn accent_rgb(accent: gpui::Hsla) -> [u8; 3] {
-    let rgb = accent.to_rgb();
+use zmark_core::mermaid::DiagramPalette;
+
+fn to_rgb(color: gpui::Hsla) -> [u8; 3] {
+    let rgb = color.to_rgb();
     let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
     [byte(rgb.r), byte(rgb.g), byte(rgb.b)]
+}
+
+fn diagram_palette(theme: &ThemeColors) -> DiagramPalette {
+    DiagramPalette {
+        bg: to_rgb(theme.bg),
+        surface: to_rgb(theme.surface),
+        border: to_rgb(theme.border),
+        text: to_rgb(theme.text_primary),
+        text_muted: to_rgb(theme.text_muted),
+        accent: to_rgb(theme.accent),
+        emphasis: to_rgb(theme.syntax_emphasis),
+        string: to_rgb(theme.syntax_string),
+    }
 }
 struct SvgAsset;
 struct Svg {
@@ -36,7 +51,7 @@ impl Asset for SvgAsset {
             if source.code.len() > 64 * 1024 || source.code.lines().take(2001).count() > 2000 {
                 return Err(Arc::from("Mermaid 输入超过 64KiB 或 2000 行，请拆分图表"));
             }
-            let svg = zmark_core::mermaid::render_to_svg_accented(&source.code, source.dark, Some(source.accent))
+            let svg = zmark_core::mermaid::render_to_svg_with_palette(&source.code, source.dark, &source.palette)
                 .map_err(Arc::<str>::from)?;
             let mut file = tempfile::Builder::new()
                 .prefix("zmark-diagram-")
@@ -217,14 +232,14 @@ pub(super) fn themed_path(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<PathBuf> {
-    let (code, accent) = REQUESTS
+    let (code, palette) = REQUESTS
         .lock()
         .unwrap()
         .entries
         .iter()
         .find(|((candidate, _), _)| *candidate == hash)
-        .map(|(_, request)| (request.source.code.clone(), request.source.accent))?;
-    let source = Source { code, dark, accent };
+        .map(|(_, request)| (request.source.code.clone(), request.source.palette))?;
+    let source = Source { code, dark, palette };
     let result = window.use_asset::<SvgAsset>(&source, cx);
     let path = result
         .as_ref()
@@ -261,15 +276,15 @@ pub(super) struct Mermaid {
 impl RenderOnce for Mermaid {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        let accent = accent_rgb(self.theme.accent);
+        let palette = diagram_palette(&self.theme);
         self.code.hash(&mut hasher);
-        accent.hash(&mut hasher);
+        palette.hash(&mut hasher);
         let hash = hasher.finish();
         let key = (hash, self.theme.is_dark);
         let source = Source {
             code: self.code,
             dark: self.theme.is_dark,
-            accent,
+            palette,
         };
         let result = window.use_asset::<SvgAsset>(&source, cx);
         {
@@ -389,7 +404,16 @@ impl RenderOnce for Mermaid {
 #[cfg(test)]
 mod tests {
     use super::{Mermaid, Source, SvgAsset};
-    const TEST_ACCENT: [u8; 3] = [0xD9, 0x53, 0x2F];
+    const TEST_ACCENT: zmark_core::mermaid::DiagramPalette = zmark_core::mermaid::DiagramPalette {
+        bg: [0xf5, 0xf4, 0xf0],
+        surface: [0xff, 0xff, 0xff],
+        border: [0xe6, 0xe4, 0xde],
+        text: [0x2c, 0x2c, 0x2c],
+        text_muted: [0x8c, 0x8c, 0x8c],
+        accent: [0xD9, 0x53, 0x2F],
+        emphasis: [0x7a, 0x5f, 0x12],
+        string: [0x4f, 0x6f, 0x52],
+    };
     use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, Window};
     use std::sync::Arc;
     struct Card {
@@ -419,7 +443,7 @@ mod tests {
         let source = Source {
             code: Arc::from("graph TD\nStart[Start] --> End[End]"),
             dark: false,
-            accent: TEST_ACCENT,
+            palette: TEST_ACCENT,
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
         assert!(old.file.path().is_file());
@@ -439,7 +463,7 @@ mod tests {
         let dark = Source {
             code: source.code.clone(),
             dark: true,
-            accent: TEST_ACCENT,
+            palette: TEST_ACCENT,
         };
         let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&dark).unwrap().unwrap());
         assert_ne!(old.file.path(), new.file.path());
@@ -454,7 +478,7 @@ mod tests {
         let source = Source {
             code: Arc::from("graph TD\nAlpha[中文] --> Beta[Next]\n"),
             dark: false,
-            accent: TEST_ACCENT,
+            palette: TEST_ACCENT,
         };
         cx.update(|cx| {
             assert!(cx.fetch_asset::<SvgAsset>(&source).is_none());
@@ -473,7 +497,7 @@ mod tests {
         let failed = Source {
             code: Arc::from("not-a-valid-mermaid-diagram @@@"),
             dark: false,
-            accent: TEST_ACCENT,
+            palette: TEST_ACCENT,
         };
         cx.update(|cx| {
             cx.fetch_asset::<SvgAsset>(&failed);

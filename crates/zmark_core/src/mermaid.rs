@@ -169,6 +169,18 @@ flowchart LR
     }
 
     #[test]
+    fn palette_colors_reach_the_svg() {
+        let palette = DiagramPalette {
+            bg: [0xf5, 0xf4, 0xf0], surface: [0xff, 0xff, 0xff], border: [0xe6, 0xe4, 0xde],
+            text: [0x2c, 0x2c, 0x2c], text_muted: [0x8c, 0x8c, 0x8c], accent: [0x4c, 0x69, 0x50],
+            emphasis: [0x7a, 0x5f, 0x12], string: [0x4f, 0x6f, 0x52],
+        };
+        let code = "flowchart LR\n    subgraph G[Group]\n        A --> B\n    end\n";
+        let svg = render_to_svg_with_palette(code, false, &palette).unwrap();
+        assert!(!svg.contains("#ececff") && !svg.contains("#ecf2dc"), "{svg}");
+    }
+
+    #[test]
     fn edges_take_a_tint_from_the_accent() {
         let code = "flowchart TD\n    A --> B\n";
         let accent = [0xD9, 0x53, 0x2F];
@@ -1171,21 +1183,139 @@ fn apply_accent(theme: &mut rusty_mermaid::Theme, accent: [u8; 3], is_dark: bool
     theme.activation_fill = rgba(tint(if is_dark { 0.30 } else { 0.20 }), 200);
 }
 
+/// Editor theme colors that diagrams borrow, as sRGB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DiagramPalette {
+    /// Window/page background.
+    pub bg: [u8; 3],
+    /// Editor canvas.
+    pub surface: [u8; 3],
+    pub border: [u8; 3],
+    pub text: [u8; 3],
+    pub text_muted: [u8; 3],
+    pub accent: [u8; 3],
+    /// Bold/inline-code color; gold in the default palette.
+    pub emphasis: [u8; 3],
+    /// String color; green in the default palette.
+    pub string: [u8; 3],
+}
+
+fn rgb_to_hsl([r, g, b]: [u8; 3]) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    if d < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } * 60.0;
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
+    let h = h.rem_euclid(360.0);
+    let (s, l) = (s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let byte = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    [byte(r), byte(g), byte(b)]
+}
+
+fn mix(a: [u8; 3], b: [u8; 3], share: f32) -> [u8; 3] {
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        out[i] = (a[i] as f32 * (1.0 - share) + b[i] as f32 * share).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+/// Colors a diagram from the editor page: accent nodes on a lightly green-tinted canvas,
+/// subgraphs on the warm page color with a gold cast, and edges in the muted text color
+/// with a little accent. The mix leans yellow-green without making every part one hue.
+fn apply_palette(theme: &mut rusty_mermaid::Theme, p: &DiagramPalette, is_dark: bool) {
+    let k = |light: f32, dark: f32| if is_dark { dark } else { light };
+    // Yellow-green: the accent pulled toward the gold emphasis color, then given a clear
+    // but soft saturation so it reads as a color rather than a gray.
+    let (yg_h, _, _) = rgb_to_hsl(mix(p.accent, p.emphasis, 0.35));
+    let yellow_green = |s: f32, l: f32| hsl_to_rgb(yg_h, s, l);
+
+    let node_fill = yellow_green(k(0.42, 0.20), k(0.90, 0.24));
+    let node_stroke = yellow_green(k(0.30, 0.25), k(0.40, 0.58));
+    let group_fill = mix(p.bg, p.emphasis, k(0.06, 0.07));
+    let group_stroke = mix(p.border, p.emphasis, k(0.30, 0.35));
+    let edge = mix(p.text_muted, yellow_green(0.35, k(0.35, 0.62)), 0.55);
+    let note_fill = mix(p.surface, p.emphasis, k(0.16, 0.22));
+
+    theme.background = rgb(p.surface);
+    theme.node_fill = rgb(node_fill);
+    theme.node_stroke = rgb(node_stroke);
+    theme.node_text = rgb(p.text);
+    theme.edge_stroke = rgb(edge);
+    theme.edge_label_text = rgb(mix(p.text, p.text_muted, 0.3));
+    theme.edge_label_bg = rgba(p.surface, 230);
+    theme.start_fill = rgb(p.text);
+    theme.end_inner_fill = rgb(node_stroke);
+    theme.composite_fill = rgb(group_fill);
+    theme.composite_stroke = rgb(group_stroke);
+    theme.composite_label = rgb(p.text);
+    theme.subgraph_fill = rgb(group_fill);
+    theme.subgraph_stroke = rgb(group_stroke);
+    theme.subgraph_label = rgb(mix(p.text, p.accent, 0.25));
+    theme.note_fill = rgb(note_fill);
+    theme.note_stroke = rgb(mix(p.emphasis, p.border, 0.3));
+    theme.note_text = rgb(p.text);
+    theme.divider_stroke = rgb(p.border);
+    theme.region_stroke = rgb(mix(p.border, p.text_muted, 0.4));
+    theme.lifeline_stroke = rgb(group_stroke);
+    theme.activation_fill = rgb(node_fill);
+    theme.activation_stroke = rgb(node_stroke);
+    theme.grid_stroke = rgb(p.border);
+    theme.muted_text = rgb(p.text_muted);
+}
+
+/// Renders with colors taken from the editor theme.
+pub fn render_to_svg_with_palette(code: &str, is_dark: bool, palette: &DiagramPalette) -> Result<String, String> {
+    render_with(code, is_dark, |theme| apply_palette(theme, palette, is_dark))
+}
+
 /// Like [`render_to_svg_themed`], with nodes, subgraphs and edges colored from the app's
 /// accent. `None` keeps the built-in colors.
 pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>) -> Result<String, String> {
+    render_with(code, is_dark, |theme| {
+        if let Some(accent) = accent {
+            apply_accent(theme, accent, is_dark);
+        } else if !is_dark {
+            // The stock #333 edges read as black next to the lavender nodes.
+            theme.edge_stroke = rgb(edge_color_for_accent([0x93, 0x70, 0xDB], false));
+        }
+    })
+}
+
+fn render_with(code: &str, is_dark: bool, style: impl FnOnce(&mut rusty_mermaid::Theme)) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     let mut theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
         rusty_mermaid::Theme::light()
     };
-    if let Some(accent) = accent {
-        apply_accent(&mut theme, accent, is_dark);
-    } else if !is_dark {
-        // The stock #333 edges read as black next to the lavender nodes.
-        theme.edge_stroke = rgb(edge_color_for_accent([0x93, 0x70, 0xDB], false));
-    }
+    style(&mut theme);
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         rusty_mermaid::render(&sanitized, &theme).map(|scene| {
