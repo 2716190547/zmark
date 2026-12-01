@@ -159,6 +159,16 @@ flowchart LR
     }
 
     #[test]
+    fn nodes_and_subgraphs_follow_the_accent() {
+        let code = "flowchart LR\n    subgraph G[Group]\n        A --> B\n    end\n";
+        let blue = render_to_svg_accented(code, false, Some([0x00, 0x71, 0xE3])).unwrap();
+        assert!(!blue.contains("#ececff"), "stock lavender node fill must be replaced: {blue}");
+        assert!(!blue.contains("#ecf2dc"), "stock sage subgraph fill must be replaced: {blue}");
+        let red = render_to_svg_accented(code, true, Some([0xD9, 0x53, 0x2F])).unwrap();
+        assert!(!red.contains("#2d2d44") && !red.contains("#282b23"), "{red}");
+    }
+
+    #[test]
     fn edges_take_a_tint_from_the_accent() {
         let code = "flowchart TD\n    A --> B\n";
         let accent = [0xD9, 0x53, 0x2F];
@@ -1110,24 +1120,59 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
     fixed
 }
 
-/// Share of the accent color mixed into the edge color.
-const EDGE_ACCENT_SHARE: f32 = 0.20;
-
-/// Edge color: an olive-brown, the complement of the purple node strokes (and kin to
-/// the olive subgraph boxes), with a share of the app accent mixed in so it still
-/// follows the palette. Light themes use a dark olive, dark themes a pale one.
-pub fn edge_color_for_accent(accent: [u8; 3], is_dark: bool) -> [u8; 3] {
-    let base: [f32; 3] = if is_dark { [185.0, 178.0, 124.0] } else { [104.0, 106.0, 60.0] };
+fn mix_rgb(base: [u8; 3], accent: [u8; 3], share: f32) -> [u8; 3] {
     let mut out = [0u8; 3];
     for i in 0..3 {
-        let mixed = base[i] * (1.0 - EDGE_ACCENT_SHARE) + accent[i] as f32 * EDGE_ACCENT_SHARE;
+        let mixed = base[i] as f32 * (1.0 - share) + accent[i] as f32 * share;
         out[i] = mixed.round().clamp(0.0, 255.0) as u8;
     }
     out
 }
 
-/// Like [`render_to_svg_themed`], with edges and arrowheads tinted from the app's accent.
-/// `None` keeps the built-in edge color.
+fn rgb([r, g, b]: [u8; 3]) -> rusty_mermaid::Color {
+    rusty_mermaid::Color::rgb(r, g, b)
+}
+
+fn rgba([r, g, b]: [u8; 3], a: u8) -> rusty_mermaid::Color {
+    rusty_mermaid::Color::rgba(r, g, b, a)
+}
+
+/// Light themes mix toward a dark neutral gray, dark themes toward a pale one.
+const LIGHT_INK: [u8; 3] = [70, 72, 80];
+const DARK_INK: [u8; 3] = [200, 204, 214];
+const LIGHT_PAPER: [u8; 3] = [255, 255, 255];
+const DARK_PAPER: [u8; 3] = [32, 33, 40];
+
+/// Edge color: a neutral ink with 35% of the app accent, so edges follow the palette
+/// while staying readable against the tinted nodes.
+pub fn edge_color_for_accent(accent: [u8; 3], is_dark: bool) -> [u8; 3] {
+    let ink = if is_dark { DARK_INK } else { LIGHT_INK };
+    mix_rgb(ink, accent, 0.35)
+}
+
+/// Recolors nodes, subgraphs, edges and the other structural colors from the app accent,
+/// replacing the stock lavender nodes and sage subgraphs.
+fn apply_accent(theme: &mut rusty_mermaid::Theme, accent: [u8; 3], is_dark: bool) {
+    let (paper, ink) = if is_dark { (DARK_PAPER, DARK_INK) } else { (LIGHT_PAPER, LIGHT_INK) };
+    let tint = |share: f32| mix_rgb(paper, accent, share);
+    let stroke = mix_rgb(ink, accent, if is_dark { 0.55 } else { 0.70 });
+    let edge = edge_color_for_accent(accent, is_dark);
+
+    theme.node_fill = rgb(tint(if is_dark { 0.22 } else { 0.12 }));
+    theme.node_stroke = rgb(stroke);
+    theme.edge_stroke = rgb(edge);
+    theme.edge_label_bg = rgba(tint(if is_dark { 0.12 } else { 0.06 }), 220);
+    theme.end_inner_fill = rgb(stroke);
+    theme.composite_fill = rgb(tint(if is_dark { 0.08 } else { 0.03 }));
+    theme.composite_stroke = rgb(stroke);
+    theme.subgraph_fill = rgba(tint(if is_dark { 0.10 } else { 0.05 }), if is_dark { 255 } else { 200 });
+    theme.subgraph_stroke = rgb(mix_rgb(paper, stroke, if is_dark { 0.55 } else { 0.50 }));
+    theme.lifeline_stroke = rgb(mix_rgb(paper, stroke, 0.60));
+    theme.activation_fill = rgba(tint(if is_dark { 0.30 } else { 0.20 }), 200);
+}
+
+/// Like [`render_to_svg_themed`], with nodes, subgraphs and edges colored from the app's
+/// accent. `None` keeps the built-in colors.
 pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     let mut theme = if is_dark {
@@ -1136,12 +1181,10 @@ pub fn render_to_svg_accented(code: &str, is_dark: bool, accent: Option<[u8; 3]>
         rusty_mermaid::Theme::light()
     };
     if let Some(accent) = accent {
-        let [r, g, b] = edge_color_for_accent(accent, is_dark);
-        theme.edge_stroke = rusty_mermaid::Color::rgb(r, g, b);
+        apply_accent(&mut theme, accent, is_dark);
     } else if !is_dark {
         // The stock #333 edges read as black next to the lavender nodes.
-        let [r, g, b] = edge_color_for_accent([0x93, 0x70, 0xDB], false);
-        theme.edge_stroke = rusty_mermaid::Color::rgb(r, g, b);
+        theme.edge_stroke = rgb(edge_color_for_accent([0x93, 0x70, 0xDB], false));
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
