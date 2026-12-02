@@ -1112,6 +1112,7 @@ impl DiagramPalette {
     pub fn render_svg(self, code: &str) -> Result<String, String> {
         let theme = rusty_mermaid::Theme {
             subgraph_fill: self.group,
+            subgraph_stroke: DiagramColor { a: 150, ..self.group },
             ..if self.dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() }
         };
         render_with_theme(code, &theme)

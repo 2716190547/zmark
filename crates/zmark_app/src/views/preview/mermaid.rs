@@ -438,6 +438,8 @@ mod tests {
             let fill = themed.palette.group;
             assert!(svg.contains(&format!("#{:02x}{:02x}{:02x}", fill.r, fill.g, fill.b)));
             assert!(svg.contains("#de3456"));
+            let border = zmark_core::mermaid::DiagramColor { a: 150, ..fill };
+            assert!(svg.contains(&format!("stroke=\"{border}\"")));
             let ungrouped = "graph LR\nA --> B";
             assert_eq!(themed.palette.render_svg(ungrouped).unwrap(),
                 zmark_core::mermaid::render_to_svg_themed(ungrouped, dark).unwrap());
