@@ -1092,12 +1092,18 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
 
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
-    let theme = if is_dark {
+    render_with_theme(code, &diagram_theme(is_dark))
+}
+
+fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
+    let mut theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
         rusty_mermaid::Theme::light()
     };
-    render_with_theme(code, &theme)
+    // Edges are painted first. Solid default nodes hide routes crossing behind labels.
+    theme.node_fill.a = 255;
+    theme
 }
 
 pub use rusty_mermaid::Color as DiagramColor;
@@ -1113,7 +1119,7 @@ impl DiagramPalette {
         let theme = rusty_mermaid::Theme {
             subgraph_fill: self.group,
             subgraph_stroke: DiagramColor { a: 150, ..self.group },
-            ..if self.dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() }
+            ..diagram_theme(self.dark)
         };
         render_with_theme(code, &theme)
     }

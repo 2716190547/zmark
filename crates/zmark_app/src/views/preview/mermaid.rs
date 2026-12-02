@@ -413,6 +413,7 @@ mod tests {
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
         let original = std::fs::read_to_string(old.file.path()).unwrap();
+        assert!(original.contains(r##"fill="#ececff""##), "default nodes must cover edges behind them");
         assert!(original.contains("#de3456"));
         for (id, dark) in [("claude", false), ("default", true)] {
             cx.update(|_, cx| {

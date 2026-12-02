@@ -135,7 +135,7 @@ impl ThemeColors {
         let tint = if self.id == "default" {
             if self.is_dark { rgb(0xd4b36d) } else { rgb(0xc9c4b8) }
         } else {
-            self.accent.to_rgb()
+            self.border.blend(self.accent.opacity(if self.is_dark { 0.42 } else { 0.30 })).to_rgb()
         };
         let byte = |v: f32| (v * 255.0).round() as u8;
         DiagramPalette {
