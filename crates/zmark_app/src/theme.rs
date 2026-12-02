@@ -132,10 +132,14 @@ impl HslaExt for Hsla {
 impl ThemeColors {
     pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
         use zmark_core::mermaid::{DiagramColor, DiagramPalette};
-        let tint = if self.id == "default" {
-            if self.is_dark { rgb(0xd4b36d) } else { rgb(0xc9c4b8) }
+        let tint = if self.id == "default" && !self.is_dark {
+            rgb(0xc9c4b8)
         } else {
-            self.border.blend(self.accent.opacity(if self.is_dark { 0.42 } else { 0.30 })).to_rgb()
+            Hsla {
+                s: self.border.s.min(0.08),
+                l: if self.is_dark { 0.52 } else { 0.74 },
+                ..self.border
+            }.to_rgb()
         };
         let byte = |v: f32| (v * 255.0).round() as u8;
         DiagramPalette {
