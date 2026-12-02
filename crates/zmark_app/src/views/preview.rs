@@ -1647,7 +1647,6 @@ fn render_mermaid_container(
         }));
 
     if let Some(cb) = on_open_lightbox {
-        let group = SharedString::from(format!("mermaid_card_{code_hash}"));
         let cb = (*cb).clone();
         let p_click = path.clone();
         let cb_btn = cb.clone();
@@ -1664,8 +1663,8 @@ fn render_mermaid_container(
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.surface)
-            .group_hover(group.clone(), |s| s.bg(theme.control_selection_bg()))
+            .bg(theme.control_selection_bg())
+            .hover(|s| s.bg(theme.hover_bg()))
             .tooltip({
                 let t = strings.mermaid_zoom_hint.to_string();
                 move |_window, cx| cx.new(|_| CodeTooltipView { text: t.clone() }).into()
@@ -1682,8 +1681,8 @@ fn render_mermaid_container(
             );
 
         container = container
-            .group(group)
             .cursor(CursorStyle::PointingHand)
+            .hover(|s| s.border_color(theme.accent))
             .on_mouse_down(MouseButton::Left, move |_event, window, app| {
                 app.stop_propagation();
                 cb(p_click.clone(), code_hash, None, window, app);
