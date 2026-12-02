@@ -52,7 +52,6 @@ graph TD
 
     #[test]
     fn state_transition_labels_fit_between_reciprocal_routes() {
-        use rusty_mermaid::Primitive;
         let code = "stateDiagram-v2
             [*] --> Idle
             Idle --> Active: start_session
@@ -61,6 +60,16 @@ graph TD
             Task --> Paused: switch to the knowledge track
             Paused --> Task: resume_task 恢复
             Task --> Active: finish current process";
+        assert_edge_labels_separate(code, 6);
+    }
+
+    #[test]
+    fn flowchart_parallel_branches_keep_both_conditions_readable() {
+        assert_edge_labels_separate("flowchart TD\nA -->|是| B\nA -->|需要另外确认的条件| B", 2);
+    }
+
+    fn assert_edge_labels_separate(code: &str, expected: usize) {
+        use rusty_mermaid::Primitive;
         let theme = diagram_theme(false);
         let scene = rusty_mermaid::render(code, &theme).unwrap();
         let labels: Vec<_> = scene.elements().windows(2).filter_map(|pair| {
@@ -70,7 +79,7 @@ graph TD
                 _ => None,
             }
         }).collect();
-        assert_eq!(labels.len(), 6);
+        assert_eq!(labels.len(), expected);
         for (i, a) in labels.iter().enumerate() {
             for b in &labels[..i] {
                 assert!(a.right() <= b.left() || b.right() <= a.left()

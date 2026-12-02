@@ -1,9 +1,10 @@
 pub mod bridge;
+mod clearance;
 pub mod ir;
 pub mod parser;
 
 use rusty_mermaid_core::{
-    BBox, CurveType, MarkerType, PathSegment, Point, Primitive, Scene, Shape, Style, TextAnchor,
+    BBox, MarkerType, PathSegment, Point, Primitive, Scene, Shape, Style, TextAnchor,
     TextStyle, Theme, interpolate,
 };
 
@@ -15,6 +16,7 @@ use bridge::LayoutResult;
 use ir::{ArrowEnd, StrokeType};
 
 use crate::common::rendering::{
+    EDGE_LABEL_PAD,
     contrasting_label_style, merge_custom_style, overlay_style, render_edge_label,
     shorten_path_for_markers,
 };
@@ -97,7 +99,7 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
     // Paint labels after every edge so crossing paths stay behind the text.
     for edge in &layout.edges {
         if edge.points.len() >= 2 {
-            let mut segments = interpolate(&edge.points, CurveType::Basis);
+            let mut segments = interpolate(&edge.points, edge.curve);
 
             let marker_end = match edge.end_arrow {
                 ArrowEnd::Arrow => Some(MarkerType::ArrowPoint),
@@ -131,10 +133,9 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
 
     for edge in &layout.edges {
         if let Some(label) = &edge.label {
-            if edge.points.len() >= 2 {
-                let mid = edge.points[edge.points.len() / 2];
-                render_edge_label(scene, mid, label, edge.label_size, theme);
-            }
+            let b = &edge.label_box;
+            let size = (b.width - 2.0 * EDGE_LABEL_PAD, b.height - 2.0 * EDGE_LABEL_PAD);
+            render_edge_label(scene, Point::new(b.x, b.y), label, Some(size), theme);
         }
     }
 

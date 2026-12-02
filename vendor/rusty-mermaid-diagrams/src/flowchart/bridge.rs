@@ -1,19 +1,19 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, CurveType, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_line_circle, intersect_line_ellipse, intersect_polygon, intersect_rect,
     parse_inline_markdown,
 };
-use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, NodeLabel};
+use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, LabelPos, NodeLabel};
 use rusty_mermaid_graph::{Graph, NodeId};
 use unicode_linebreak::linebreaks;
 
 use rusty_mermaid_core::Shape;
 
 use super::ir::{ArrowEnd, FlowDiagram, StrokeType};
-use crate::common::layout::{EdgeLayout, NodeLayout};
-use crate::common::rendering::apply_style_properties;
+use crate::common::layout::NodeLayout;
+use crate::common::rendering::{EDGE_LABEL_PAD, apply_style_properties};
 use crate::common::tokens::strip_html_tags;
 
 const PADDING_X: f64 = 16.0;
@@ -39,6 +39,20 @@ pub struct LayoutResult {
     pub subgraphs: Vec<SubgraphLayout>,
     pub width: f64,
     pub height: f64,
+}
+
+#[derive(Debug)]
+pub struct EdgeLayout {
+    pub src: String,
+    pub dst: String,
+    pub points: Vec<Point>,
+    pub curve: CurveType,
+    pub label: Option<String>,
+    pub label_box: BBox,
+    pub stroke: StrokeType,
+    pub start_arrow: ArrowEnd,
+    pub end_arrow: ArrowEnd,
+    pub custom_style: Option<Style>,
 }
 
 #[derive(Debug)]
@@ -90,26 +104,14 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
 
     let (mut nodes, mut max_x, mut max_y) =
         extract_flow_nodes(diagram, labels, &graph, &id_map, &node_styles);
-    let mut edges = extract_edge_layouts(diagram, &graph, &nid_to_id, measurer);
+    let mut edges = extract_edge_layouts(diagram, &graph, &nid_to_id);
     spread_edge_ports(&nodes, &mut edges);
     let (mut subgraphs, sg_max_x, sg_max_y) = extract_subgraph_layouts(diagram, &graph, &id_map);
     max_x = max_x.max(sg_max_x);
     max_y = max_y.max(sg_max_y);
 
-    expand_bounds_and_shift(&edges, &mut nodes, &mut subgraphs, &mut max_x, &mut max_y);
-
-    // Apply shift to edges separately (needs mutable borrow on edges)
-    let (min_x, min_y) = compute_edge_bounds_min(&edges);
-    if min_x < 0.0 || min_y < 0.0 {
-        let dx = if min_x < 0.0 { -min_x } else { 0.0 };
-        let dy = if min_y < 0.0 { -min_y } else { 0.0 };
-        for edge in &mut edges {
-            for pt in &mut edge.points {
-                pt.x += dx;
-                pt.y += dy;
-            }
-        }
-    }
+    super::clearance::clear_titles_and_labels(&mut edges, &nodes, &subgraphs, measurer);
+    expand_bounds_and_shift(&mut edges, &mut nodes, &mut subgraphs, &mut max_x, &mut max_y);
 
     LayoutResult {
         nodes,
@@ -204,6 +206,10 @@ fn apply_subgraph_positions(
                 continue;
             };
             let mut label = EdgeLabel::default();
+            label.x = sg_cx + edge.label_box.x;
+            label.y = sg_cy + edge.label_box.y;
+            label.width = edge.label_box.width;
+            label.height = edge.label_box.height;
             label.points = edge
                 .points
                 .iter()
@@ -334,63 +340,41 @@ fn extract_subgraph_layouts(
     (subgraphs, max_x, max_y)
 }
 
-fn compute_edge_bounds_min(edges: &[EdgeLayout]) -> (f64, f64) {
-    let label_pad = 4.0;
-    let mut min_x: f64 = 0.0;
-    let mut min_y: f64 = 0.0;
-    for edge in edges {
-        for pt in &edge.points {
-            min_x = min_x.min(pt.x);
-            min_y = min_y.min(pt.y);
-        }
-        if let Some(size) = edge.label_size {
-            if edge.points.len() < 2 {
-                continue;
-            }
-            let mid = edge.points[edge.points.len() / 2];
-            let lw = size.0 + label_pad * 2.0;
-            let lh = size.1 + label_pad * 2.0;
-            min_x = min_x.min(mid.x - lw / 2.0);
-            min_y = min_y.min(mid.y - lh / 2.0);
-        }
-    }
-    (min_x, min_y)
-}
-
 fn expand_bounds_and_shift(
-    edges: &[EdgeLayout],
+    edges: &mut [EdgeLayout],
     nodes: &mut [NodeLayout],
     subgraphs: &mut [SubgraphLayout],
     max_x: &mut f64,
     max_y: &mut f64,
 ) {
-    let label_pad = 4.0;
     let mut min_x: f64 = 0.0;
     let mut min_y: f64 = 0.0;
-    for edge in edges {
+    for edge in edges.iter() {
         for pt in &edge.points {
             min_x = min_x.min(pt.x);
             min_y = min_y.min(pt.y);
             *max_x = max_x.max(pt.x);
             *max_y = max_y.max(pt.y);
         }
-        if let Some(size) = edge.label_size {
-            if edge.points.len() < 2 {
-                continue;
-            }
-            let mid = edge.points[edge.points.len() / 2];
-            let lw = size.0 + label_pad * 2.0;
-            let lh = size.1 + label_pad * 2.0;
-            min_x = min_x.min(mid.x - lw / 2.0);
-            min_y = min_y.min(mid.y - lh / 2.0);
-            *max_x = max_x.max(mid.x + lw / 2.0);
-            *max_y = max_y.max(mid.y + lh / 2.0);
+        if edge.label.is_some() {
+            min_x = min_x.min(edge.label_box.left());
+            min_y = min_y.min(edge.label_box.top());
+            *max_x = max_x.max(edge.label_box.right());
+            *max_y = max_y.max(edge.label_box.bottom());
         }
     }
 
     if min_x < 0.0 || min_y < 0.0 {
         let dx = if min_x < 0.0 { -min_x } else { 0.0 };
         let dy = if min_y < 0.0 { -min_y } else { 0.0 };
+        for edge in edges {
+            edge.label_box.x += dx;
+            edge.label_box.y += dy;
+            for point in &mut edge.points {
+                point.x += dx;
+                point.y += dy;
+            }
+        }
         for node in nodes.iter_mut() {
             node.x += dx;
             node.y += dy;
@@ -484,9 +468,11 @@ fn build_flow_graph<'a>(
         let mut label = EdgeLabel::default();
         label.minlen = edge.minlen.min(10);
         if let Some(text) = &edge.label {
+            let style = TextStyle { font_size: EDGE_LABEL_FONT_SIZE, ..Default::default() };
             let ts = measurer.measure(text, &style);
-            label.width = ts.width;
-            label.height = ts.height;
+            label.width = ts.width + 2.0 * EDGE_LABEL_PAD;
+            label.height = ts.height + 2.0 * EDGE_LABEL_PAD;
+            label.labelpos = LabelPos::Center;
         }
         graph.add_edge(src, dst, label);
     }
@@ -499,7 +485,6 @@ fn extract_edge_layouts(
     diagram: &FlowDiagram,
     graph: &Graph<NodeLabel, EdgeLabel>,
     nid_to_id: &BTreeMap<NodeId, &str>,
-    measurer: &impl TextMeasure,
 ) -> Vec<EdgeLayout> {
     let vertex_shape: BTreeMap<&str, Shape> = diagram
         .vertices
@@ -553,14 +538,6 @@ fn extract_edge_layouts(
         }
         let flow_edge = edge_idx.map(|i| &diagram.edges[i]);
         let label = flow_edge.and_then(|fe| fe.label.clone());
-        let label_size = label.as_ref().map(|text| {
-            let edge_style = TextStyle {
-                font_size: EDGE_LABEL_FONT_SIZE,
-                ..Default::default()
-            };
-            let ts = measurer.measure(text, &edge_style);
-            (ts.width, ts.height)
-        });
         let stroke = flow_edge.map_or(StrokeType::Normal, |fe| fe.stroke);
         let start_arrow = flow_edge.map_or(ArrowEnd::None, |fe| fe.start_arrow);
         let end_arrow = flow_edge.map_or(ArrowEnd::Arrow, |fe| fe.end_arrow);
@@ -569,8 +546,9 @@ fn extract_edge_layouts(
             src: src_id.to_string(),
             dst: dst_id.to_string(),
             points,
+            curve: CurveType::Basis,
             label,
-            label_size,
+            label_box: BBox::new(e.x, e.y, e.width, e.height),
             stroke,
             start_arrow,
             end_arrow,
@@ -700,6 +678,7 @@ fn spread_edge_ports(nodes: &[NodeLayout], edges: &mut [EdgeLayout]) {
 struct InnerEdgeLayout {
     src: String,
     dst: String,
+    label_box: BBox,
     /// Points relative to inner bounding-box center.
     points: Vec<(f64, f64)>,
 }
@@ -838,6 +817,15 @@ fn extract_directed_subgraphs(
             max_y = max_y.max(n.y + n.height / 2.0);
         }
 
+        for edge in inner_g.edge_ids().filter_map(|id| inner_g.edge(id)) {
+            if edge.width > 0.0 && edge.height > 0.0 {
+                min_x = min_x.min(edge.x - edge.width / 2.0);
+                min_y = min_y.min(edge.y - edge.height / 2.0);
+                max_x = max_x.max(edge.x + edge.width / 2.0);
+                max_y = max_y.max(edge.y + edge.height / 2.0);
+            }
+        }
+
         if !min_x.is_finite() {
             continue;
         }
@@ -911,6 +899,7 @@ fn extract_directed_subgraphs(
             inner_edges.push(InnerEdgeLayout {
                 src: src_id.to_string(),
                 dst: dst_id.to_string(),
+                label_box: BBox::new(e.x - center_x, e.y - adj_center_y, e.width, e.height),
                 points,
             });
         }
