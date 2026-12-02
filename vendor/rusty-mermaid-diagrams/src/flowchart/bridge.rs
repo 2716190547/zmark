@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, CurveType, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_line_circle, intersect_line_ellipse, intersect_polygon, intersect_rect,
     parse_inline_markdown,
 };
@@ -46,7 +46,6 @@ pub struct EdgeLayout {
     pub src: String,
     pub dst: String,
     pub points: Vec<Point>,
-    pub curve: CurveType,
     pub label: Option<String>,
     pub label_box: BBox,
     pub stroke: StrokeType,
@@ -59,6 +58,7 @@ pub struct EdgeLayout {
 pub struct SubgraphLayout {
     pub id: String,
     pub label: Option<String>,
+    pub title_size: Option<(f64, f64)>,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -72,6 +72,10 @@ pub fn layout(diagram: &FlowDiagram) -> LayoutResult {
 
 /// Layout with a custom text measurer.
 pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) -> LayoutResult {
+    layout_with_theme(diagram, measurer, &rusty_mermaid_core::Theme::light())
+}
+
+pub(crate) fn layout_with_theme(diagram: &FlowDiagram, measurer: &impl TextMeasure, theme: &rusty_mermaid_core::Theme) -> LayoutResult {
     let text_style = TextStyle::default();
     let large = diagram.vertices.len() >= LARGE_DIAGRAM_VERTICES
         || (diagram.subgraphs.len() >= 2 && diagram.edges.len() >= 15);
@@ -81,7 +85,7 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
         .iter()
         .map(|vertex| wrap_node_label(&vertex.label, measurer, &text_style, max_label_width))
         .collect();
-    let (mut graph, id_map) = build_flow_graph(diagram, &labels, measurer);
+    let (mut graph, id_map) = build_flow_graph(diagram, &labels, measurer, &super::subgraph_label_style(theme));
 
     let mut config = DagreConfig {
         rankdir: diagram.direction,
@@ -92,12 +96,12 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
         config.ranksep = LARGE_RANKSEP;
         config.edgesep = LARGE_EDGESEP;
     }
-    let extracted = extract_directed_subgraphs(diagram, &mut graph, &id_map, measurer);
+    let extracted = extract_directed_subgraphs(diagram, &mut graph, &id_map);
 
     rusty_mermaid_dagre::pipeline::layout(&mut graph, &config);
 
     apply_subgraph_positions(&extracted, &id_map, &mut graph);
-    recenter_compounds(diagram, &extracted, &id_map, &mut graph, measurer, &text_style);
+    recenter_compounds(diagram, &extracted, &id_map, &mut graph);
 
     let node_styles = resolve_node_styles(diagram);
     let nid_to_id: BTreeMap<NodeId, &str> = id_map.iter().map(|(&id, &nid)| (nid, id)).collect();
@@ -110,7 +114,7 @@ pub fn layout_with_measurer(diagram: &FlowDiagram, measurer: &impl TextMeasure) 
     max_x = max_x.max(sg_max_x);
     max_y = max_y.max(sg_max_y);
 
-    super::clearance::clear_titles_and_labels(&mut edges, &nodes, &subgraphs, measurer);
+    super::clearance::place_edge_labels(&mut edges, &nodes, &subgraphs);
     expand_bounds_and_shift(&mut edges, &mut nodes, &mut subgraphs, &mut max_x, &mut max_y);
 
     LayoutResult {
@@ -222,8 +226,6 @@ fn apply_subgraph_positions(
 
 /// Horizontal space between a subgraph border and its outermost children.
 const SUBGRAPH_PADDING_X: f64 = 24.0;
-/// Space a subgraph title needs beside its text (label offset on both sides).
-const SUBGRAPH_LABEL_PADDING_X: f64 = 24.0;
 
 /// Fit each compound's box to what it holds. dagre spans a compound from its left to
 /// its right border node, and edges crossing the compound's ranks push those borders
@@ -233,8 +235,6 @@ fn recenter_compounds(
     extracted: &[ExtractedLayout],
     id_map: &BTreeMap<&str, NodeId>,
     graph: &mut Graph<NodeLabel, EdgeLabel>,
-    measurer: &impl TextMeasure,
-    text_style: &TextStyle,
 ) {
     for sg in diagram.subgraphs.iter().rev() {
         if extracted.iter().any(|ex| ex.sg_id == sg.id) {
@@ -256,12 +256,15 @@ fn recenter_compounds(
             && max_x.is_finite()
             && let Some(n) = graph.node_mut(nid)
         {
-            let label_w = sg
-                .label
-                .as_deref()
-                .map(|label| measurer.measure(label, text_style).width + SUBGRAPH_LABEL_PADDING_X)
-                .unwrap_or(0.0);
-            let fitted = (max_x - min_x + 2.0 * SUBGRAPH_PADDING_X).max(label_w);
+            if let Some((width, _)) = n.title_size {
+                let left = n.x - n.width / 2.0;
+                // Keep the title's reserved origin while trimming unused space on the right.
+                let right = (max_x + SUBGRAPH_PADDING_X).max(left + width).min(left + n.width);
+                n.width = right - left;
+                n.x = (left + right) / 2.0;
+                continue;
+            }
+            let fitted = max_x - min_x + 2.0 * SUBGRAPH_PADDING_X;
             // Only ever shrink: dagre already kept sibling groups apart at the old width.
             if fitted < n.width {
                 n.width = fitted;
@@ -327,6 +330,7 @@ fn extract_subgraph_layouts(
             subgraphs.push(SubgraphLayout {
                 id: sg.id.clone(),
                 label: sg.label.clone(),
+                title_size: n.title_size,
                 x: n.x,
                 y: n.y,
                 width: n.width,
@@ -393,6 +397,7 @@ fn build_flow_graph<'a>(
     diagram: &'a FlowDiagram,
     labels: &[String],
     measurer: &impl TextMeasure,
+    title_style: &TextStyle,
 ) -> (Graph<NodeLabel, EdgeLabel>, BTreeMap<&'a str, NodeId>) {
     let mut graph = Graph::new();
     let style = TextStyle::default();
@@ -435,7 +440,13 @@ fn build_flow_graph<'a>(
 
     // Two passes: create all subgraph nodes, then set parent-child.
     for sg in &diagram.subgraphs {
-        let sg_nid = graph.add_node(NodeLabel::new(0.0, 0.0));
+        let mut group = NodeLabel::new(0.0, 0.0);
+        group.title_size = sg.label.as_deref().filter(|s| !s.is_empty()).map(|label| {
+            let size = measurer.measure(label, title_style);
+            (size.width + 2.0 * super::SUBGRAPH_LABEL_OFFSET_X,
+             (super::SUBGRAPH_LABEL_OFFSET_Y + size.height / 2.0 + 4.0).max(2.0 * super::SUBGRAPH_LABEL_OFFSET_Y))
+        });
+        let sg_nid = graph.add_node(group);
         id_map.insert(&sg.id, sg_nid);
     }
     for sg in &diagram.subgraphs {
@@ -546,7 +557,6 @@ fn extract_edge_layouts(
             src: src_id.to_string(),
             dst: dst_id.to_string(),
             points,
-            curve: CurveType::Basis,
             label,
             label_box: BBox::new(e.x, e.y, e.width, e.height),
             stroke,
@@ -714,9 +724,7 @@ fn extract_directed_subgraphs(
     diagram: &FlowDiagram,
     graph: &mut Graph<NodeLabel, EdgeLabel>,
     id_map: &BTreeMap<&str, NodeId>,
-    measurer: &impl TextMeasure,
 ) -> Vec<ExtractedLayout> {
-    let style = TextStyle::default();
     let mut extracted = Vec::new();
 
     // Process bottom-up (inner subgraphs first).
@@ -752,7 +760,9 @@ fn extract_directed_subgraphs(
         // Add descendant nodes.
         for &nid in &descendants {
             let Some(n) = graph.node(nid) else { continue };
-            let inner_nid = inner_g.add_node(NodeLabel::new(n.width, n.height));
+            let mut inner = NodeLabel::new(n.width, n.height);
+            inner.title_size = n.title_size;
+            let inner_nid = inner_g.add_node(inner);
             inner_map.insert(nid, inner_nid);
         }
 
@@ -835,15 +845,8 @@ fn extract_directed_subgraphs(
 
         // Padding: border + label space (matching dagre compound style).
         let pad = 16.0;
-        let label_h = if sg.label.is_some() {
-            let lh = measurer
-                .measure(sg.label.as_deref().unwrap_or(""), &style)
-                .height;
-            lh + 8.0
-        } else {
-            0.0
-        };
-        let total_w = (max_x - min_x) + pad * 2.0;
+        let (label_w, label_h) = graph.node(sg_nid).and_then(|n| n.title_size).unwrap_or_default();
+        let total_w = ((max_x - min_x) + pad * 2.0).max(label_w);
         let total_h = (max_y - min_y) + pad * 2.0 + label_h;
         // Shift center_y down by half the label height so children sit below label.
         let adj_center_y = center_y - label_h / 2.0;

@@ -66,12 +66,13 @@ pub fn layout(graph: &mut Graph<NodeLabel, EdgeLabel>, config: &DagreConfig) {
     order::order(graph);
 
     self_edges::insert_self_edges(graph);
+    reserve_compound_titles(graph, cfg.rankdir);
     coord_system::adjust(graph, cfg.rankdir);
 
     position::position(graph, &cfg);
 
     self_edges::position_self_edges(graph);
-    remove_border_nodes(graph);
+    remove_border_nodes(graph, cfg.rankdir);
     normalize::undo(graph, &dummy_chains);
     fixup_edge_label_coords(graph);
     coord_system::undo(graph, cfg.rankdir);
@@ -207,7 +208,7 @@ fn remove_edge_label_proxies(graph: &mut Graph<NodeLabel, EdgeLabel>) {
 /// by its borderTop/borderBottom (y extent) and the last entries in
 /// borderLeft/borderRight (x extent). Border nodes have been positioned by
 /// the BK algorithm, so their coordinates define the compound's bounding box.
-fn remove_border_nodes(graph: &mut Graph<NodeLabel, EdgeLabel>) {
+fn remove_border_nodes(graph: &mut Graph<NodeLabel, EdgeLabel>, direction: Direction) {
     // First pass: size each compound from its border nodes
     let compounds: Vec<NodeId> = graph
         .node_ids()
@@ -238,10 +239,21 @@ fn remove_border_nodes(graph: &mut Graph<NodeLabel, EdgeLabel>) {
             let Some(l) = graph.node(l_id) else { continue };
             let Some(r) = graph.node(r_id) else { continue };
 
-            let width = (r.x - l.x).abs();
-            let height = (b.y - t.y).abs();
-            let x = l.x + width / 2.0;
-            let y = t.y + height / 2.0;
+            let mut left = l.x;
+            let mut top = t.y;
+            let mut bottom = b.y;
+            if let Some(corner) = title_corner(node, direction).and_then(|id| graph.node(id)) {
+                left = corner.x - corner.width / 2.0;
+                if matches!(direction, Direction::BT | Direction::RL) {
+                    bottom = corner.y + corner.height / 2.0;
+                } else {
+                    top = corner.y - corner.height / 2.0;
+                }
+            }
+            let width = (r.x - left).abs();
+            let height = (bottom - top).abs();
+            let x = left + width / 2.0;
+            let y = top + height / 2.0;
 
             let Some(n) = graph.node_mut(nid) else {
                 continue;
@@ -264,6 +276,30 @@ fn remove_border_nodes(graph: &mut Graph<NodeLabel, EdgeLabel>) {
         .collect();
     for nid in borders {
         graph.remove_node(nid);
+    }
+}
+
+// Positioning always runs top-to-bottom internally. After the inverse transform
+// the physical upper-left corner is on the left border at one of its two ends.
+fn title_corner(node: &NodeLabel, direction: Direction) -> Option<NodeId> {
+    node.title_size?;
+    let rank = if matches!(direction, Direction::BT | Direction::RL) {
+        node.max_rank?
+    } else {
+        node.min_rank?
+    };
+    node.border_left.get(&rank).copied()
+}
+
+fn reserve_compound_titles(graph: &mut Graph<NodeLabel, EdgeLabel>, direction: Direction) {
+    for id in graph.node_ids().collect::<Vec<_>>() {
+        let Some(node) = graph.node(id) else { continue };
+        if let Some((width, height)) = node.title_size
+            && let Some(corner) = title_corner(node, direction).and_then(|id| graph.node_mut(id))
+        {
+            corner.width = width;
+            corner.height = height;
+        }
     }
 }
 
@@ -412,6 +448,37 @@ fn reverse_points_for_reversed_edges(graph: &mut Graph<NodeLabel, EdgeLabel>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_compound_title_has_room_in_each_orientation() {
+        for rankdir in [Direction::TB, Direction::BT, Direction::LR, Direction::RL] {
+            let mut graph = Graph::new();
+            let mut group = NodeLabel::new(0.0, 0.0);
+            group.title_size = Some((200.0, 24.0));
+            let group = graph.add_node(group);
+            let child = graph.add_node(NodeLabel::new(30.0, 20.0));
+            let source = graph.add_node(NodeLabel::new(30.0, 20.0));
+            graph.set_parent(child, group);
+            graph.add_edge(source, child, EdgeLabel::default());
+            layout(
+                &mut graph,
+                &DagreConfig {
+                    rankdir,
+                    ..Default::default()
+                },
+            );
+            let group = graph.node(group).unwrap();
+            let child = graph.node(child).unwrap();
+            let left = group.x - group.width / 2.0;
+            let top = group.y - group.height / 2.0;
+            assert!(group.width >= 200.0 && group.height >= 24.0, "{rankdir:?}");
+            assert!(
+                child.x - child.width / 2.0 >= left + 200.0
+                    || child.y - child.height / 2.0 >= top + 24.0,
+                "{rankdir:?}"
+            );
+        }
+    }
 
     #[test]
     fn simple_layout_assigns_coordinates() {

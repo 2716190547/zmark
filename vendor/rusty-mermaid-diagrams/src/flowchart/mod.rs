@@ -4,7 +4,7 @@ pub mod ir;
 pub mod parser;
 
 use rusty_mermaid_core::{
-    BBox, MarkerType, PathSegment, Point, Primitive, Scene, Shape, Style, TextAnchor,
+    BBox, CurveType, MarkerType, PathSegment, Point, Primitive, Scene, Shape, Style, TextAnchor,
     TextStyle, Theme, interpolate,
 };
 
@@ -99,7 +99,7 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
     // Paint labels after every edge so crossing paths stay behind the text.
     for edge in &layout.edges {
         if edge.points.len() >= 2 {
-            let mut segments = interpolate(&edge.points, edge.curve);
+            let mut segments = interpolate(&edge.points, CurveType::Basis);
 
             let marker_end = match edge.end_arrow {
                 ArrowEnd::Arrow => Some(MarkerType::ArrowPoint),

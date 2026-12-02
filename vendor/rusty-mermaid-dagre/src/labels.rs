@@ -56,6 +56,8 @@ pub(crate) struct SelfEdge {
 pub struct NodeLabel {
     pub width: f64,
     pub height: f64,
+    /// Physical dimensions reserved at the upper-left corner of a compound.
+    pub title_size: Option<(f64, f64)>,
     pub x: f64,
     pub y: f64,
     pub rank: i32,
@@ -94,6 +96,7 @@ impl NodeLabel {
         Self {
             width,
             height,
+            title_size: None,
             x: 0.0,
             y: 0.0,
             rank: 0,

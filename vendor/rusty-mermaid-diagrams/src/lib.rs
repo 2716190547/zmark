@@ -268,7 +268,7 @@ pub fn render_to_scene(
         #[cfg(feature = "flowchart")]
         DiagramKind::Flowchart => {
             let diagram = flowchart::parser::parse(input)?;
-            let layout = flowchart::bridge::layout(&diagram);
+            let layout = flowchart::bridge::layout_with_theme(&diagram, &rusty_mermaid_core::SimpleTextMeasure::default(), theme);
             Ok(flowchart::to_scene(&layout, theme))
         }
         #[cfg(feature = "state")]
