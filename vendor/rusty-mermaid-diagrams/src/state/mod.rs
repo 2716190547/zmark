@@ -14,7 +14,7 @@ use crate::common::layout::NodeLayout;
 use bridge::LayoutResult;
 
 use crate::common::rendering::{
-    contrasting_label_style, merge_custom_style, overlay_style, render_edge_label,
+    EDGE_LABEL_PAD, contrasting_label_style, merge_custom_style, overlay_style, render_edge_label,
     shorten_path_for_markers,
 };
 
@@ -127,7 +127,6 @@ fn render_edges(
         }
         let segments = interpolate(&edge.points, CurveType::Basis);
         let mut segments = clip::clip_segments_at_compounds(&segments, compounds);
-        let label_pos = clip::path_midpoint(&segments);
         let marker_end = Some(rusty_mermaid_core::MarkerType::ArrowPoint);
         let sw = theme.default_stroke_width;
         shorten_path_for_markers(&mut segments, None, marker_end, sw);
@@ -141,9 +140,12 @@ fn render_edges(
             marker_start: None,
             marker_end,
         });
+    }
+    for edge in &layout.edges {
         if let Some(label) = &edge.label {
-            let mid = label_pos.unwrap_or(edge.points[edge.points.len() / 2]);
-            render_edge_label(scene, mid, label, edge.label_size, theme);
+            let b = &edge.label_box;
+            let size = (b.width - 2.0 * EDGE_LABEL_PAD, b.height - 2.0 * EDGE_LABEL_PAD);
+            render_edge_label(scene, Point::new(b.x, b.y), label, Some(size), theme);
         }
     }
 }

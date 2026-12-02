@@ -51,6 +51,35 @@ graph TD
     }
 
     #[test]
+    fn state_transition_labels_fit_between_reciprocal_routes() {
+        use rusty_mermaid::Primitive;
+        let code = "stateDiagram-v2
+            [*] --> Idle
+            Idle --> Active: start_session
+            Active --> Active: renew session
+            Active --> Task: begin current business process
+            Task --> Paused: switch to the knowledge track
+            Paused --> Task: resume_task 恢复
+            Task --> Active: finish current process";
+        let theme = diagram_theme(false);
+        let scene = rusty_mermaid::render(code, &theme).unwrap();
+        let labels: Vec<_> = scene.elements().windows(2).filter_map(|pair| {
+            match (&pair[0].primitive, &pair[1].primitive) {
+                (Primitive::Rect { bbox, .. }, Primitive::Text { style, .. })
+                    if style.font_size == theme.font_size_edge_label => Some(bbox),
+                _ => None,
+            }
+        }).collect();
+        assert_eq!(labels.len(), 6);
+        for (i, a) in labels.iter().enumerate() {
+            for b in &labels[..i] {
+                assert!(a.right() <= b.left() || b.right() <= a.left()
+                    || a.bottom() <= b.top() || b.bottom() <= a.top(), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn flowchart_wraps_long_labels_before_layout() {
         let chinese = "图".repeat(18);
         let source = format!(

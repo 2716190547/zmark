@@ -153,6 +153,8 @@ pub fn resolve_entity_styles<'a>(
     result
 }
 
+pub(crate) const EDGE_LABEL_PAD: f64 = 4.0;
+
 /// Render a background rect behind an edge label for readability.
 pub fn render_edge_label_bg(
     scene: &mut Scene,
@@ -160,7 +162,6 @@ pub fn render_edge_label_bg(
     label_size: (f64, f64),
     theme: &Theme,
 ) {
-    const EDGE_LABEL_PAD: f64 = 4.0;
     const EDGE_LABEL_RX: f64 = 2.0;
     scene.push(Primitive::Rect {
         bbox: BBox::new(
