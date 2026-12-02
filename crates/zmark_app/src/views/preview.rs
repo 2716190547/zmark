@@ -1641,7 +1641,10 @@ fn render_mermaid_container(
         .items_center()
         .justify_center()
         .relative()
-        .overflow_x_scroll().restrict_scroll_to_axis();
+        .overflow_x_scroll().restrict_scroll_to_axis()
+        .child(div().w(ui_rem(display.0)).h(ui_rem(display.1)).when_some(image, |el, image| {
+            el.child(img(image).size_full())
+        }));
 
     if let Some(cb) = on_open_lightbox {
         let cb = (*cb).clone();
@@ -1687,11 +1690,7 @@ fn render_mermaid_container(
             .child(btn);
     }
 
-    container
-        .child(div().w(ui_rem(display.0)).h(ui_rem(display.1)).when_some(image, |el, image| {
-            el.child(img(image).size_full())
-        }))
-        .into_any_element()
+    container.into_any_element()
 }
 
 /// Opacity fade for diagram/image cards the first time they are laid out.

@@ -381,7 +381,7 @@ mod tests {
     use super::{Mermaid, Source, SvgAsset};
     use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, Window};
     use std::sync::Arc;
-    const FLOWCHART: &str = "graph TD\nStart[Start] --> End[End]\nstyle End fill:#de3456";
+    const FLOWCHART: &str = "graph TD\nsubgraph Services\nStart[Start] --> End[End]\nend\nstyle End fill:#de3456";
     struct Card {
         dark: bool,
         palette: &'static str,
@@ -435,9 +435,12 @@ mod tests {
             };
             let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&themed).unwrap().unwrap());
             let svg = std::fs::read_to_string(new.file.path()).unwrap();
-            let fill = themed.palette.node;
+            let fill = themed.palette.group;
             assert!(svg.contains(&format!("#{:02x}{:02x}{:02x}", fill.r, fill.g, fill.b)));
             assert!(svg.contains("#de3456"));
+            let ungrouped = "graph LR\nA --> B";
+            assert_eq!(themed.palette.render_svg(ungrouped).unwrap(),
+                zmark_core::mermaid::render_to_svg_themed(ungrouped, dark).unwrap());
             assert_ne!(old.file.path(), new.file.path());
             assert_ne!(original, svg);
         }

@@ -1105,46 +1105,13 @@ pub use rusty_mermaid::Color as DiagramColor;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DiagramPalette {
     pub dark: bool,
-    pub surface: DiagramColor,
-    pub text: DiagramColor,
-    pub muted: DiagramColor,
-    pub accent: DiagramColor,
-    pub node: DiagramColor,
     pub group: DiagramColor,
-    pub border: DiagramColor,
-    pub note: DiagramColor,
 }
 
 impl DiagramPalette {
     pub fn render_svg(self, code: &str) -> Result<String, String> {
         let theme = rusty_mermaid::Theme {
-            background: self.surface,
-            node_fill: self.node,
-            node_stroke: self.accent,
-            node_text: self.text,
-            edge_stroke: self.muted,
-            edge_label_text: self.text,
-            edge_label_bg: self.surface,
-            start_fill: self.text,
-            end_inner_fill: self.accent,
-            composite_fill: self.group,
-            composite_stroke: self.border,
-            composite_label: self.text,
             subgraph_fill: self.group,
-            subgraph_stroke: self.border,
-            subgraph_label: self.text,
-            note_fill: self.note,
-            note_stroke: self.border,
-            note_text: self.text,
-            divider_stroke: self.border,
-            region_stroke: self.border,
-            lifeline_stroke: self.muted,
-            activation_fill: self.node,
-            activation_stroke: self.accent,
-            grid_stroke: self.border,
-            muted_text: self.muted,
-            face_fill: self.note,
-            detail_stroke: self.text,
             ..if self.dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() }
         };
         render_with_theme(code, &theme)

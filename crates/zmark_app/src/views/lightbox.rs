@@ -406,7 +406,7 @@ pub fn render_lightbox(
         .debug_selector(|| "diagram_lightbox_backdrop".into())
         .absolute()
         .inset_0()
-        .bg(if theme.is_dark { theme.bg.opacity(0.90) } else { theme.text_primary.opacity(0.52) })
+        .bg(rgba(0x000000e0)) // ~88% deep black
         .occlude() // block background mouse interactions
         .flex()
         .items_center()
@@ -531,6 +531,8 @@ pub fn render_lightbox(
                                             .top(px(ry * zoom))
                                             .w(px(rw * zoom))
                                             .h(px(rh * zoom))
+                                            // Transparent edges must composite onto paper, not a magnified preview.
+                                            .bg(theme.surface)
                                             .object_fit(ObjectFit::Fill),
                                     )
                                     .into_any_element(),
@@ -585,15 +587,15 @@ pub fn render_lightbox(
                         .px_3()
                         .py_1p5()
                         .rounded_full()
-                        .bg(theme.surface)
+                        .bg(rgba(0x18181bf2))
                         .border_1()
-                        .border_color(theme.border)
+                        .border_color(rgba(0xffffff26))
                         .shadow_xl()
                         .flex()
                         .items_center()
                         .gap_2()
                         .text_xs()
-                        .text_color(theme.text_primary)
+                        .text_color(rgb(0xf4f4f5))
                         .font_family(crate::platform::ui_font())
                         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                             cx.stop_propagation()
@@ -611,8 +613,13 @@ pub fn render_lightbox(
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(14.))
-                                .hover(|s| s.bg(theme.control_selection_bg()))
-                                .tooltip(hud_tooltip(strings.lightbox_zoom_out, theme))
+                                .hover(|s| s.bg(rgba(0xffffff20)))
+                                .tooltip({
+                                    let t = strings.lightbox_zoom_out.to_string();
+                                    move |_window, cx| {
+                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                    }
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _window, cx| {
@@ -634,8 +641,13 @@ pub fn render_lightbox(
                                 .items_center()
                                 .cursor_pointer()
                                 .font_weight(FontWeight::MEDIUM)
-                                .hover(|s| s.bg(theme.control_selection_bg()))
-                                .tooltip(hud_tooltip(strings.lightbox_reset, theme))
+                                .hover(|s| s.text_color(rgb(0x38bdf8)))
+                                .tooltip({
+                                    let t = strings.lightbox_reset.to_string();
+                                    move |_window, cx| {
+                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                    }
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _window, cx| {
@@ -658,8 +670,13 @@ pub fn render_lightbox(
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(14.))
-                                .hover(|s| s.bg(theme.control_selection_bg()))
-                                .tooltip(hud_tooltip(strings.lightbox_zoom_in, theme))
+                                .hover(|s| s.bg(rgba(0xffffff20)))
+                                .tooltip({
+                                    let t = strings.lightbox_zoom_in.to_string();
+                                    move |_window, cx| {
+                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                    }
+                                })
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _window, cx| {
@@ -670,7 +687,7 @@ pub fn render_lightbox(
                                 .child("+"),
                         )
                         // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(theme.border))
+                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
                         // [ Fit to window ]
                         .child(
                             div()
@@ -680,7 +697,7 @@ pub fn render_lightbox(
                                 .py_0p5()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(theme.control_selection_bg()))
+                                .hover(|s| s.bg(rgba(0xffffff20)))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, _window, cx| {
@@ -691,7 +708,7 @@ pub fn render_lightbox(
                                 .child(strings.lightbox_fit_window),
                         )
                         // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(theme.border))
+                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
                         // [ Close (Esc) ]
                         .child(
                             div()
@@ -701,7 +718,7 @@ pub fn render_lightbox(
                                 .py_0p5()
                                 .rounded_full()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(theme.control_selection_bg()))
+                                .hover(|s| s.bg(rgba(0xffffff20)).text_color(rgb(0xf87171)))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
@@ -723,15 +740,7 @@ pub fn render_lightbox(
 }
 
 struct HudTooltipView {
-    text: &'static str,
-    surface: Hsla,
-    border: Hsla,
-    foreground: Hsla,
-}
-
-fn hud_tooltip(text: &'static str, theme: &ThemeColors) -> impl Fn(&mut Window, &mut App) -> AnyView + use<> {
-    let (surface, border, foreground) = (theme.surface, theme.border, theme.text_primary);
-    move |_, cx| cx.new(|_| HudTooltipView { text, surface, border, foreground }).into()
+    text: String,
 }
 
 impl Render for HudTooltipView {
@@ -740,14 +749,14 @@ impl Render for HudTooltipView {
             .px_2()
             .py_1()
             .rounded_md()
-            .bg(self.surface)
+            .bg(rgba(0x18181bf2))
             .border_1()
-            .border_color(self.border)
+            .border_color(rgba(0x3f3f4640))
             .text_size(px(11.))
-            .text_color(self.foreground)
+            .text_color(rgb(0xf4f4f5))
             .font_family(crate::platform::ui_font())
             .shadow_md()
-            .child(self.text)
+            .child(self.text.clone())
     }
 }
 
