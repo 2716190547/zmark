@@ -94,7 +94,7 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
         }
     }
 
-    // Z-order: subgraphs (background) → edges + markers → nodes (foreground).
+    // Paint labels after every edge so crossing paths stay behind the text.
     for edge in &layout.edges {
         if edge.points.len() >= 2 {
             let mut segments = interpolate(&edge.points, CurveType::Basis);
@@ -126,7 +126,12 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
                 marker_start,
                 marker_end,
             });
-            if let Some(label) = &edge.label {
+        }
+    }
+
+    for edge in &layout.edges {
+        if let Some(label) = &edge.label {
+            if edge.points.len() >= 2 {
                 let mid = edge.points[edge.points.len() / 2];
                 render_edge_label(scene, mid, label, edge.label_size, theme);
             }

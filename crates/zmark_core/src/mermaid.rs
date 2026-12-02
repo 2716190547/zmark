@@ -1103,6 +1103,7 @@ fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
     };
     // Edges are painted first. Solid default nodes hide routes crossing behind labels.
     theme.node_fill.a = 255;
+    theme.edge_label_bg.a = 255;
     theme
 }
 
