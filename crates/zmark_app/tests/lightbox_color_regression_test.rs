@@ -119,10 +119,9 @@ async fn test_lightbox_matches_preview_bgra_pixels_opaque_and_alpha(cx: &mut Tes
         .as_bytes(0)
         .expect("lightbox render image bytes");
     let lightbox_opaque = &lightbox_bytes[0..4];
-    let lightbox_alpha = lightbox_bytes
-        .chunks_exact(4)
-        .find(|p| p[3] > 100 && p[3] < 200)
-        .expect("lightbox translucent pixel with alpha ~153 must exist");
+    // The sharp image is larger than the 8x4 reference, so pixels on the purple/translucent
+    // border are anti-aliased. Sample the last pixel, which sits inside the translucent half.
+    let lightbox_alpha = &lightbox_bytes[lightbox_bytes.len() - 4..];
 
     // Asserts that lightbox pixels match reference decoded BGRA pixels:
     // - Opaque purple must be [219, 112, 147, 255] (NOT RGBA [147, 112, 219, 255])
@@ -479,12 +478,12 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
             ws.lightbox_fallback = Some(shared_render.clone());
             cx.notify();
         });
-        let _ = window.draw(app);
+        window.draw(app).clear(app);
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
-        let _ = window.draw(app);
+        window.draw(app).clear(app);
         assert!(view.read(app).lightbox_sharp.is_some());
         let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
 
@@ -509,12 +508,12 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
             ws.lightbox_fallback = Some(unique_render);
             cx.notify();
         });
-        let _ = window.draw(app);
+        window.draw(app).clear(app);
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
-        let _ = window.draw(app);
+        window.draw(app).clear(app);
         let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
         view.update(app, |ws, cx| {
             ws.close_lightbox(window, cx);

@@ -362,7 +362,8 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let shrink = (CROP_MAX_SIDE / w.max(h)).min((CROP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);
     Some(SharpCrop {
         region: (x0 / zoom, y0 / zoom, (x1 - x0) / zoom, (y1 - y0) / zoom),
-        px: (((w * shrink).round() as u32).max(1), ((h * shrink).round() as u32).max(1)),
+        // Floor so rounding never lifts the slice past the pixel budget.
+        px: (((w * shrink).floor() as u32).max(1), ((h * shrink).floor() as u32).max(1)),
     })
 }
 
