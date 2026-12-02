@@ -33,6 +33,7 @@ pub(super) fn clear_titles_and_labels(
 
     for edge in edges {
         let mut route = Vec::new();
+        let mut rerouted = false;
         for title in &titles {
             // A basis spline stays within the bounding box of its control points.
             if edge.points.iter().all(|p| p.x < title.left())
@@ -43,12 +44,21 @@ pub(super) fn clear_titles_and_labels(
                 continue;
             }
             if route.is_empty() {
-                route = flatten(edge);
+                route = flatten(&edge.points, edge.curve);
             }
-            if let Some(detour) = bypass(&route, title) {
+            if !crosses(&route, title) {
+                continue;
+            }
+            if let Some((controls, visible)) = smooth_bypass(&route, title, &occupied) {
+                edge.points = controls;
+                edge.curve = CurveType::Basis;
+                route = visible;
+                rerouted = true;
+            } else if let Some(detour) = bypass(&route, title) {
                 edge.points.clone_from(&detour);
                 edge.curve = CurveType::Linear;
                 route = detour;
+                rerouted = true;
             }
         }
         if edge.label.is_none() {
@@ -63,10 +73,10 @@ pub(super) fn clear_titles_and_labels(
                     && b.bottom() > other.top() - 2.0
             })
         };
-        if blocked(b) {
+        if blocked(b) || (rerouted && !crosses(&route, b)) {
             let original = *b;
             if route.is_empty() {
-                route = flatten(edge);
+                route = flatten(&edge.points, edge.curve);
             }
             // Try points on the actual visible line, closest to the reserved position first.
             let mut best = f64::INFINITY;
@@ -96,12 +106,12 @@ fn lerp(a: Point, b: Point, t: f64) -> Point {
     Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 }
 
-fn flatten(edge: &EdgeLayout) -> Vec<Point> {
-    if edge.curve == CurveType::Linear {
-        return edge.points.clone();
+fn flatten(points: &[Point], curve: CurveType) -> Vec<Point> {
+    if curve == CurveType::Linear {
+        return points.to_vec();
     }
     let mut path = BezPath::new();
-    for segment in interpolate(&edge.points, edge.curve) {
+    for segment in interpolate(points, curve) {
         match segment {
             PathSegment::MoveTo(p) => path.move_to((p.x, p.y)),
             PathSegment::LineTo(p) => path.line_to((p.x, p.y)),
@@ -118,6 +128,85 @@ fn flatten(edge: &EdgeLayout) -> Vec<Point> {
         }
     });
     points
+}
+
+fn crosses(points: &[Point], rect: &BBox) -> bool {
+    points
+        .windows(2)
+        .any(|p| clipped(p[0], p[1], rect).is_some())
+}
+
+/// Approach the title gradually. Try each side and keep the shortest clear spline.
+fn smooth_bypass(
+    route: &[Point],
+    title: &BBox,
+    occupied: &[BBox],
+) -> Option<(Vec<Point>, Vec<Point>)> {
+    const APPROACH: f64 = 96.0;
+    let influence = BBox::new(
+        title.x,
+        title.y,
+        title.width + 2.0 * APPROACH,
+        title.height + 2.0 * APPROACH,
+    );
+    let mut samples = vec![route[0]];
+    for pair in route.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if let Some((enter, leave)) = clipped(a, b, &influence) {
+            // Only subdivide the part close to the title, even on very long edges.
+            let steps = ((leave - enter) * a.distance_to(b) / 12.0)
+                .floor()
+                .min(128.0) as usize;
+            for i in 0..steps {
+                let t = enter + (leave - enter) * (i as f64 + 0.5) / steps as f64;
+                samples.push(lerp(a, b, t));
+            }
+        }
+        samples.push(b);
+    }
+    let obstacles: Vec<_> = occupied.iter().filter(|r| !crosses(route, r)).collect();
+    let mut best = None;
+    let mut best_length = f64::INFINITY;
+    for (horizontal, side, sign) in [
+        (true, title.left(), -1.0),
+        (true, title.right(), 1.0),
+        (false, title.top(), -1.0),
+        (false, title.bottom(), 1.0),
+    ] {
+        let shift = route
+            .windows(2)
+            .filter_map(|p| {
+                let (a, b) = clipped(p[0], p[1], title)?;
+                let depth = |t| {
+                    let q = lerp(p[0], p[1], t);
+                    sign * (side - if horizontal { q.x } else { q.y })
+                };
+                Some(depth(a).max(depth(b)))
+            })
+            .fold(0.0, f64::max)
+            + CLEARANCE;
+        let mut controls = samples.clone();
+        let end = controls.len().saturating_sub(2);
+        // Preserve both endpoints and their approach directions for the arrowheads.
+        for p in controls.iter_mut().take(end).skip(2) {
+            let dx = ((p.x - title.x).abs() - title.width / 2.0).max(0.0);
+            let dy = ((p.y - title.y).abs() - title.height / 2.0).max(0.0);
+            let t = (1.0 - dx.hypot(dy) / APPROACH).max(0.0);
+            let weight = t * t * (3.0 - 2.0 * t);
+            let coord = if horizontal { &mut p.x } else { &mut p.y };
+            *coord += sign * shift * weight;
+        }
+        let visible = flatten(&controls, CurveType::Basis);
+        let length = visible.windows(2).map(|p| p[0].distance_to(p[1])).sum();
+        if length < best_length
+            && !crosses(&visible, title)
+            && !obstacles.iter().any(|r| crosses(&visible, r))
+        {
+            best_length = length;
+            best = Some((controls, visible));
+        }
+    }
+    best
 }
 
 /// Portion of a segment strictly inside the protected rectangle.
@@ -214,4 +303,21 @@ fn walk_border(start: Point, end: Point, r: &BBox, out: &mut Vec<Point>) {
             .filter(|(at, _)| *at > 0.0 && *at < distance)
             .map(|(_, p)| p),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_detour_keeps_ports_and_uses_the_open_side() {
+        let route = [Point::new(0.0, 0.0), Point::new(180.0, 0.0)];
+        let title = BBox::new(90.0, 0.0, 32.0, 16.0);
+        let node = BBox::new(90.0, 18.0, 56.0, 20.0);
+        let (_, path) = smooth_bypass(&route, &title, &[title, node]).unwrap();
+        assert_eq!(path.first(), route.first());
+        assert_eq!(path.last(), route.last());
+        assert!(!crosses(&path, &title) && !crosses(&path, &node));
+        assert!(path.iter().any(|p| p.y < title.top()));
+    }
 }
