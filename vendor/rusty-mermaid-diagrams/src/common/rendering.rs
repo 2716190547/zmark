@@ -36,8 +36,8 @@ pub fn edge_label_style(theme: &Theme) -> TextStyle {
 pub fn edge_label_bg_style(theme: &Theme) -> Style {
     Style {
         fill: Some(theme.edge_label_bg),
-        stroke: Some(theme.edge_label_bg),
-        stroke_width: Some(0.5),
+        stroke: Some(Color { a: 77, ..theme.edge_label_text }),
+        stroke_width: Some(1.0),
         ..Default::default()
     }
 }
