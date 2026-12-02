@@ -2359,14 +2359,18 @@ impl WorkspaceView {
         }
         let current = self.lightbox_sharp.as_ref().map(|(_, px)| *px);
         let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
-        if pending || (Some(want) == current && crop == self.lightbox_sharp_crop) {
+        if pending {
+            return;
+        }
+        let immediate = self.lightbox_sharp.is_none() && self.lightbox_sharp_want == (0, 0);
+        self.lightbox_sharp_want = want;
+        self.lightbox_sharp_want_crop = crop;
+        if Some(want) == current && crop == self.lightbox_sharp_crop {
+            self.lightbox_sharp_task = None;
             return;
         }
         let Some(path) = self.lightbox.svg_path.clone() else { return };
         let natural = self.lightbox.natural_size;
-        let immediate = self.lightbox_sharp.is_none() && self.lightbox_sharp_want == (0, 0);
-        self.lightbox_sharp_want = want;
-        self.lightbox_sharp_want_crop = crop;
         let renderer = cx.svg_renderer();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
             if !immediate {

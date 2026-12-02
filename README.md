@@ -93,7 +93,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.17`** adds interface zoom, Windows title bar improvements, and opt-in Beta updates. [Release Notes](docs/releases/v0.2.17.md)
+**Stable release `v0.2.18`** improves large Mermaid flowcharts, Chinese labels, and lightbox zoom. It also adds link actions and a preview width lock. [Release Notes](docs/releases/v0.2.18.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

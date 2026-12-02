@@ -35,6 +35,22 @@ graph TD
     }
 
     #[test]
+    fn flowchart_edge_labels_cover_all_routes_in_both_themes() {
+        use rusty_mermaid::Primitive;
+        let code = "flowchart LR\nA -->|first| B\nB -->|second| C";
+        for dark in [false, true] {
+            let scene = rusty_mermaid::render(code, &diagram_theme(dark)).unwrap();
+            let elements = scene.elements();
+            let last_route = elements.iter().rposition(|e| matches!(e.primitive, Primitive::Path { .. })).unwrap();
+            for label in ["first", "second"] {
+                let text = elements.iter().position(|e| matches!(&e.primitive, Primitive::Text { content, .. } if content == label)).unwrap();
+                assert!(text > last_route + 1);
+                assert!(matches!(&elements[text - 1].primitive, Primitive::Rect { style, .. } if style.fill.is_some_and(|color| color.a == 255)));
+            }
+        }
+    }
+
+    #[test]
     fn flowchart_wraps_long_labels_before_layout() {
         let chinese = "图".repeat(18);
         let source = format!(
@@ -1072,7 +1088,7 @@ fn replace_br_tags(s: &str) -> String {
 /// Rebuilds a scene with `<br>` resolved and a Chinese-capable font on text that needs one.
 fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
     let mut fixed = rusty_mermaid::Scene::new(scene.width, scene.height);
-    for (index, element) in scene.elements().iter().enumerate() {
+    for element in scene.elements() {
         let mut primitive = element.primitive.clone();
         if let rusty_mermaid::Primitive::Text { content, style, .. } = &mut primitive {
             if content.contains('<') {
@@ -1082,7 +1098,7 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
                 style.font_family = CJK_FONT_FAMILY.to_string();
             }
         }
-        match scene.element_id(index) {
+        match &element.id {
             Some(id) => fixed.push_identified(primitive, id.clone()),
             None => fixed.push(primitive),
         }

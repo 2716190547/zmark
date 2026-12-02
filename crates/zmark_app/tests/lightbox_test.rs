@@ -455,6 +455,18 @@ async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(cx: 
         assert_eq!(image.size(0).width.0 as u32, px_size.0, "bitmap matches the requested width");
         assert!(px_size.0 >= 800, "2x zoom of a 400px SVG needs at least 800 physical px, got {px_size:?}");
     });
+    // Return to the displayed zoom before the delayed replacement can finish.
+    for zoom in [1.0, 2.0] {
+        cx.update(|window, cx| {
+            view.update(cx, |ws, cx| {
+                ws.lightbox.set_zoom(zoom);
+                cx.notify();
+            });
+            let _ = window.draw(cx);
+            let ws = view.read(cx);
+            assert_eq!(ws.lightbox_sharp_task.is_some(), zoom == 1.0);
+        });
+    }
     cx.update(|window, cx| view.update(cx, |ws, cx| ws.close_lightbox(window, cx)));
     cx.update(|_, cx| {
         let ws = view.read(cx);
