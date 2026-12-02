@@ -133,7 +133,7 @@ impl ThemeColors {
     pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
         use zmark_core::mermaid::{DiagramColor, DiagramPalette};
         let tint = if self.id == "default" {
-            rgb(0xd4b36d)
+            if self.is_dark { rgb(0xd4b36d) } else { rgb(0xc9c4b8) }
         } else {
             self.accent.to_rgb()
         };
