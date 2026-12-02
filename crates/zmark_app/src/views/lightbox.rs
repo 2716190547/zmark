@@ -346,17 +346,33 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     // The card rests centered above the HUD and pan moves it, as in `zoom_to_at`.
     let origin_x = vw / 2.0 + state.pan_x - disp_w / 2.0;
     let origin_y = (vh - LIGHTBOX_HUD_SPACE) / 2.0 + state.pan_y - disp_h / 2.0;
-    let x0 = (-origin_x - vw * CROP_SLACK).max(0.0);
-    let x1 = (vw - origin_x + vw * CROP_SLACK).min(disp_w);
-    let y0 = (-origin_y - vh * CROP_SLACK).max(0.0);
-    let y1 = (vh - origin_y + vh * CROP_SLACK).min(disp_h);
-    if x1 <= x0 || y1 <= y0 {
+    let visible_x = ((-origin_x).max(0.0), (vw - origin_x).min(disp_w));
+    let visible_y = ((-origin_y).max(0.0), (vh - origin_y).min(disp_h));
+    if visible_x.1 <= visible_x.0 || visible_y.1 <= visible_y.0 {
         return None;
     }
-    let snap = |lo: f32, hi: f32, max: f32| {
-        ((lo / CROP_STEP).floor() * CROP_STEP, ((hi / CROP_STEP).ceil() * CROP_STEP).min(max))
-    };
-    let ((x0, x1), (y0, y1)) = (snap(x0, x1, disp_w), snap(y0, y1, disp_h));
+
+    // Keep the pan margin and grid alignment only when they fit at native density.
+    let (mut x0, mut x1) = visible_x;
+    let (mut y0, mut y1) = visible_y;
+    for fraction in [1.0, 0.5, 0.25] {
+        let step = CROP_STEP * fraction;
+        let expand = |(lo, hi): (f32, f32), viewport: f32, extent: f32| {
+            let margin = viewport * CROP_SLACK * fraction;
+            let start = ((lo - margin) / step).floor() * step;
+            let end = ((hi + margin) / step).ceil() * step;
+            (start.max(0.0), end.min(extent))
+        };
+        let x = expand(visible_x, vw, disp_w);
+        let y = expand(visible_y, vh, disp_h);
+        let w = (x.1 - x.0) * scale_factor;
+        let h = (y.1 - y.0) * scale_factor;
+        if w.max(h) <= CROP_MAX_SIDE && w * h <= CROP_MAX_PIXELS {
+            (x0, x1) = x;
+            (y0, y1) = y;
+            break;
+        }
+    }
 
     let (w, h) = ((x1 - x0) * scale_factor, (y1 - y0) * scale_factor);
     let shrink = (CROP_MAX_SIDE / w.max(h)).min((CROP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);

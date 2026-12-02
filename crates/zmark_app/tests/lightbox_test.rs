@@ -380,6 +380,17 @@ fn test_lightbox_drag_pan() {
 }
 
 #[test]
+fn sharp_crop_spends_the_pixel_budget_on_visible_content_first() {
+    let mut state = LightboxState::new();
+    state.open_with_size(PathBuf::from("diagram.svg"), 1, (4000.0, 3000.0));
+    state.update_viewport(size(px(1200.0), px(625.0)));
+    state.set_zoom(1.0);
+    let crop = zmark_app::views::lightbox::sharp_crop(&state, 2.0).unwrap();
+    assert_eq!(crop.px, (2400, 1250));
+    assert_eq!(crop.region, (1400.0, 1231.5, 1200.0, 625.0));
+}
+
+#[test]
 fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     use zmark_app::views::lightbox::sharp_target_px;
     let mut state = LightboxState::new();
