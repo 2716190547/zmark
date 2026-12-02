@@ -1092,17 +1092,72 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
 
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
-    let sanitized = sanitize_mermaid(code);
     let theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
         rusty_mermaid::Theme::light()
     };
+    render_with_theme(code, &theme)
+}
+
+pub use rusty_mermaid::Color as DiagramColor;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DiagramPalette {
+    pub dark: bool,
+    pub surface: DiagramColor,
+    pub text: DiagramColor,
+    pub muted: DiagramColor,
+    pub accent: DiagramColor,
+    pub node: DiagramColor,
+    pub group: DiagramColor,
+    pub border: DiagramColor,
+    pub note: DiagramColor,
+}
+
+impl DiagramPalette {
+    pub fn render_svg(self, code: &str) -> Result<String, String> {
+        let theme = rusty_mermaid::Theme {
+            background: self.surface,
+            node_fill: self.node,
+            node_stroke: self.accent,
+            node_text: self.text,
+            edge_stroke: self.muted,
+            edge_label_text: self.text,
+            edge_label_bg: self.surface,
+            start_fill: self.text,
+            end_inner_fill: self.accent,
+            composite_fill: self.group,
+            composite_stroke: self.border,
+            composite_label: self.text,
+            subgraph_fill: self.group,
+            subgraph_stroke: self.border,
+            subgraph_label: self.text,
+            note_fill: self.note,
+            note_stroke: self.border,
+            note_text: self.text,
+            divider_stroke: self.border,
+            region_stroke: self.border,
+            lifeline_stroke: self.muted,
+            activation_fill: self.node,
+            activation_stroke: self.accent,
+            grid_stroke: self.border,
+            muted_text: self.muted,
+            face_fill: self.note,
+            detail_stroke: self.text,
+            ..if self.dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() }
+        };
+        render_with_theme(code, &theme)
+    }
+}
+
+fn render_with_theme(code: &str, theme: &rusty_mermaid::Theme) -> Result<String, String> {
+    let sanitized = sanitize_mermaid(code);
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rusty_mermaid::render(&sanitized, &theme).map(|scene| {
+        rusty_mermaid::render(&sanitized, theme).map(|scene| {
             let scene = fix_scene_text(&scene);
-            rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme)
+            rusty_mermaid::svg::SvgRenderer::with_theme(theme).render_themed(&scene, theme)
         })
     }));
 

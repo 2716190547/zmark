@@ -2566,10 +2566,9 @@ impl WorkspaceView {
         );
         self.state.update_appearance(is_sys_dark);
 
-        let is_dark = self.theme(cx).is_dark;
-        self.lightbox.is_dark = Some(is_dark);
-
-        let actual_svg_path = resolve_lightbox_svg_path(&svg_path, code_hash, is_dark);
+        let palette = self.theme(cx).diagram_palette();
+        self.lightbox.diagram_palette = Some(palette);
+        let actual_svg_path = resolve_lightbox_svg_path(&svg_path, code_hash, palette);
         self.lightbox_fallback =
             crate::views::preview::cached_diagram_image(&actual_svg_path, window, cx);
         self.lightbox.open(actual_svg_path, code_hash);
@@ -4386,15 +4385,12 @@ impl Render for WorkspaceView {
         }
         let is_fullscreen = window.is_fullscreen();
 
-        let current_is_dark = self.state.theme.is_dark;
-        if self.lightbox.is_open
-            && self.lightbox.is_dark.is_some()
-            && self.lightbox.is_dark != Some(current_is_dark)
-        {
+        if self.lightbox.is_open && self.lightbox.diagram_palette.is_some_and(|old| old != self.state.theme.diagram_palette()) {
             if let Some(code_hash) = self.lightbox.code_hash {
-                let themed = crate::views::preview::themed_diagram_path(code_hash, current_is_dark, window, cx)
+                let palette = self.state.theme.diagram_palette();
+                let themed = crate::views::preview::themed_diagram_path(code_hash, palette, window, cx)
                     .or_else(|| self.lightbox.svg_path.as_ref().and_then(|old| {
-                        let path = resolve_lightbox_svg_path(old, code_hash, current_is_dark);
+                        let path = resolve_lightbox_svg_path(old, code_hash, palette);
                         (path != *old && path.is_file()).then_some(path)
                     }));
                 if let Some(svg_path) = themed {
@@ -6191,17 +6187,16 @@ fn drop_image_with_optional_window(
     }
 }
 
-/// Resolves the SVG path for the lightbox, ensuring that the `is_dark` variant
-/// matches the current theme active in the preview pane (ADR 0036).
+/// Prefer the preview's palette-specific SVG; older named files only encode light/dark.
 pub fn resolve_lightbox_svg_path(
     svg_path: &std::path::Path,
     code_hash: u64,
-    is_dark: bool,
+    palette: zmark_core::mermaid::DiagramPalette,
 ) -> std::path::PathBuf {
-    if let Some(path) = crate::views::preview::cached_diagram_path(code_hash, is_dark) {
+    if let Some(path) = crate::views::preview::cached_diagram_path(code_hash, palette) {
         if path.is_file() { return path; }
     }
-    let expected_variant = if is_dark { "dark" } else { "light" };
+    let expected_variant = if palette.dark { "dark" } else { "light" };
     let filename = format!("{:016x}_{}.svg", code_hash, expected_variant);
 
     let preview_cache_dir = std::env::temp_dir().join("zmark").join("mermaid");

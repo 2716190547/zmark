@@ -94,14 +94,16 @@ fn test_open_lightbox_uses_same_is_dark_variant_as_preview() {
     std::fs::write(&dark_svg_path, r##"<svg id="preview_dark"><rect fill="#1e1e1e"/></svg>"##).unwrap();
 
     // 1. Dark mode active: even when called with light_svg_path, resolving must return the dark variant
-    let resolved_dark = resolve_lightbox_svg_path(&light_svg_path, code_hash, true);
+    let dark = zmark_app::theme::ThemeColors::default_palette(true).diagram_palette();
+    let light = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let resolved_dark = resolve_lightbox_svg_path(&light_svg_path, code_hash, dark);
     assert_eq!(resolved_dark, dark_svg_path);
     let resolved_dark_content = std::fs::read_to_string(&resolved_dark).unwrap();
     assert!(resolved_dark_content.contains("preview_dark"));
     assert!(!resolved_dark_content.contains("preview_light"));
 
     // 2. Light mode active: even when called with dark_svg_path, resolving must return the light variant
-    let resolved_light = resolve_lightbox_svg_path(&dark_svg_path, code_hash, false);
+    let resolved_light = resolve_lightbox_svg_path(&dark_svg_path, code_hash, light);
     assert_eq!(resolved_light, light_svg_path);
     let resolved_light_content = std::fs::read_to_string(&resolved_light).unwrap();
     assert!(resolved_light_content.contains("preview_light"));
@@ -110,7 +112,7 @@ fn test_open_lightbox_uses_same_is_dark_variant_as_preview() {
     // 3. Fallback when matching variant does not exist on disk: retains original svg_path safely
     let non_existent_hash: u64 = 0x9999999999999999;
     let fallback_path = temp_dir.join(format!("{:016x}_custom.svg", non_existent_hash));
-    let resolved_fallback = resolve_lightbox_svg_path(&fallback_path, non_existent_hash, true);
+    let resolved_fallback = resolve_lightbox_svg_path(&fallback_path, non_existent_hash, dark);
     assert_eq!(resolved_fallback, fallback_path);
 
     // Clean up

@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::*;
 use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
 use zmark_core::i18n::I18nStrings;
+use zmark_core::mermaid::DiagramPalette;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -1405,9 +1406,11 @@ struct DiagramCacheEntry {
     image_requested: bool,
 }
 
+type DiagramKey = (u64, DiagramPalette);
+
 pub struct DiagramCache {
-    entries: std::collections::HashMap<(u64, bool), DiagramCacheEntry>,
-    order: std::collections::VecDeque<(u64, bool)>,
+    entries: std::collections::HashMap<DiagramKey, DiagramCacheEntry>,
+    order: std::collections::VecDeque<DiagramKey>,
     evicted: Vec<std::path::PathBuf>,
     max_size: usize,
     max_bytes: usize,
@@ -1438,7 +1441,7 @@ impl DiagramCache {
         self.frame += 1;
     }
 
-    pub fn get(&mut self, key: &(u64, bool)) -> Option<std::path::PathBuf> {
+    pub fn get(&mut self, key: &DiagramKey) -> Option<std::path::PathBuf> {
         let frame = self.frame;
         let entry = self.entries.get_mut(key)?;
         entry.used_frame = frame;
@@ -1451,12 +1454,12 @@ impl DiagramCache {
         Some(path)
     }
 
-    pub fn insert(&mut self, key: (u64, bool), path: std::path::PathBuf) {
+    pub fn insert(&mut self, key: DiagramKey, path: std::path::PathBuf) {
         let bytes = diagram_texture_bytes(&path);
         self.insert_sized(key, path, bytes);
     }
 
-    fn insert_sized(&mut self, key: (u64, bool), path: std::path::PathBuf, bytes: usize) {
+    fn insert_sized(&mut self, key: DiagramKey, path: std::path::PathBuf, bytes: usize) {
         let frame = self.frame;
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.used_frame = frame;
@@ -1575,12 +1578,12 @@ pub fn release_evicted_diagram_images(window: &mut Window, cx: &mut App) -> bool
     true
 }
 
-pub fn themed_diagram_path(code_hash: u64, is_dark: bool, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
-    mermaid::themed_path(code_hash, is_dark, window, cx)
+pub fn themed_diagram_path(code_hash: u64, palette: DiagramPalette, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
+    mermaid::themed_path(code_hash, palette, window, cx)
 }
 
-pub fn cached_diagram_path(code_hash: u64, is_dark: bool) -> Option<std::path::PathBuf> {
-    DIAGRAM_CACHE.lock().unwrap().get(&(code_hash, is_dark))
+pub fn cached_diagram_path(code_hash: u64, palette: DiagramPalette) -> Option<std::path::PathBuf> {
+    DIAGRAM_CACHE.lock().unwrap().get(&(code_hash, palette))
 }
 
 /// Returns the preview's cached `RenderImage` for a diagram SVG path without re-decoding.

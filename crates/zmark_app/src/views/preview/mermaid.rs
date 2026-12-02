@@ -8,7 +8,7 @@ use std::{
 #[derive(Clone, Hash)]
 struct Source {
     code: Arc<str>,
-    dark: bool,
+    palette: DiagramPalette,
 }
 struct SvgAsset;
 struct Svg {
@@ -28,7 +28,7 @@ impl Asset for SvgAsset {
             if source.code.len() > 64 * 1024 || source.code.lines().take(2001).count() > 2000 {
                 return Err(Arc::from("Mermaid 输入超过 64KiB 或 2000 行，请拆分图表"));
             }
-            let svg = zmark_core::mermaid::render_to_svg_themed(&source.code, source.dark)
+            let svg = source.palette.render_svg(&source.code)
                 .map_err(Arc::<str>::from)?;
             let mut file = tempfile::Builder::new()
                 .prefix("zmark-diagram-")
@@ -101,7 +101,7 @@ struct Request {
 #[derive(Default)]
 struct Requests {
     frame: u64,
-    entries: HashMap<(u64, bool), Request>,
+    entries: HashMap<DiagramKey, Request>,
     rasters: HashMap<RasterSource, u64>,
 }
 /// SVG size of diagrams laid out before, by source hash, so a diagram that is
@@ -205,7 +205,7 @@ pub(super) fn cached_raster_for_path(
 
 pub(super) fn themed_path(
     hash: u64,
-    dark: bool,
+    palette: DiagramPalette,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<PathBuf> {
@@ -216,7 +216,7 @@ pub(super) fn themed_path(
         .iter()
         .find(|((candidate, _), _)| *candidate == hash)
         .map(|(_, request)| request.source.code.clone())?;
-    let source = Source { code, dark };
+    let source = Source { code, palette };
     let result = window.use_asset::<SvgAsset>(&source, cx);
     let path = result
         .as_ref()
@@ -225,7 +225,7 @@ pub(super) fn themed_path(
     let mut requests = REQUESTS.lock().unwrap();
     let frame = requests.frame;
     requests.entries.insert(
-        (hash, dark),
+        (hash, palette),
         Request {
             source,
             path: path.clone(),
@@ -235,8 +235,8 @@ pub(super) fn themed_path(
     drop(requests);
     if let Some(Ok(svg)) = result {
         let mut cache = DIAGRAM_CACHE.lock().unwrap();
-        if cache.get(&(hash, dark)).is_none() {
-            cache.insert_sized((hash, dark), svg.file.path().to_path_buf(), svg.bytes);
+        if cache.get(&(hash, palette)).is_none() {
+            cache.insert_sized((hash, palette), svg.file.path().to_path_buf(), svg.bytes);
         }
     }
     path
@@ -255,10 +255,11 @@ impl RenderOnce for Mermaid {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.code.hash(&mut hasher);
         let hash = hasher.finish();
-        let key = (hash, self.theme.is_dark);
+        let palette = self.theme.diagram_palette();
+        let key = (hash, palette);
         let source = Source {
             code: self.code,
-            dark: self.theme.is_dark,
+            palette,
         };
         let result = window.use_asset::<SvgAsset>(&source, cx);
         {
@@ -380,14 +381,16 @@ mod tests {
     use super::{Mermaid, Source, SvgAsset};
     use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, Window};
     use std::sync::Arc;
+    const FLOWCHART: &str = "graph TD\nStart[Start] --> End[End]\nstyle End fill:#de3456";
     struct Card {
         dark: bool,
+        palette: &'static str,
     }
     impl Render for Card {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             Mermaid {
-                code: Arc::from("graph TD\nStart[Start] --> End[End]"),
-                theme: crate::theme::ThemeColors::resolve("default", self.dark),
+                code: Arc::from(FLOWCHART),
+                theme: crate::theme::ThemeColors::resolve(self.palette, self.dark),
                 strings: zmark_core::i18n::get_strings(zmark_core::i18n::SupportedLocale::En),
                 open: None,
                 width: 640.0,
@@ -396,7 +399,7 @@ mod tests {
     }
     #[gpui::test]
     fn visible_mermaid_uses_background_asset_and_refreshes_the_theme(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Card { dark: false });
+        let (view, cx) = cx.add_window_view(|_, _| Card { dark: false, palette: "default" });
         for _ in 0..4 {
             cx.update(|window, cx| {
                 super::super::release_evicted_diagram_images(window, cx);
@@ -405,41 +408,46 @@ mod tests {
             cx.run_until_parked();
         }
         let source = Source {
-            code: Arc::from("graph TD\nStart[Start] --> End[End]"),
-            dark: false,
+            code: Arc::from(FLOWCHART),
+            palette: crate::theme::ThemeColors::default_palette(false).diagram_palette(),
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
-        assert!(old.file.path().is_file());
-        cx.update(|_, cx| {
-            view.update(cx, |card, cx| {
-                card.dark = true;
-                cx.notify();
-            })
-        });
-        for _ in 0..4 {
-            cx.update(|window, cx| {
-                super::super::release_evicted_diagram_images(window, cx);
-                window.draw(cx).clear(cx);
+        let original = std::fs::read_to_string(old.file.path()).unwrap();
+        assert!(original.contains("#de3456"));
+        for (id, dark) in [("claude", false), ("default", true)] {
+            cx.update(|_, cx| {
+                view.update(cx, |card, cx| {
+                    card.palette = id;
+                    card.dark = dark;
+                    cx.notify();
+                })
             });
-            cx.run_until_parked();
+            for _ in 0..4 {
+                cx.update(|window, cx| {
+                    super::super::release_evicted_diagram_images(window, cx);
+                    window.draw(cx).clear(cx);
+                });
+                cx.run_until_parked();
+            }
+            let themed = Source {
+                code: source.code.clone(),
+                palette: crate::theme::ThemeColors::resolve(id, dark).diagram_palette(),
+            };
+            let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&themed).unwrap().unwrap());
+            let svg = std::fs::read_to_string(new.file.path()).unwrap();
+            let fill = themed.palette.node;
+            assert!(svg.contains(&format!("#{:02x}{:02x}{:02x}", fill.r, fill.g, fill.b)));
+            assert!(svg.contains("#de3456"));
+            assert_ne!(old.file.path(), new.file.path());
+            assert_ne!(original, svg);
         }
-        let dark = Source {
-            code: source.code.clone(),
-            dark: true,
-        };
-        let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&dark).unwrap().unwrap());
-        assert_ne!(old.file.path(), new.file.path());
-        assert_ne!(
-            std::fs::read_to_string(old.file.path()).unwrap(),
-            std::fs::read_to_string(new.file.path()).unwrap()
-        );
     }
 
     #[gpui::test]
     fn native_asset_deduplicates_success_and_failure(cx: &mut TestAppContext) {
         let source = Source {
             code: Arc::from("graph TD\nAlpha[中文] --> Beta[Next]\n"),
-            dark: false,
+            palette: crate::theme::ThemeColors::default_palette(false).diagram_palette(),
         };
         cx.update(|cx| {
             assert!(cx.fetch_asset::<SvgAsset>(&source).is_none());
@@ -457,7 +465,7 @@ mod tests {
         assert!(path.exists());
         let failed = Source {
             code: Arc::from("not-a-valid-mermaid-diagram @@@"),
-            dark: false,
+            palette: source.palette,
         };
         cx.update(|cx| {
             cx.fetch_asset::<SvgAsset>(&failed);

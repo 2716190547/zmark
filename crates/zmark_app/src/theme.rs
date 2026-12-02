@@ -130,6 +130,27 @@ impl HslaExt for Hsla {
 }
 
 impl ThemeColors {
+    pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
+        use zmark_core::mermaid::{DiagramColor, DiagramPalette};
+        let color = |value: Hsla| {
+            let c = value.to_rgb();
+            let byte = |v: f32| (v * 255.0).round() as u8;
+            DiagramColor::rgba(byte(c.r), byte(c.g), byte(c.b), byte(c.a))
+        };
+        DiagramPalette {
+            dark: self.is_dark,
+            surface: color(self.surface),
+            text: color(self.text_primary),
+            muted: color(self.text_muted.blend(self.text_primary.opacity(0.30))),
+            accent: color(self.accent.blend(self.text_primary.opacity(0.15))),
+            node: color(self.surface.blend(self.accent.opacity(if self.is_dark { 0.24 } else { 0.15 }))),
+            // Translucent groups accumulate a little tint at each level of nesting.
+            group: color(self.accent.opacity(if self.is_dark { 0.09 } else { 0.06 })),
+            border: color(self.border.blend(self.text_muted.opacity(0.48))),
+            note: color(self.surface.blend(self.syntax_number.opacity(0.15))),
+        }
+    }
+
     /// Adaptive selection background:
     /// In default and claude palettes, slightly warm-tinted selection background per Phase H specification.
     /// Other light palettes keep a neutral translucent tint. Other dark palettes tint the
