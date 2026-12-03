@@ -39,8 +39,8 @@ fn test_default_palette_neutral_colors() {
     );
     assert_eq!(
         light.code_bg,
-        rgb(0xf6f5ef).into(),
-        "Default light code_bg must be #f6f5ef (Warm paper code block per Phase I)"
+        rgb(0xeeece6).into(),
+        "Default light code uses the warm inset on the reading surface"
     );
     let sel_light = light.selection_bg();
     assert!(
@@ -106,7 +106,7 @@ fn test_eight_palettes_six_syntax_tokens_matrix() {
     assert_eq!(def_light.syntax_number, rgb(0x8a5a2b).into(), "default light syntax_number");
     assert_eq!(def_light.syntax_comment, rgb(0x626c77).into(), "default light syntax_comment");
     assert_eq!(def_light.syntax_inline_code, rgb(0x2c2c2c).into(), "default light syntax_inline_code");
-    assert_eq!(def_light.syntax_link, rgb(0x3a7a74).into(), "default light syntax_link");
+    assert_eq!(def_light.syntax_link, rgb(0x326f69).into(), "default light syntax_link");
     assert_eq!(def_light.syntax_bullet, rgb(0x8c8c8c).into(), "default light syntax_bullet");
 
     // 2. default dark
@@ -386,21 +386,18 @@ fn test_default_reading_contrast_and_structural_tokens() {
         "syntax_comment on code_bg must be >= 4.5:1, got {comment_cr:.2}"
     );
 
-    let muted_lum = hsla_luminance(light.text_muted);
-    let bg_lum = hsla_luminance(light.bg);
-    let muted_cr = wcag_contrast(muted_lum, bg_lum);
-    assert!(
-        (2.5..4.0).contains(&muted_cr),
-        "text_muted on paper should stay a secondary ~3:1 tone, got {muted_cr:.2}"
-    );
-
-    // Structural colors are neutral overlays, not accent tints.
-    assert_eq!(light.blockquote_border().a, 0.15);
-    assert_eq!(light.blockquote_bg().a, 0.02);
-    assert_eq!(light.table_header_bg().a, 0.02);
-    assert_eq!(light.table_border().a, 0.08);
-    assert_eq!(light.table_row_border().a, 0.06);
-    assert_eq!(light.heading_rule().a, 0.08);
+    let paper = light.reading_surface();
+    assert!(contrast(light.syntax_link, over(light.table_header_bg(), paper)) >= 4.5);
+    for background in [paper, light.bg, light.code_bg, light.control_selection_bg(), over(light.segmented_track_bg(), light.bg)] {
+        assert!(contrast(light.text_muted, background) >= 4.5);
+    }
+    let quote = over(light.blockquote_bg(), paper);
+    assert!(contrast(over(light.blockquote_border(), quote), quote) >= 3.0);
+    let line_contrast = |line| contrast(over(line, paper), paper);
+    assert!(line_contrast(light.table_header_bg()) > line_contrast(light.blockquote_bg()));
+    assert!(line_contrast(light.table_row_border()) >= 1.3);
+    assert!(line_contrast(light.heading_rule()) > line_contrast(light.table_row_border()));
+    assert!(line_contrast(light.table_border()) > line_contrast(light.heading_rule()));
 }
 
 fn relative_luminance(color: gpui::Hsla) -> f32 {

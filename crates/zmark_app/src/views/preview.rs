@@ -845,7 +845,6 @@ fn render_block_element(
                 .pr(ui_rem(12.))
                 .py(ui_rem(10.))
                 .rounded_r_md()
-                .opacity(0.88)
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -1002,7 +1001,7 @@ fn render_block_element(
             .w_full()
             .my_4()
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.heading_rule())
             .into_any_element(),
     }
 }
@@ -1633,7 +1632,7 @@ fn render_mermaid_container(
         .my_3()
         .rounded_xl()
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.table_border())
         .p_4()
         .flex()
         .flex_col()
@@ -2213,7 +2212,7 @@ fn render_code_block(
                     .right(ui_rem(10.))
                     .text_size(ui_rem(11.))
                     .font_family(crate::platform::mono_font())
-                    .text_color(theme.text_muted.opacity(0.6))
+                    .text_color(theme.text_muted)
                     .child(label),
             )
         })

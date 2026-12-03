@@ -42,15 +42,15 @@
 
 | 角色 | 取值 | 用途 |
 |---|---|---|
-| `card_bg` | `text_primary` 3.5% | 卡片底色 |
-| `hairline` | `text_primary` 8% | 卡片内行分隔线 |
-| `control_bg` | `text_primary` 6% | 次要按钮、键帽静止态 |
-| `control_hover_bg` | `text_primary` 10% | 次要按钮、键帽悬停态 |
+| `card_bg` | `text_primary` 5.5%（其他配色 3.5%） | 卡片底色 |
+| `hairline` | `text_primary` 16%（其他配色 8%） | 卡片内行分隔线 |
+| `control_bg` | `text_primary` 11%（其他配色 6%） | 次要按钮、键帽静止态 |
+| `control_hover_bg` | `text_primary` 16%（其他配色 10%） | 次要按钮、键帽悬停态 |
 | `control_selection_bg` | 主题现有 token | 导航选中、已自定义键帽、冲突提示 |
 | `segmented_*` | 主题现有 token | 分段轨道与滑块；滑块用阴影抬起，不加描边 |
 | `accent` | 主题强调色 | 开关打开、选中调色板、录制中键帽、单选列表的勾 |
 
-所有颜色都从当前主题推导，所以 8 套调色板和明暗模式自动适配。
+默认浅色设置内容区与阅读页共用 `#FAF9F6` 纸色。辅助文字用 `#605E59`，在纸面和设置行底色上至少达到 4.5∶1。关闭的开关以 56% 正文色绘制轨道，白色滑块在两端均清晰可辨。其他配色使用各自的 `surface` 和设置颜色角色。
 
 ## 组件
 

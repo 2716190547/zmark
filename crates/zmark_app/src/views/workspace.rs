@@ -5298,7 +5298,7 @@ impl Render for WorkspaceView {
                     .min_w(ui_rem(0.))
                     .min_h(ui_rem(0.))
                     .h_full()
-                    .bg(if self.state.view_mode == ViewMode::Preview { theme.reading_surface() } else { theme.surface })
+                    .bg(if self.state.active.is_none() || self.state.view_mode == ViewMode::Preview { theme.reading_surface() } else { theme.surface })
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -5763,12 +5763,13 @@ impl Render for WorkspaceView {
                                                 svg()
                                                     .path("icons/files.svg")
                                                     .size(ui_rem(40.))
-                                                    .text_color(theme.border),
+                                                    .text_color(theme.text_muted),
                                             )
                                             .child(
                                                 div()
                                                     .text_size(ui_rem(14.))
                                                     .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_primary)
                                                     .child(strings.no_document_open),
                                             )
                                             .child(

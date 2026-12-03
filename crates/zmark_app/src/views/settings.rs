@@ -108,16 +108,16 @@ trait SettingsColors {
 
 impl SettingsColors for ThemeColors {
     fn card_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.035)
+        self.paper_ink(0.055, 0.035)
     }
     fn hairline(&self) -> Hsla {
-        self.text_primary.opacity(0.08)
+        self.paper_ink(0.16, 0.08)
     }
     fn control_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.06)
+        self.paper_ink(0.11, 0.06)
     }
     fn control_hover_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.10)
+        self.paper_ink(0.16, 0.10)
     }
 }
 
@@ -1041,7 +1041,7 @@ impl Render for SettingsWindowView {
                     .h_full()
                     .p_6()
                     .when(cfg!(target_os = "windows"), |el| el.pt(px(36.)))
-                    .bg(theme.surface)
+                    .bg(theme.reading_surface())
                     .overflow_y_scroll()
                     // About keeps the title's space (so content starts at the same
                     // height on every page) but hides the text.
@@ -1499,6 +1499,8 @@ where
 {
     let track_bg = if active {
         theme.accent
+    } else if theme.uses_light_paper() {
+        theme.text_primary.opacity(0.56)
     } else {
         theme.control_selection_bg()
     };

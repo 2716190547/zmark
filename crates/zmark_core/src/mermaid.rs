@@ -1167,7 +1167,7 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     let (bg, text) = if is_dark {
         (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
     } else {
-        (DiagramColor::rgb(0xf6, 0xf5, 0xef), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
+        (DiagramColor::rgb(0xee, 0xec, 0xe6), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
     render_with_theme(code, diagram_theme(is_dark), bg, text)
 }
@@ -1176,7 +1176,12 @@ fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
     let mut theme = if is_dark {
         rusty_mermaid::Theme::dark()
     } else {
-        rusty_mermaid::Theme::light()
+        rusty_mermaid::Theme {
+            note_stroke: DiagramColor::rgb(128, 125, 55),
+            muted_text: DiagramColor::rgb(96, 94, 89),
+            lifeline_stroke: DiagramColor::rgb(139, 128, 161),
+            ..rusty_mermaid::Theme::light()
+        }
     };
     // Edges are painted first. Solid default nodes hide routes crossing behind labels.
     theme.node_fill.a = 255;
