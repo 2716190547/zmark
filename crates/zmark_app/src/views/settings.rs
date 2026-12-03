@@ -1500,7 +1500,7 @@ where
     let track_bg = if active {
         theme.accent
     } else if theme.uses_light_paper() {
-        theme.text_primary.opacity(0.56)
+        rgb(0xe2d8bc).into()
     } else {
         theme.control_selection_bg()
     };
