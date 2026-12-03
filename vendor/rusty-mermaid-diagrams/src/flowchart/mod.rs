@@ -233,11 +233,15 @@ fn render_node(node: &NodeLayout, scene: &mut Scene, theme: &Theme) {
         cy
     };
 
+    let mut label_style = contrasting_label_style(node_fill, theme);
+    if let Some(color) = node.label_color {
+        label_style.fill = Some(color);
+    }
     scene.push(Primitive::Text {
         position: Point::new(cx, label_y),
         content: node.label.clone(),
         anchor: TextAnchor::Middle,
-        style: contrasting_label_style(node_fill, theme),
+        style: label_style,
     });
 }
 

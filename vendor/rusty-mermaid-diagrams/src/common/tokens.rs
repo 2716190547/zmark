@@ -205,7 +205,11 @@ fn decode_html_entities(s: &str) -> String {
 
 /// Parse `:::className`, returning the class name.
 pub fn style_class<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
-    (":::", identifier).map(|(_, name)| name).parse_next(input)
+    (":::", class_name).map(|(_, name)| name).parse_next(input)
+}
+
+pub fn class_name<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
+    take_while(1.., |c: char| c.is_alphanumeric() || c == '_' || c == '-').parse_next(input)
 }
 
 #[cfg(test)]

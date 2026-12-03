@@ -241,27 +241,18 @@ fn parse_node_ref(
     // Parse optional :::className
     let class = opt(style_class).parse_next(input)?;
 
+    let vertex = if let Some(v) = diagram.vertices.iter_mut().find(|v| v.id == id_str) {
+        v
+    } else {
+        diagram.vertices.push(FlowVertex::new(id, id, Shape::Rect));
+        diagram.vertices.last_mut().unwrap()
+    };
     if let Ok((shape, raw_label)) = shape_label {
-        let label = unescape_unicode(&raw_label);
-        // Add or update vertex
-        if let Some(v) = diagram.vertices.iter_mut().find(|v| v.id == id_str) {
-            // Update label/shape if redefined
-            v.label = label.clone();
-            v.shape = shape;
-        } else {
-            let mut v = FlowVertex::new(&id_str, &label, shape);
-            if let Some(c) = class {
-                v.classes.push(c.to_string());
-            }
-            diagram.vertices.push(v);
-        }
-    } else if diagram.vertex(&id_str).is_none() {
-        // Node referenced without shape — default to Rect with ID as label
-        let mut v = FlowVertex::new(&id_str, &id_str, Shape::Rect);
-        if let Some(c) = class {
-            v.classes.push(c.to_string());
-        }
-        diagram.vertices.push(v);
+        vertex.label = unescape_unicode(&raw_label);
+        vertex.shape = shape;
+    }
+    if let Some(class) = class && !vertex.classes.iter().any(|name| name == class) {
+        vertex.classes.push(class.to_owned());
     }
 
     // Register in subgraph

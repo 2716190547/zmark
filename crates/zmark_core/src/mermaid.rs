@@ -585,7 +585,7 @@ fn handle_tag_bracket(c: char, rem_chars: &[char], out: &mut String) {
     }
 }
 
-fn strip_class_annotations(line: &str) -> String {
+fn normalize_label_syntax(line: &str, preserve_classes: bool) -> String {
     let mut out = String::with_capacity(line.len());
     let mut in_quotes = false;
     let mut in_pipe_label = false;
@@ -664,7 +664,7 @@ fn strip_class_annotations(line: &str) -> String {
                 handle_tag_bracket(c, &chars[i..], &mut out);
                 i += 1;
             }
-            ':' if bracket_depth == 0 => {
+            ':' if bracket_depth == 0 && !preserve_classes => {
                 if i + 2 < chars.len() && chars[i + 1] == ':' && chars[i + 2] == ':' {
                     let mut id_len = 0;
                     while i + 3 + id_len < chars.len() {
@@ -1042,9 +1042,10 @@ fn desugar_edges(line: &str) -> Vec<String> {
 /// Steps:
 /// 1. Line stitching preprocessor (& prefix or trailing arrow continuation).
 /// 2. Whitelist bypass for metadata/styles/subgraphs (with subgraph unquoting).
-/// 3. Class annotation stripping (`:::className`).
+/// 3. Label escaping, preserving flowchart class annotations for the parser.
 /// 4. Edge extraction, arrow normalization, and Cartesian product expansion for `&`.
 pub fn sanitize_mermaid(code: &str) -> String {
+    let flowchart = matches!(rusty_mermaid::detect(code), Some(rusty_mermaid::DiagramKind::Flowchart));
     let stitched = stitch_lines(code);
     let mut out = String::with_capacity(code.len());
 
@@ -1086,11 +1087,10 @@ pub fn sanitize_mermaid(code: &str) -> String {
             continue;
         }
 
-        // Class annotation stripping (Requirement 4)
-        let stripped = strip_class_annotations(&line);
+        let normalized = normalize_label_syntax(&line, flowchart);
 
         // Edge operator extraction & Cartesian Product Expansion (Requirement 5)
-        let desugared_lines = desugar_edges(&stripped);
+        let desugared_lines = desugar_edges(&normalized);
         for dl in desugared_lines {
             out.push_str(&dl);
             out.push('\n');

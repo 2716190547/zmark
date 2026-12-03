@@ -31,6 +31,7 @@ pub struct NodeLayout {
     pub is_compound: bool,
     /// Resolved style from classDef, class, style, and :::class.
     pub custom_style: Option<Style>,
+    pub label_color: Option<rusty_mermaid_core::Color>,
     /// Number of concurrent regions (0 = not concurrent).
     pub region_count: usize,
 }

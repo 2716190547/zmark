@@ -168,6 +168,7 @@ fn extract_nodes(
             is_compound: is_compound_state(&diagram.states, id_str),
             shape: node_shape(&diagram.states, id_str),
             custom_style: node_styles.get(id_str.as_str()).cloned(),
+            label_color: None,
             region_count: region_count(&diagram.states, id_str),
         });
     }
@@ -205,6 +206,7 @@ fn position_notes(
             is_compound: false,
             shape: Shape::Note,
             custom_style: None,
+            label_color: None,
             region_count: 0,
         });
     }

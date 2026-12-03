@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, Color, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_line_circle, intersect_line_ellipse, intersect_polygon, intersect_rect,
     parse_inline_markdown,
 };
@@ -279,7 +279,7 @@ fn extract_flow_nodes(
     labels: Vec<String>,
     graph: &Graph<NodeLabel, EdgeLabel>,
     id_map: &BTreeMap<&str, NodeId>,
-    node_styles: &BTreeMap<&str, Style>,
+    node_styles: &BTreeMap<&str, FlowNodeStyle>,
 ) -> (Vec<NodeLayout>, f64, f64) {
     let sg_ids: HashSet<&str> = diagram.subgraphs.iter().map(|s| s.id.as_str()).collect();
     let mut nodes = Vec::new();
@@ -292,6 +292,7 @@ fn extract_flow_nodes(
         }
         if let Some(&nid) = id_map.get(vertex.id.as_str()) {
             let Some(n) = graph.node(nid) else { continue };
+            let style = node_styles.get(vertex.id.as_str());
             nodes.push(NodeLayout {
                 id: vertex.id.clone(),
                 label,
@@ -301,7 +302,8 @@ fn extract_flow_nodes(
                 width: n.width,
                 height: n.height,
                 is_compound: false,
-                custom_style: node_styles.get(vertex.id.as_str()).cloned(),
+                custom_style: style.map(|s| s.shape.clone()),
+                label_color: style.and_then(|s| s.label_color),
                 region_count: 0,
             });
             max_x = max_x.max(n.x + n.width / 2.0);
@@ -940,17 +942,31 @@ fn extract_directed_subgraphs(
     extracted
 }
 
-/// Resolve all style sources into a single `Style` per node.
+#[derive(Default)]
+struct FlowNodeStyle {
+    shape: Style,
+    label_color: Option<Color>,
+}
+
+/// Resolve shape and label together so they follow the same cascade.
 /// Priority (last wins): classDef "default" → classDef via class/:::class → style statement.
-fn resolve_node_styles(diagram: &FlowDiagram) -> BTreeMap<&str, Style> {
+fn resolve_node_styles(diagram: &FlowDiagram) -> BTreeMap<&str, FlowNodeStyle> {
     let entities = diagram
         .vertices
         .iter()
         .map(|v| (v.id.as_str(), v.classes.as_slice()));
-    crate::common::rendering::resolve_entity_styles(
+    crate::common::rendering::resolve_entity_styles_with(
         entities,
         &diagram.class_defs,
         &diagram.style_stmts,
+        |style: &mut FlowNodeStyle, props| {
+            apply_style_properties(&mut style.shape, props);
+            for prop in props {
+                if prop.key == "color" && let Some(color) = Color::from_css(&prop.value) {
+                    style.label_color = Some(color);
+                }
+            }
+        },
     )
 }
 

@@ -1500,7 +1500,7 @@ where
     let track_bg = if active {
         theme.accent
     } else if theme.uses_light_paper() {
-        rgb(0xe2d8bc).into()
+        theme.control_bg()
     } else {
         theme.control_selection_bg()
     };
@@ -1897,8 +1897,8 @@ fn render_appearance_tab(
                                                 .text_color(resolved.text_primary)
                                                 .child(zmark_core::i18n::localize_palette_name(desc.id, strings)),
                                         )
-                                        .when(is_active, |c| c.border_2().border_color(theme.accent))
-                                        .when(!is_active, |c| c.border_2().border_color(gpui::transparent_black()))
+                                        .border_2()
+                                        .border_color(if is_active { theme.accent } else { theme.hairline() })
                                 }))
                         }))
                         .child(
@@ -1950,10 +1950,8 @@ fn render_appearance_tab(
                                             strings,
                                         )),
                                 )
-                                .when(is_custom_active, |c| c.border_2().border_color(theme.accent))
-                                .when(!is_custom_active, |c| {
-                                    c.border_2().border_color(gpui::transparent_black())
-                                }),
+                                .border_2()
+                                .border_color(if is_custom_active { theme.accent } else { theme.hairline() }),
                         ),
                 ),
         )

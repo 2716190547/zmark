@@ -117,6 +117,15 @@ pub fn resolve_entity_styles<'a>(
     class_defs: &[super::styling::ClassDef],
     style_stmts: &[super::styling::StyleStmt],
 ) -> std::collections::BTreeMap<&'a str, Style> {
+    resolve_entity_styles_with(entities, class_defs, style_stmts, apply_style_properties)
+}
+
+pub(crate) fn resolve_entity_styles_with<'a, S: Default>(
+    entities: impl Iterator<Item = (&'a str, &'a [String])>,
+    class_defs: &[super::styling::ClassDef],
+    style_stmts: &[super::styling::StyleStmt],
+    apply: impl Fn(&mut S, &[StyleProperty]),
+) -> std::collections::BTreeMap<&'a str, S> {
     let class_map: std::collections::BTreeMap<&str, &[StyleProperty]> = class_defs
         .iter()
         .map(|cd| (cd.name.as_str(), cd.styles.as_slice()))
@@ -125,22 +134,22 @@ pub fn resolve_entity_styles<'a>(
     let mut result = std::collections::BTreeMap::new();
 
     for (id, classes) in entities {
-        let mut style = Style::default();
+        let mut style = S::default();
         let mut has_custom = false;
 
         if let Some(props) = class_map.get("default") {
-            apply_style_properties(&mut style, props);
+            apply(&mut style, props);
             has_custom = true;
         }
         for class_name in classes {
             if let Some(props) = class_map.get(class_name.as_str()) {
-                apply_style_properties(&mut style, props);
+                apply(&mut style, props);
                 has_custom = true;
             }
         }
         for stmt in style_stmts {
             if stmt.ids.iter().any(|sid| sid == id) {
-                apply_style_properties(&mut style, &stmt.styles);
+                apply(&mut style, &stmt.styles);
                 has_custom = true;
             }
         }

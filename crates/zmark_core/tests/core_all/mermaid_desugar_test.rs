@@ -208,7 +208,7 @@ flowchart TD
 
 #[test]
 fn test_node_brackets_containing_pipe_and_class_annotation() {
-    // 8. Test A[foo|bar]:::code --> B: verify :::code is stripped even when node text contains '|'
+    // The pipe belongs to the node label and the class belongs to the node.
     let diagram = r#"
 flowchart TD
     A[foo|bar]:::code --> B
@@ -273,6 +273,20 @@ fn leading_edge_continuations_render_with_classes_and_unicode_labels() {
     let svg = render_to_svg(diagram).expect("leading arrows continue the preceding node");
     for label in ["add_context", "generate_sql", "validate_sql", "execute_sql", "correct_sql"] {
         assert!(svg.contains(label), "missing node: {label}");
+    }
+}
+
+#[test]
+fn flowchart_authored_colors_survive_class_binding_and_theme_changes() {
+    let source = "flowchart TD\nclassDef step fill:#E3F2FD,stroke:#1E88E5,color:#0D47A1\nA & B --> C{Verify}:::step\nA[Start]:::step\nclass B step\nstyle C color:#e65100";
+    for dark in [false, true] {
+        let svg = zmark_core::mermaid::render_to_svg_themed(source, dark).unwrap();
+        assert_eq!(svg.matches("fill=\"#e3f2fd\"").count(), 3);
+        assert_eq!(svg.matches("stroke=\"#1e88e5\"").count(), 3);
+        for (label, color) in [("Start", "#0d47a1"), ("B", "#0d47a1"), ("Verify", "#e65100")] {
+            assert!(svg.lines().any(|line| line.contains(&format!(">{label}</text>"))
+                && line.contains(&format!("fill=\"{color}\""))), "missing {label} in {color}");
+        }
     }
 }
 
