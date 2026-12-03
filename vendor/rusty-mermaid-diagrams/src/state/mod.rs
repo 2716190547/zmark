@@ -14,7 +14,7 @@ use crate::common::layout::NodeLayout;
 use bridge::LayoutResult;
 
 use crate::common::rendering::{
-    EDGE_LABEL_PAD, contrasting_label_style, merge_custom_style, overlay_style, render_edge_label,
+    contrasting_label_style, merge_custom_style, overlay_style, render_inline_edge_label,
     shorten_path_for_markers,
 };
 
@@ -143,9 +143,7 @@ fn render_edges(
     }
     for edge in &layout.edges {
         if let Some(label) = &edge.label {
-            let b = &edge.label_box;
-            let size = (b.width - 2.0 * EDGE_LABEL_PAD, b.height - 2.0 * EDGE_LABEL_PAD);
-            render_edge_label(scene, Point::new(b.x, b.y), label, Some(size), theme);
+            render_inline_edge_label(scene, edge.label_box, label, theme);
         }
     }
 }

@@ -155,6 +155,17 @@ pub fn resolve_entity_styles<'a>(
 
 pub(crate) const EDGE_LABEL_PAD: f64 = 4.0;
 
+/// State and flow layouts already reserve the padded caption bounds.
+pub(crate) fn render_inline_edge_label(scene: &mut Scene, bbox: BBox, label: &str, theme: &Theme) {
+    scene.push(Primitive::Rect {
+        bbox,
+        rx: 2.0,
+        ry: 2.0,
+        style: Style { fill: Some(theme.edge_label_bg), ..Default::default() },
+    });
+    render_edge_label(scene, Point::new(bbox.x, bbox.y), label, None, theme);
+}
+
 /// Render a background rect behind an edge label for readability.
 pub fn render_edge_label_bg(
     scene: &mut Scene,

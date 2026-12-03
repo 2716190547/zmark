@@ -142,9 +142,15 @@ impl ThemeColors {
             }.to_rgb()
         };
         let byte = |v: f32| (v * 255.0).round() as u8;
+        let opaque = |color: Hsla| {
+            let color = color.to_rgb();
+            DiagramColor::rgb(byte(color.r), byte(color.g), byte(color.b))
+        };
         DiagramPalette {
             dark: self.is_dark,
             group: DiagramColor::rgba(byte(tint.r), byte(tint.g), byte(tint.b), if self.is_dark { 45 } else { 38 }),
+            label_bg: opaque(self.code_bg),
+            label_text: opaque(self.syntax_inline_code),
         }
     }
 

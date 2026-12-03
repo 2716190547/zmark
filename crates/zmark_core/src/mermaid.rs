@@ -51,6 +51,24 @@ graph TD
     }
 
     #[test]
+    fn inline_caption_palette_is_scoped_to_flow_and_state() {
+        let palette = DiagramPalette {
+            dark: false,
+            group: DiagramColor::rgb(80, 80, 80),
+            label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
+            label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
+        };
+        for code in ["flowchart TD\nA -->|next| B", "stateDiagram-v2\nA --> B: next"] {
+            let svg = palette.render_svg(code).unwrap();
+            let background = svg.lines().find(|line| line.contains("fill=\"#aabbcc\"")).unwrap();
+            assert!(!background.contains("stroke="));
+            assert!(svg.lines().any(|line| line.contains("fill=\"#123456\"") && line.contains(">next</text>")));
+        }
+        let sequence = "sequenceDiagram\nA->>B: next";
+        assert_eq!(palette.render_svg(sequence).unwrap(), render_to_svg_themed(sequence, false).unwrap());
+    }
+
+    #[test]
     fn state_transition_labels_fit_between_reciprocal_routes() {
         let code = "stateDiagram-v2
             [*] --> Idle
@@ -1146,7 +1164,12 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
 
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
-    render_with_theme(code, &diagram_theme(is_dark))
+    let (bg, text) = if is_dark {
+        (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
+    } else {
+        (DiagramColor::rgb(0xf6, 0xf5, 0xef), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
+    };
+    render_with_theme(code, diagram_theme(is_dark), bg, text)
 }
 
 fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
@@ -1167,6 +1190,8 @@ pub use rusty_mermaid::Color as DiagramColor;
 pub struct DiagramPalette {
     pub dark: bool,
     pub group: DiagramColor,
+    pub label_bg: DiagramColor,
+    pub label_text: DiagramColor,
 }
 
 impl DiagramPalette {
@@ -1176,17 +1201,22 @@ impl DiagramPalette {
             subgraph_stroke: DiagramColor { a: 150, ..self.group },
             ..diagram_theme(self.dark)
         };
-        render_with_theme(code, &theme)
+        render_with_theme(code, theme, self.label_bg, self.label_text)
     }
 }
 
-fn render_with_theme(code: &str, theme: &rusty_mermaid::Theme) -> Result<String, String> {
+fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
+    use rusty_mermaid::DiagramKind::{Flowchart, State};
+    if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
+        theme.edge_label_bg = DiagramColor { a: 255, ..label_bg };
+        theme.edge_label_text = label_text;
+    }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rusty_mermaid::render(&sanitized, theme).map(|scene| {
+        rusty_mermaid::render(&sanitized, &theme).map(|scene| {
             let scene = fix_scene_text(&scene);
-            rusty_mermaid::svg::SvgRenderer::with_theme(theme).render_themed(&scene, theme)
+            rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme)
         })
     }));
 

@@ -148,8 +148,7 @@ pub enum DiagramKind {
 
 /// Detect the diagram type from the first non-empty, non-comment line.
 pub fn detect(input: &str) -> Option<DiagramKind> {
-    let line = input
-        .lines()
+    let line = diagram_lines(input)
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("%%"))?;
 
@@ -190,39 +189,40 @@ pub fn detect(input: &str) -> Option<DiagramKind> {
 /// - `accTitle: ...` accessibility title
 /// - `accDescr: ...` or `accDescr { ... }` accessibility description
 /// - `%%` comment lines before the diagram keyword
-fn preprocess(input: &str) -> String {
-    let mut lines: Vec<&str> = Vec::new();
+fn diagram_lines(input: &str) -> impl Iterator<Item = &str> {
     let mut in_acc_block = false;
 
-    for line in input.lines() {
+    input.lines().filter(move |line| {
         let trimmed = line.trim();
 
         // Skip %%{...}%% directives
         if trimmed.starts_with("%%{") && trimmed.ends_with("}%%") {
-            continue;
+            return false;
         }
 
         // Skip accTitle / accDescr single-line
         if trimmed.starts_with("accTitle:") || trimmed.starts_with("accDescr:") {
-            continue;
+            return false;
         }
 
         // Handle accDescr { ... } multi-line block
         if trimmed.starts_with("accDescr") && trimmed.contains('{') {
             in_acc_block = true;
-            continue;
+            return false;
         }
         if in_acc_block {
             if trimmed.contains('}') {
                 in_acc_block = false;
             }
-            continue;
+            return false;
         }
 
-        lines.push(line);
-    }
+        true
+    })
+}
 
-    lines.join("\n")
+fn preprocess(input: &str) -> String {
+    diagram_lines(input).collect::<Vec<_>>().join("\n")
 }
 
 /// Unified entry: parse + layout → Scene.
