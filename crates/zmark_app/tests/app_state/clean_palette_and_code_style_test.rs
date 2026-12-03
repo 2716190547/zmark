@@ -39,7 +39,7 @@ fn test_default_palette_neutral_colors() {
     );
     assert_eq!(
         light.code_bg,
-        rgb(0xeeece6).into(),
+        rgb(0xeeeadd).into(),
         "Default light code uses the warm inset on the reading surface"
     );
     let sel_light = light.selection_bg();

@@ -135,7 +135,11 @@ impl ThemeColors {
     }
 
     pub(crate) fn paper_ink(&self, paper_alpha: f32, other_alpha: f32) -> Hsla {
-        self.text_primary.opacity(if self.uses_light_paper() { paper_alpha } else { other_alpha })
+        if self.uses_light_paper() {
+            Hsla::from(rgb(0x514826)).opacity(paper_alpha)
+        } else {
+            self.text_primary.opacity(other_alpha)
+        }
     }
 
     pub fn reading_surface(&self) -> Hsla {
@@ -149,7 +153,7 @@ impl ThemeColors {
     pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
         use zmark_core::mermaid::{DiagramColor, DiagramPalette};
         let tint = if self.uses_light_paper() {
-            self.text_primary.to_rgb()
+            self.paper_ink(1.0, 1.0).to_rgb()
         } else {
             Hsla {
                 s: self.border.s.min(0.08),
@@ -164,6 +168,7 @@ impl ThemeColors {
         };
         DiagramPalette {
             dark: self.is_dark,
+            paper_edge: self.uses_light_paper().then(|| opaque(self.accent)),
             group: DiagramColor::rgba(byte(tint.r), byte(tint.g), byte(tint.b), if self.uses_light_paper() { 16 } else if self.is_dark { 45 } else { 38 }),
             label_bg: opaque(self.code_bg),
             label_text: opaque(self.syntax_inline_code),
@@ -226,29 +231,29 @@ impl ThemeColors {
         self.text_primary.opacity(0.04)
     }
 
-    /// Neutral structural colors for reading blocks.
+    /// Reading blocks use warm fills and a sage quote rail on light paper.
     pub fn blockquote_border(&self) -> Hsla {
-        self.paper_ink(0.56, 0.15)
+        if self.uses_light_paper() { self.accent.opacity(0.76) } else { self.text_primary.opacity(0.15) }
     }
 
     pub fn blockquote_bg(&self) -> Hsla {
-        self.paper_ink(0.045, 0.02)
+        self.paper_ink(0.055, 0.02)
     }
 
     pub fn table_header_bg(&self) -> Hsla {
-        self.paper_ink(0.08, 0.02)
+        self.paper_ink(0.10, 0.02)
     }
 
     pub fn table_border(&self) -> Hsla {
-        self.paper_ink(0.29, 0.08)
+        self.paper_ink(0.32, 0.08)
     }
 
     pub fn table_row_border(&self) -> Hsla {
-        self.paper_ink(0.16, 0.06)
+        self.paper_ink(0.18, 0.06)
     }
 
     pub fn heading_rule(&self) -> Hsla {
-        self.paper_ink(0.21, 0.08)
+        self.paper_ink(0.23, 0.08)
     }
 
     pub fn text_selection_foreground(&self) -> Hsla {
@@ -498,7 +503,7 @@ impl ThemeColors {
                 text_primary: rgb(0x2c2c2c).into(), // Neutral carbon text (#2C2C2C)
                 text_muted: rgb(0x605e59).into(),   // Secondary text on paper, cards and control tracks
                 accent: rgb(0x4c6950).into(),  // Muted sage gray-green accent (#4C6950)
-                code_bg: rgb(0xeeece6).into(), // Warm inset for code on the reading surface
+                code_bg: rgb(0xeeeadd).into(), // Warm inset for code on the reading surface
                 conflict_bg: rgb(0xfef3e8).into(),
                 conflict_border: rgb(0xfcd9b8).into(),
                 syntax_keyword: rgb(0xa43f3f).into(),

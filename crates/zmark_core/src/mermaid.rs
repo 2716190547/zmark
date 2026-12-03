@@ -54,6 +54,7 @@ graph TD
     fn inline_caption_palette_is_scoped_to_flow_and_state() {
         let palette = DiagramPalette {
             dark: false,
+            paper_edge: None,
             group: DiagramColor::rgb(80, 80, 80),
             label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
             label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
@@ -1167,9 +1168,9 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     let (bg, text) = if is_dark {
         (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
     } else {
-        (DiagramColor::rgb(0xee, 0xec, 0xe6), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
+        (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
-    render_with_theme(code, diagram_theme(is_dark), bg, text)
+    render_with_theme(code, diagram_theme(is_dark), bg, text, None)
 }
 
 fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
@@ -1194,6 +1195,7 @@ pub use rusty_mermaid::Color as DiagramColor;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DiagramPalette {
     pub dark: bool,
+    pub paper_edge: Option<DiagramColor>,
     pub group: DiagramColor,
     pub label_bg: DiagramColor,
     pub label_text: DiagramColor,
@@ -1206,16 +1208,25 @@ impl DiagramPalette {
             subgraph_stroke: DiagramColor { a: 150, ..self.group },
             ..diagram_theme(self.dark)
         };
-        render_with_theme(code, theme, self.label_bg, self.label_text)
+        render_with_theme(code, theme, self.label_bg, self.label_text, self.paper_edge)
     }
 }
 
-fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor) -> Result<String, String> {
+fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor, paper_edge: Option<DiagramColor>) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     use rusty_mermaid::DiagramKind::{Flowchart, State};
     if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
         theme.edge_label_bg = DiagramColor { a: 255, ..label_bg };
         theme.edge_label_text = label_text;
+        if let Some(edge) = paper_edge {
+            theme.node_fill = DiagramColor::rgb(0xfd, 0xfc, 0xf9);
+            theme.node_stroke = DiagramColor::rgb(0x79, 0x78, 0x6d);
+            theme.edge_stroke = edge;
+            theme.background = DiagramColor::rgb(0xf5, 0xf4, 0xee);
+            theme.composite_stroke = theme.node_stroke;
+            theme.start_fill = edge;
+            theme.end_inner_fill = edge;
+        }
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
