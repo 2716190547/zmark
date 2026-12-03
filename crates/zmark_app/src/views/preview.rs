@@ -111,7 +111,7 @@ pub fn render_preview_pane_with_callbacks(
         .h_full()
         .flex()
         .flex_col()
-        .bg(theme.surface);
+        .bg(theme.reading_surface());
 
     if let Some(on_right_pane) = callbacks.on_right_click.clone() {
         let regions_right = regions.clone();
@@ -1634,7 +1634,6 @@ fn render_mermaid_container(
         .rounded_xl()
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface)
         .p_4()
         .flex()
         .flex_col()

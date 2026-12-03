@@ -130,6 +130,14 @@ impl HslaExt for Hsla {
 }
 
 impl ThemeColors {
+    pub fn reading_surface(&self) -> Hsla {
+        if self.id == "default" && !self.is_dark {
+            rgb(0xfaf9f6).into()
+        } else {
+            self.surface
+        }
+    }
+
     pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
         use zmark_core::mermaid::{DiagramColor, DiagramPalette};
         let tint = if self.id == "default" && !self.is_dark {
