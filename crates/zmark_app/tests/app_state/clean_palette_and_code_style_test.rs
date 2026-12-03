@@ -42,6 +42,8 @@ fn test_default_palette_neutral_colors() {
         rgb(0xeeeadd).into(),
         "Default light code uses the warm inset on the reading surface"
     );
+    assert_eq!(light.diagram_surface(), rgb(0xf5f4ee).into());
+    assert_eq!(light.diagram_palette().label_bg, zmark_core::mermaid::DiagramColor::rgb(0xee, 0xea, 0xdd));
     let sel_light = light.selection_bg();
     assert!(
         sel_light.h >= 25.0 / 360.0 && sel_light.h <= 45.0 / 360.0,

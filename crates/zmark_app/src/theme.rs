@@ -175,7 +175,11 @@ impl ThemeColors {
         let group = canvas.blend(self.paper_ink(0.065, 0.07));
         let node = if self.uses_light_paper() { rgb(0xfdfcf9).into() } else { self.surface };
         let edge = readable(self.accent, [canvas, group], 3.0);
-        let label = canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }));
+        let label = if self.uses_light_paper() {
+            self.code_bg
+        } else {
+            canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }))
+        };
         DiagramPalette {
             dark: self.is_dark,
             edge: diagram_rgb(edge),
@@ -258,7 +262,11 @@ impl ThemeColors {
     }
 
     pub fn diagram_surface(&self) -> Hsla {
-        self.reading_surface().blend(self.table_header_bg())
+        if self.uses_light_paper() {
+            rgb(0xf5f4ee).into()
+        } else {
+            self.reading_surface().blend(self.table_header_bg())
+        }
     }
 
     pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
