@@ -42,7 +42,7 @@ fn test_default_palette_neutral_colors() {
         rgb(0xeeeadd).into(),
         "Default light code uses the warm inset on the reading surface"
     );
-    assert_eq!(light.table_header_bg(), light.code_bg);
+    assert_eq!(light.table_header_bg(), light.diagram_surface());
     assert_eq!(light.diagram_surface(), rgb(0xf5f4ee).into());
     assert_eq!(light.diagram_palette().label_bg, zmark_core::mermaid::DiagramColor::rgb(0xee, 0xea, 0xdd));
     let sel_light = light.selection_bg();
@@ -397,7 +397,8 @@ fn test_default_reading_contrast_and_structural_tokens() {
     let quote = over(light.blockquote_bg(), paper);
     assert!(contrast(over(light.blockquote_border(), quote), quote) >= 3.0);
     let line_contrast = |line| contrast(over(line, paper), paper);
-    assert!(line_contrast(light.table_header_bg()) > line_contrast(light.blockquote_bg()));
+    assert!(contrast(light.text_primary, light.table_header_bg()) >= 4.5);
+    assert!(line_contrast(light.blockquote_bg()) > line_contrast(light.table_header_bg()));
     assert!(line_contrast(light.table_row_border()) >= 1.3);
     assert!(line_contrast(light.heading_rule()) > line_contrast(light.table_row_border()));
     assert!(line_contrast(light.table_border()) > line_contrast(light.heading_rule()));

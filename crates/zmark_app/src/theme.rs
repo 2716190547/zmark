@@ -258,15 +258,11 @@ impl ThemeColors {
     }
 
     pub fn table_header_bg(&self) -> Hsla {
-        if self.uses_light_paper() { self.code_bg } else { self.text_primary.opacity(0.02) }
+        if self.uses_light_paper() { rgb(0xf5f4ee).into() } else { self.text_primary.opacity(0.02) }
     }
 
     pub fn diagram_surface(&self) -> Hsla {
-        if self.uses_light_paper() {
-            rgb(0xf5f4ee).into()
-        } else {
-            self.reading_surface().blend(self.table_header_bg())
-        }
+        self.reading_surface().blend(self.table_header_bg())
     }
 
     pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
