@@ -5298,7 +5298,7 @@ impl Render for WorkspaceView {
                     .min_w(ui_rem(0.))
                     .min_h(ui_rem(0.))
                     .h_full()
-                    .bg(if self.state.active.is_none() || self.state.view_mode == ViewMode::Preview { theme.reading_surface() } else { theme.surface })
+                    .bg(theme.reading_surface())
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -5961,7 +5961,7 @@ impl Render for WorkspaceView {
                                                         .justify_center()
                                                         .items_center()
                                                         .cursor_col_resize()
-                                                        .bg(theme.surface)
+                                                        .bg(theme.reading_surface())
                                                         .hover(|s| s.bg(theme.accent))
                                                         .on_mouse_down(
                                                             MouseButton::Left,

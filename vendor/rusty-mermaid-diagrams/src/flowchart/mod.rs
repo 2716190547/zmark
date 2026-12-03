@@ -159,8 +159,8 @@ fn render_node(node: &NodeLayout, scene: &mut Scene, theme: &Theme) {
         Shape::Rect => {
             scene.push(Primitive::Rect {
                 bbox,
-                rx: 0.0,
-                ry: 0.0,
+                rx: 3.0,
+                ry: 3.0,
                 style,
             });
         }

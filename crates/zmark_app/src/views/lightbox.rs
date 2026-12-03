@@ -400,6 +400,7 @@ pub fn render_lightbox(
     let pan_y = state.pan_y;
     let zoom = state.zoom;
     let is_dragging = state.is_dragging;
+    let card_bg = if state.diagram_palette.is_some() { theme.diagram_surface() } else { theme.surface };
 
     let backdrop = div()
         .id("diagram_lightbox_backdrop")
@@ -489,7 +490,7 @@ pub fn render_lightbox(
                         .rounded_xl()
                         .p(px(LIGHTBOX_PADDING))
                         .shadow_lg()
-                        .bg(theme.surface)
+                        .bg(card_bg)
                         .cursor(if is_dragging {
                             CursorStyle::ClosedHand
                         } else {
@@ -532,7 +533,7 @@ pub fn render_lightbox(
                                             .w(px(rw * zoom))
                                             .h(px(rh * zoom))
                                             // Transparent edges must composite onto paper, not a magnified preview.
-                                            .bg(theme.surface)
+                                            .bg(card_bg)
                                             .object_fit(ObjectFit::Fill),
                                     )
                                     .into_any_element(),

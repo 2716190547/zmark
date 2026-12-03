@@ -785,6 +785,7 @@ pub fn render_editor_pane(
     let (cursor_line, cursor_col) = cursor;
     let theme = theme.clone();
     let list_theme = theme.clone();
+    let (line_number, active_line_number) = theme.editor_gutter_colors();
     let sanitized_lh = zmark_core::config::Preferences::sanitize_line_height(line_height);
 
     let list_visual_lines = visual_lines.clone();
@@ -798,7 +799,7 @@ pub fn render_editor_pane(
         .relative()
         .flex()
         .flex_col()
-        .bg(theme.surface)
+        .bg(theme.reading_surface())
         .cursor_text()
         // Rows stop propagation, so this only receives presses outside any row: the side
         // padding, the gaps and the space under the last line. They select the nearest text.
@@ -1000,9 +1001,9 @@ pub fn render_editor_pane(
                                     .line_height(relative(sanitized_lh))
                                     .font_family(crate::platform::mono_font())
                                     .text_color(if is_active_subline {
-                                        list_theme.accent
+                                        active_line_number
                                     } else {
-                                        list_theme.text_muted.opacity(0.55)
+                                        line_number
                                     })
                                     .child(gutter_text),
                             )

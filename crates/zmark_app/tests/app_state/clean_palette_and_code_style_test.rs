@@ -406,6 +406,30 @@ fn relative_luminance(color: gpui::Hsla) -> f32 {
     0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
 }
 
+#[test]
+fn diagram_and_gutter_contrast_follow_the_document_palette() {
+    for id in ALL_PALETTES.iter().map(|palette| palette.id).chain(["custom"]) {
+        for dark in [false, true] {
+            let mut theme = ThemeColors::resolve(id, dark);
+            if id == "custom" {
+                theme.accent = theme.surface;
+                theme.text_muted = theme.surface;
+            }
+            let p = theme.diagram_palette();
+            let edge = p.edge.luminance();
+            for bg in [p.group.luminance(), hsla_luminance(theme.diagram_surface())] {
+                assert!(wcag_contrast(edge, bg) >= 3.0, "{id} dark={dark}: edge");
+            }
+            assert!(wcag_contrast(p.label_text.luminance(), p.label_bg.luminance()) >= 4.5,
+                "{id} dark={dark}: caption");
+            let (inactive, active) = theme.editor_gutter_colors();
+            for fg in [inactive, active] {
+                assert!(contrast(fg, theme.reading_surface()) >= 4.5, "{id} dark={dark}: gutter");
+            }
+        }
+    }
+}
+
 fn over(fg: gpui::Hsla, bg: gpui::Hsla) -> gpui::Hsla {
     let (f, b) = (fg.to_rgb(), bg.to_rgb());
     let mix = |x: f32, y: f32| x * fg.a + y * (1.0 - fg.a);

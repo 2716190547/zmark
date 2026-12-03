@@ -1,4 +1,24 @@
 use gpui::*;
+use zmark_core::mermaid::{DiagramColor, DiagramPalette};
+
+fn diagram_rgb(color: Hsla) -> DiagramColor {
+    let rgb = color.to_rgb();
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    DiagramColor::rgb(byte(rgb.r), byte(rgb.g), byte(rgb.b))
+}
+
+/// Keep the requested hue and change its tone only as far as the backgrounds require.
+fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> Hsla {
+    let luminances = backgrounds.map(|bg| diagram_rgb(bg).luminance());
+    let score = |c| {
+        let l = diagram_rgb(c).luminance();
+        luminances.iter().map(|&b| (l.max(b) + 0.05) / (l.min(b) + 0.05)).fold(f64::INFINITY, f64::min)
+    };
+    if score(fg) >= minimum { return fg; }
+    let end = if score(black()) > score(white()) { black() } else { white() };
+    (1..=10).map(|step| fg.blend(end.opacity(step as f32 / 10.0)))
+        .find(|&c| score(c) >= minimum).unwrap_or(end)
+}
 
 pub fn init_components(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
@@ -150,28 +170,21 @@ impl ThemeColors {
         }
     }
 
-    pub fn diagram_palette(&self) -> zmark_core::mermaid::DiagramPalette {
-        use zmark_core::mermaid::{DiagramColor, DiagramPalette};
-        let tint = if self.uses_light_paper() {
-            self.paper_ink(1.0, 1.0).to_rgb()
-        } else {
-            Hsla {
-                s: self.border.s.min(0.08),
-                l: if self.is_dark { 0.52 } else { 0.74 },
-                ..self.border
-            }.to_rgb()
-        };
-        let byte = |v: f32| (v * 255.0).round() as u8;
-        let opaque = |color: Hsla| {
-            let color = color.to_rgb();
-            DiagramColor::rgb(byte(color.r), byte(color.g), byte(color.b))
-        };
+    pub fn diagram_palette(&self) -> DiagramPalette {
+        let canvas = self.diagram_surface();
+        let group = canvas.blend(self.paper_ink(0.065, 0.07));
+        let node = if self.uses_light_paper() { rgb(0xfdfcf9).into() } else { self.surface };
+        let edge = readable(self.accent, [canvas, group], 3.0);
+        let label = canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }));
         DiagramPalette {
             dark: self.is_dark,
-            paper_edge: self.uses_light_paper().then(|| opaque(self.accent)),
-            group: DiagramColor::rgba(byte(tint.r), byte(tint.g), byte(tint.b), if self.uses_light_paper() { 16 } else if self.is_dark { 45 } else { 38 }),
-            label_bg: opaque(self.code_bg),
-            label_text: opaque(self.syntax_inline_code),
+            edge: diagram_rgb(edge),
+            group: diagram_rgb(group),
+            node: diagram_rgb(node),
+            outline: diagram_rgb(readable(self.text_muted, [canvas, group, node], 3.0)),
+            text: diagram_rgb(readable(self.text_primary, [group, node, canvas], 4.5)),
+            label_bg: diagram_rgb(label),
+            label_text: diagram_rgb(readable(self.syntax_inline_code, [label], 4.5)),
         }
     }
 
@@ -242,6 +255,15 @@ impl ThemeColors {
 
     pub fn table_header_bg(&self) -> Hsla {
         self.paper_ink(0.10, 0.02)
+    }
+
+    pub fn diagram_surface(&self) -> Hsla {
+        self.reading_surface().blend(self.table_header_bg())
+    }
+
+    pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
+        let canvas = [self.reading_surface()];
+        (readable(self.text_muted, canvas, 4.5), readable(self.accent, canvas, 4.5))
     }
 
     pub fn table_border(&self) -> Hsla {

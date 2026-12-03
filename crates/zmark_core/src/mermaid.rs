@@ -54,7 +54,10 @@ graph TD
     fn inline_caption_palette_is_scoped_to_flow_and_state() {
         let palette = DiagramPalette {
             dark: false,
-            paper_edge: None,
+            edge: DiagramColor::rgb(60, 90, 60),
+            outline: DiagramColor::rgb(60, 70, 60),
+            node: DiagramColor::rgb(225, 225, 225),
+            text: DiagramColor::BLACK,
             group: DiagramColor::rgb(80, 80, 80),
             label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
             label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
@@ -66,7 +69,7 @@ graph TD
             assert!(svg.lines().any(|line| line.contains("fill=\"#123456\"") && line.contains(">next</text>")));
         }
         let sequence = "sequenceDiagram\nA->>B: next";
-        assert_eq!(palette.render_svg(sequence).unwrap(), render_to_svg_themed(sequence, false).unwrap());
+        assert!(!palette.render_svg(sequence).unwrap().contains("#aabbcc"));
     }
 
     #[test]
@@ -1170,7 +1173,7 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     } else {
         (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
-    render_with_theme(code, diagram_theme(is_dark), bg, text, None)
+    render_with_theme(code, diagram_theme(is_dark), bg, text)
 }
 
 fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
@@ -1195,7 +1198,10 @@ pub use rusty_mermaid::Color as DiagramColor;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DiagramPalette {
     pub dark: bool,
-    pub paper_edge: Option<DiagramColor>,
+    pub edge: DiagramColor,
+    pub outline: DiagramColor,
+    pub node: DiagramColor,
+    pub text: DiagramColor,
     pub group: DiagramColor,
     pub label_bg: DiagramColor,
     pub label_text: DiagramColor,
@@ -1204,29 +1210,41 @@ pub struct DiagramPalette {
 impl DiagramPalette {
     pub fn render_svg(self, code: &str) -> Result<String, String> {
         let theme = rusty_mermaid::Theme {
+            // The SVG renderer omits its background rect for WHITE. GPUI paints the card.
+            background: DiagramColor::WHITE,
+            node_fill: self.node,
+            node_text: self.text,
+            node_stroke: self.outline,
+            edge_stroke: self.edge,
+            edge_label_text: self.text,
+            edge_label_bg: self.group,
+            composite_fill: self.group,
+            composite_stroke: self.outline,
+            composite_label: self.text,
             subgraph_fill: self.group,
-            subgraph_stroke: DiagramColor { a: 150, ..self.group },
+            subgraph_stroke: self.outline,
+            subgraph_label: self.text,
+            start_fill: self.edge,
+            end_inner_fill: self.edge,
+            note_fill: self.label_bg,
+            note_text: self.label_text,
+            note_stroke: self.edge,
+            lifeline_stroke: self.outline,
+            activation_fill: self.label_bg,
+            activation_stroke: self.outline,
+            muted_text: self.text,
             ..diagram_theme(self.dark)
         };
-        render_with_theme(code, theme, self.label_bg, self.label_text, self.paper_edge)
+        render_with_theme(code, theme, self.label_bg, self.label_text)
     }
 }
 
-fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor, paper_edge: Option<DiagramColor>) -> Result<String, String> {
+fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     use rusty_mermaid::DiagramKind::{Flowchart, State};
     if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
         theme.edge_label_bg = DiagramColor { a: 255, ..label_bg };
         theme.edge_label_text = label_text;
-        if let Some(edge) = paper_edge {
-            theme.node_fill = DiagramColor::rgb(0xfd, 0xfc, 0xf9);
-            theme.node_stroke = DiagramColor::rgb(0x79, 0x78, 0x6d);
-            theme.edge_stroke = edge;
-            theme.background = DiagramColor::rgb(0xf5, 0xf4, 0xee);
-            theme.composite_stroke = theme.node_stroke;
-            theme.start_fill = edge;
-            theme.end_inner_fill = edge;
-        }
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

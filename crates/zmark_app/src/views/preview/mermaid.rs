@@ -381,7 +381,7 @@ mod tests {
     use super::{Mermaid, Source, SvgAsset};
     use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, Window};
     use std::sync::Arc;
-    const FLOWCHART: &str = "graph TD\nsubgraph Services\nStart[Start] --> End[End]\nend\nstyle End fill:#de3456";
+    const FLOWCHART: &str = "graph TD\nsubgraph Services\nStart[Start] -->|next| End[End]\nend\nstyle End fill:#de3456";
     struct Card {
         dark: bool,
         palette: &'static str,
@@ -415,7 +415,8 @@ mod tests {
         let original = std::fs::read_to_string(old.file.path()).unwrap();
         assert!(original.contains(r##"fill="#fdfcf9""##), "paper nodes must cover edges behind them");
         assert!(original.contains(r##"stroke="#4c6950""##));
-        assert!(original.contains("#f5f4ee"));
+        assert!(!original.contains(r#"<rect width="100%""#), "the card owns the paper background");
+        assert!(original.contains(&format!("fill=\"{}\"", source.palette.label_bg)));
         assert!(original.contains("#de3456"));
         for (id, dark) in [("claude", false), ("default", true)] {
             cx.update(|_, cx| {
@@ -441,11 +442,10 @@ mod tests {
             let fill = themed.palette.group;
             assert!(svg.contains(&format!("#{:02x}{:02x}{:02x}", fill.r, fill.g, fill.b)));
             assert!(svg.contains("#de3456"));
-            let border = zmark_core::mermaid::DiagramColor { a: 150, ..fill };
+            let border = themed.palette.outline;
             assert!(svg.contains(&format!("stroke=\"{border}\"")));
-            let ungrouped = "graph LR\nA --> B";
-            assert_eq!(themed.palette.render_svg(ungrouped).unwrap(),
-                zmark_core::mermaid::render_to_svg_themed(ungrouped, dark).unwrap());
+            assert!(svg.contains(&format!("stroke=\"{}\"", themed.palette.edge)));
+            assert!(!svg.contains(r#"<rect width="100%""#));
             assert_ne!(old.file.path(), new.file.path());
             assert_ne!(original, svg);
         }

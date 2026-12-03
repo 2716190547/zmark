@@ -916,7 +916,7 @@ fn render_block_element(
             }
 
             let mut row_cells = Vec::new();
-            for row in rows {
+            for (row_index, row) in rows.iter().enumerate() {
                 let mut cells = Vec::new();
                 for (col_idx, cell) in row.iter().enumerate() {
                     let (min_w, weight) = col_layout
@@ -955,8 +955,7 @@ fn render_block_element(
                 }
                 row_cells.push(
                     div()
-                        .border_b_1()
-                        .border_color(theme.table_row_border())
+                        .when(row_index + 1 < rows.len(), |el| el.border_b_1().border_color(theme.table_row_border()))
                         .flex()
                         .children(cells),
                 );
@@ -983,8 +982,7 @@ fn render_block_element(
                         .child(
                             div()
                                 .bg(theme.table_header_bg())
-                                .border_b_1()
-                                .border_color(theme.table_border())
+                                .when(!rows.is_empty(), |el| el.border_b_1().border_color(theme.table_border()))
                                 .flex()
                                 .children(header_cells),
                         )
@@ -1633,6 +1631,7 @@ fn render_mermaid_container(
         .rounded_xl()
         .border_1()
         .border_color(theme.table_border())
+        .bg(theme.diagram_surface())
         .p_4()
         .flex()
         .flex_col()
