@@ -199,9 +199,10 @@ flowchart LR
     fn crop_svg_to_region_maps_natural_units_onto_viewbox() {
         let raw = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000.00 1000.00" width="1000.00" height="500.00"><g></g></svg>"#;
         let cropped = crop_svg_to_region(raw, (1000.0, 500.0), (100.0, 50.0, 200.0, 100.0));
-        assert!(cropped.contains(r#"viewBox="200.000 100.000 400.000 200.000""#), "{cropped}");
+        assert!(cropped.contains(r#"viewBox="100 50 200 100""#), "{cropped}");
         assert_eq!(extract_svg_dimensions(&cropped), (200.0, 100.0));
-        assert!(cropped.ends_with("<g></g></svg>"));
+        assert!(cropped.contains(r#"viewBox="0 0 2000.00 1000.00""#));
+        assert!(cropped.ends_with("<g></g></svg></svg>"));
         assert_eq!(crop_svg_to_region(raw, (1000.0, 500.0), (0.0, 0.0, 0.0, 10.0)), raw);
     }
 
@@ -1588,27 +1589,19 @@ pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64
         return svg.to_string();
     }
 
-    let vb = get_tag_attr(root_tag, "viewBox")
-        .or_else(|| get_tag_attr(root_tag, "viewbox"))
-        .and_then(|vb| {
-            let parts: Vec<f64> = vb
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .filter(|s| !s.is_empty())
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            (parts.len() == 4 && parts[2] > 0.0 && parts[3] > 0.0).then(|| (parts[0], parts[1], parts[2], parts[3]))
-        })
-        .unwrap_or((0.0, 0.0, nat_w, nat_h));
-    let (sx, sy) = (vb.2 / nat_w, vb.3 / nat_h);
-
-    let mut tag = set_or_insert_attr(
-        root_tag,
-        "viewBox",
-        &format!("{:.3} {:.3} {:.3} {:.3}", vb.0 + rx * sx, vb.1 + ry * sy, rw * sx, rh * sy),
-    );
-    tag = set_or_insert_attr(&tag, "width", &format!("{:.2}", rw));
-    tag = set_or_insert_attr(&tag, "height", &format!("{:.2}", rh));
-    format!("{}{}{}", &svg[..tag_start], tag, &svg[tag_end..])
+    // Keep the author's viewBox, alignment and percentage geometry in the original
+    // viewport. The outer SVG selects a slice in natural display coordinates.
+    let inner = set_or_insert_attr(root_tag, "width", &nat_w.to_string());
+    let mut inner = set_or_insert_attr(&inner, "height", &nat_h.to_string());
+    for axis in ["x", "y"] {
+        if find_attr_range(&inner, axis).is_some() {
+            inner = set_or_insert_attr(&inner, axis, "0");
+        }
+    }
+    format!(
+        r#"{}<svg xmlns="http://www.w3.org/2000/svg" width="{rw}" height="{rh}" viewBox="{rx} {ry} {rw} {rh}">{inner}{}</svg>"#,
+        &svg[..tag_start], &svg[tag_end..],
+    )
 }
 
 fn find_root_svg_tag(svg: &str) -> Option<(usize, usize, &str)> {

@@ -72,27 +72,16 @@ fn render_group(
             (bbox.width().ceil() as u32).checked_add(4)?,
             (bbox.height().ceil() as u32).checked_add(4)?,
         )?;
-        crate::geom::fit_to_rect(ibbox, dest_rect)?
+        ibbox.intersect(&dest_rect)?
     } else {
         // The bounding box for groups with filters is special and should not be expanded by 2px,
         // because it's already acting as a clipping region.
         let bbox = bbox.to_int_rect();
         // Make sure our filter region stays bounded relative to the canvas size.
-        crate::geom::fit_to_rect(bbox, ctx.max_bbox)?
+        bbox.intersect(&ctx.max_bbox)?
     };
 
-    let shift_ts = {
-        // Original shift.
-        let mut dx = bbox.x();
-        let mut dy = bbox.y();
-
-        // Account for subpixel positioned layers.
-        dx -= bbox.x() - ibbox.x() as f32;
-        dy -= bbox.y() - ibbox.y() as f32;
-
-        tiny_skia::Transform::from_translate(-dx, -dy)
-    };
-
+    let shift_ts = tiny_skia::Transform::from_translate(-(ibbox.x() as f32), -(ibbox.y() as f32));
     let transform = shift_ts.pre_concat(transform);
 
     let mut sub_pixmap = tiny_skia::Pixmap::new(ibbox.width(), ibbox.height())

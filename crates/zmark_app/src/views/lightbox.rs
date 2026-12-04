@@ -289,23 +289,15 @@ pub fn sharp_target_px(state: &LightboxState, scale_factor: f32) -> (u32, u32) {
     if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 {
         return (0, 0);
     }
-    let (mut w, mut h) = (
-        state.natural_size.0 * state.zoom * scale_factor,
-        state.natural_size.1 * state.zoom * scale_factor,
-    );
-    let shrink = (SHARP_MAX_SIDE / w.max(h))
-        .min((SHARP_MAX_PIXELS / (w * h)).sqrt())
-        .min(1.0);
-    (w, h) = (w * shrink, h * shrink);
-    // Step only the long side and derive the other from the natural ratio. Rounding
-    // both sides separately changed the aspect ratio, so the sharp image arrived
-    // letterboxed inside the `Contain` box and the diagram's height jumped.
-    let long = w.max(h).max(1.0);
-    let step = if long <= 1024.0 { 64.0 } else { 256.0 };
-    let stepped = (((long / step).ceil() as u32).saturating_mul(step as u32)).clamp(64, 2560) as f32;
-    let scale = stepped / long;
-    let side = |v: f32| ((v * scale).round() as u32).clamp(1, 2560);
-    (side(w), side(h))
+    let (w, h) = state.natural_size;
+    let long = w.max(h);
+    let requested = long * state.zoom * scale_factor;
+    let step = if requested <= 1024.0 { 64.0 } else { 256.0 };
+    let stepped = (requested / step).ceil() * step;
+    // Apply both limits after rounding the long side to a reusable texture size.
+    let scale = (stepped.min(SHARP_MAX_SIDE) / long).min((SHARP_MAX_PIXELS / (w * h)).sqrt());
+    let pixels = |v: f32| ((v * scale).floor() as u32).max(1);
+    (pixels(w), pixels(h))
 }
 
 /// The visible slice of an SVG that is too large to rasterize whole at the current zoom.
@@ -319,11 +311,6 @@ pub struct SharpCrop {
 
 const CROP_STEP: f32 = 128.0;
 const CROP_SLACK: f32 = 0.12;
-
-/// Peak memory is ~4 B/px CPU + ~4 B/px GPU (plus brief replacement overlap), so cap cropped
-/// slices at 3MP / 2560px (~12MB CPU + ~12MB GPU).
-const CROP_MAX_PIXELS: f32 = 3_000_000.0;
-const CROP_MAX_SIDE: f32 = 2560.0;
 
 /// When zoom x screen scale would exceed the crop budget, rasterizing the whole diagram
 /// makes it blurry. Instead, returns the part on screen (plus slack so small pans keep it
@@ -339,7 +326,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let (disp_w, disp_h) = (state.natural_size.0 * zoom, state.natural_size.1 * zoom);
     let (full_w, full_h) = (disp_w * scale_factor, disp_h * scale_factor);
     if !(full_w.is_finite() && full_h.is_finite() && zoom > 0.0)
-        || (full_w.max(full_h) <= CROP_MAX_SIDE && full_w * full_h <= CROP_MAX_PIXELS)
+        || (full_w.max(full_h) <= SHARP_MAX_SIDE && full_w * full_h <= SHARP_MAX_PIXELS)
     {
         return None;
     }
@@ -368,7 +355,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
         let y = expand(visible_y, vh, disp_h);
         let w = (x.1 - x.0) * scale_factor;
         let h = (y.1 - y.0) * scale_factor;
-        if w.max(h) <= CROP_MAX_SIDE && w * h <= CROP_MAX_PIXELS {
+        if w.max(h) <= SHARP_MAX_SIDE && w * h <= SHARP_MAX_PIXELS {
             (x0, x1) = x;
             (y0, y1) = y;
             break;
@@ -376,7 +363,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     }
 
     let (w, h) = ((x1 - x0) * scale_factor, (y1 - y0) * scale_factor);
-    let shrink = (CROP_MAX_SIDE / w.max(h)).min((CROP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);
+    let shrink = (SHARP_MAX_SIDE / w.max(h)).min((SHARP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);
     Some(SharpCrop {
         region: (x0 / zoom, y0 / zoom, (x1 - x0) / zoom, (y1 - y0) / zoom),
         // Floor so rounding never lifts the slice past the pixel budget.

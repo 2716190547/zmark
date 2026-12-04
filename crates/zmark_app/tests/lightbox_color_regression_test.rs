@@ -633,3 +633,29 @@ async fn test_clip_path_svg_cropped_render_preserves_clip_mask_pixels(cx: &mut T
     let _ = std::fs::remove_file(clip_svg);
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn svg_crop_matches_full_image_with_letterboxing_and_percentage_geometry() {
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    for alignment in ["xMidYMid meet", "xMaxYMin slice", "none"] {
+        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 100" preserveAspectRatio="{alignment}"><rect width="50%" height="100%" fill="red"/></svg>"##);
+        let crop = zmark_core::mermaid::crop_svg_to_region(&svg, (100., 50.), (10., 5., 40., 20.));
+        let full = renderer.render_single_frame(svg.as_bytes(), 0.5).unwrap();
+        let part = renderer.render_single_frame(crop.as_bytes(), 0.5).unwrap();
+        let full = full.as_bytes(0).unwrap();
+        let part = part.as_bytes(0).unwrap();
+        for y in 0..20 {
+            let offset = ((y + 5) * 100 + 10) * 4;
+            assert_eq!(&full[offset..offset + 160], &part[y * 160..(y + 1) * 160], "{alignment}, row {y}");
+        }
+    }
+}
+
+#[test]
+fn filter_can_move_an_offscreen_shape_into_the_viewport() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20"><defs><filter id="move" filterUnits="userSpaceOnUse" x="-100" y="0" width="200" height="20"><feOffset dx="100"/></filter></defs><g filter="url(#move)"><rect x="-90" width="20" height="20" fill="red"/></g></svg>"##;
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    let image = renderer.render_single_frame(svg, 0.5).unwrap();
+    let center = (10 * 100 + 20) * 4;
+    assert_eq!(&image.as_bytes(0).unwrap()[center..center + 4], &[0, 0, 255, 255]);
+}

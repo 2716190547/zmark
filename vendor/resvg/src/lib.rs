@@ -19,11 +19,21 @@ pub use usvg;
 
 mod clip;
 mod filter;
-mod geom;
 mod image;
 mod mask;
 mod path;
 mod render;
+
+// Filters can move offscreen pixels back onto the canvas. Keep upstream's two-canvas
+// margin for those layers. Ordinary isolated groups are clipped to their destination.
+fn filter_bounds(pixmap: &tiny_skia::PixmapMut) -> tiny_skia::IntRect {
+    let bounds = tiny_skia::IntRect::from_xywh(0, 0, pixmap.width(), pixmap.height()).unwrap();
+    let margin = |length: u32| i32::try_from(length.saturating_mul(2)).unwrap_or(i32::MAX);
+    let x = margin(bounds.width());
+    let y = margin(bounds.height());
+    tiny_skia::IntRect::from_ltrb(-x, -y, bounds.right().saturating_add(x), bounds.bottom().saturating_add(y))
+        .unwrap_or(bounds)
+}
 
 /// Renders a tree onto the pixmap.
 ///
@@ -36,15 +46,7 @@ pub fn render(
     transform: tiny_skia::Transform,
     pixmap: &mut tiny_skia::PixmapMut,
 ) {
-    let target_size = tiny_skia::IntSize::from_wh(pixmap.width(), pixmap.height()).unwrap();
-    let max_bbox = tiny_skia::IntRect::from_xywh(
-        -(target_size.width() as i32) / 2,
-        -(target_size.height() as i32) / 2,
-        target_size.width().saturating_mul(2),
-        target_size.height().saturating_mul(2),
-    )
-    .unwrap();
-
+    let max_bbox = filter_bounds(pixmap);
     let ctx = render::Context { max_bbox };
     render::render_nodes(tree.root(), &ctx, transform, pixmap);
 }
@@ -66,15 +68,7 @@ pub fn render_node(
 ) -> Option<()> {
     let bbox = node.abs_layer_bounding_box()?;
 
-    let target_size = tiny_skia::IntSize::from_wh(pixmap.width(), pixmap.height()).unwrap();
-    let max_bbox = tiny_skia::IntRect::from_xywh(
-        -(target_size.width() as i32) / 2,
-        -(target_size.height() as i32) / 2,
-        target_size.width().saturating_mul(2),
-        target_size.height().saturating_mul(2),
-    )
-    .unwrap();
-
+    let max_bbox = filter_bounds(pixmap);
     transform = transform.pre_translate(-bbox.x(), -bbox.y());
 
     let ctx = render::Context { max_bbox };

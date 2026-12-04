@@ -262,7 +262,7 @@ pub struct WorkspaceView {
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
     pub lightbox_sharp_task: Option<gpui::Task<()>>,
     pub lightbox_sharp_cancel: Option<Arc<AtomicBool>>,
-    pub lightbox_sharp_running: Arc<AtomicBool>,
+    lightbox_render_lock: Arc<futures::lock::Mutex<()>>,
     pub lightbox_parsed_svg: Option<(std::path::PathBuf, Arc<gpui::ParsedSvg>)>,
     pub syntax_active_task: Option<gpui::Task<()>>,
     pub syntax_pending_request: Option<SyntaxBatchRequest>,
@@ -455,7 +455,7 @@ impl WorkspaceView {
             lightbox_local_image: None,
             lightbox_sharp_task: None,
             lightbox_sharp_cancel: None,
-            lightbox_sharp_running: Arc::new(AtomicBool::new(false)),
+            lightbox_render_lock: Arc::default(),
             lightbox_parsed_svg: None,
             syntax_active_task: None,
             syntax_pending_request: None,
@@ -2434,47 +2434,16 @@ impl WorkspaceView {
         };
         let natural = self.lightbox.natural_size;
         let renderer = cx.svg_renderer();
-        let running = self.lightbox_sharp_running.clone();
-        struct ResetOnDrop(Arc<AtomicBool>);
-        impl Drop for ResetOnDrop {
-            fn drop(&mut self) {
-                self.0.store(false, std::sync::atomic::Ordering::Release);
-            }
-        }
+        let render_lock = self.lightbox_render_lock.clone();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
             if !immediate {
                 cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
-            }
-            // Serialize background SVG rasterizations so rapid zoom/pan never runs
-            // multiple full-layer resvg passes concurrently.
-            loop {
-                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    return;
-                }
-                if running
-                    .compare_exchange(
-                        false,
-                        true,
-                        std::sync::atomic::Ordering::AcqRel,
-                        std::sync::atomic::Ordering::Acquire,
-                    )
-                    .is_ok()
-                {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-            }
-            let guard = ResetOnDrop(running);
-            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
             }
             let bg_path = path.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let _guard = guard;
+                    let _guard = render_lock.lock().await;
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
                     }

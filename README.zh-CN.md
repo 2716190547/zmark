@@ -70,7 +70,7 @@ flowchart LR
 | **桌面 UI 引擎** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
 | **Markdown 与同步锚点** | **`pulldown-cmark 0.13`** (SIMD) | 高性能 CommonMark / GFM 解析并生成源码行锚点，驱动分屏平滑对齐滚动。 |
 | **代码语法高亮** | **`syntect 5.3`** + **`two-face 0.5.2`** | 覆盖主流编程语言与标记语言高亮（macOS 启用 `onig`，Windows/Linux 启用 `fancy-regex`）。 |
-| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`usvg 0.45.1`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
+| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
 | **本地图像解码** | **`image 0.25.10`** + macOS ImageIO | 高效解码 PNG、JPEG、GIF、WebP，按纹理预算控制内存并在切走或隐藏时及时释放。 |
 | **配置与发布校验** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | 管理 `config.toml` 用户偏好、稀疏快捷键覆写与带签名更新校验。 |
 
@@ -96,7 +96,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.19`** 大幅降低 SVG 预览与灯箱缩放平移时的内存占用，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
+**稳定版 `v0.2.19`** 限制 SVG 预览与灯箱缩放平移时的纹理尺寸，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 

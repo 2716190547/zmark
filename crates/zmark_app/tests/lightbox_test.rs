@@ -409,7 +409,7 @@ fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     }
     state.set_zoom(5.0);
     let (w, h) = sharp_target_px(&state, 2.0);
-    assert!(w.max(h) <= 2560 && (w as u64) * (h as u64) <= 4_000_000, "capped: {w}x{h}");
+    assert!(w.max(h) <= 2560 && (w as u64) * (h as u64) <= 3_000_000, "capped: {w}x{h}");
 
     state.update_viewport(size(px(1200.), px(800.)));
     state.set_zoom(4.0);

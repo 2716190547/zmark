@@ -70,7 +70,7 @@ flowchart LR
 | **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
-| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`usvg 0.45.1`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
+| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
 | **Image Decoding** | **`image 0.25.10`** + macOS ImageIO | Local PNG, JPEG, GIF, and WebP previews with bounded texture budgets and fast cleanup. |
 | **Config & Serialization** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | Persistent `config.toml` preferences, sparse custom shortcuts, and signed release update checks. |
 
@@ -96,7 +96,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.19`** slashes SVG preview and lightbox zoom/pan memory usage, refines the light paper palette and table/diagram harmony, and improves Mermaid label placement and authored colors. [Release Notes](docs/releases/v0.2.19.md)
+**Stable release `v0.2.19`** bounds SVG preview and lightbox raster sizes during zoom and pan, refines the light paper palette and table/diagram harmony, and improves Mermaid label placement and authored colors. [Release Notes](docs/releases/v0.2.19.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
