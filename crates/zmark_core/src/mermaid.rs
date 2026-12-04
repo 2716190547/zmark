@@ -51,15 +51,18 @@ graph TD
     }
 
     #[test]
-    fn default_mermaid_captions_keep_renderer_colors_and_alpha() {
+    fn default_mermaid_nodes_and_captions_use_opaque_renderer_colors() {
         for dark in [false, true] {
             let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
             for code in ["flowchart LR\nA -->|提交问题| B", "stateDiagram-v2\nA --> B: 提交问题"] {
                 let svg = (DiagramStyle::Mermaid { dark }).render_svg(code).unwrap();
-                let background = format!("fill=\"{}\"", theme.edge_label_bg);
+                let background = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.edge_label_bg });
+                let node = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.node_fill });
+                assert!(svg.contains(&node));
                 let text = format!("fill=\"{}\"", theme.edge_label_text);
-                assert!(svg.lines().any(|line| line.contains("<rect ") && line.contains(&background)));
-                assert!(svg.lines().any(|line| line.contains(">提交问题</text>") && line.contains(&text)));
+                let lines: Vec<_> = svg.lines().collect();
+                assert!(lines.windows(2).any(|pair| pair[0].contains("<rect ") && pair[0].contains(&background)
+                    && pair[1].contains(">提交问题</text>") && pair[1].contains(&text)));
             }
         }
     }
@@ -1192,16 +1195,17 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
 }
 
 fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
-    let mut theme = if is_dark {
-        rusty_mermaid::Theme::dark()
-    } else {
-        rusty_mermaid::Theme {
-            note_stroke: DiagramColor::rgb(128, 125, 55),
-            muted_text: DiagramColor::rgb(96, 94, 89),
-            lifeline_stroke: DiagramColor::rgb(139, 128, 161),
-            ..rusty_mermaid::Theme::light()
-        }
-    };
+    let mut theme = mermaid_theme(is_dark);
+    if !is_dark {
+        theme.note_stroke = DiagramColor::rgb(128, 125, 55);
+        theme.muted_text = DiagramColor::rgb(96, 94, 89);
+        theme.lifeline_stroke = DiagramColor::rgb(139, 128, 161);
+    }
+    theme
+}
+
+fn mermaid_theme(dark: bool) -> rusty_mermaid::Theme {
+    let mut theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
     // Edges are painted first. Solid default nodes hide routes crossing behind labels.
     theme.node_fill.a = 255;
     theme.edge_label_bg.a = 255;
@@ -1219,10 +1223,7 @@ pub enum DiagramStyle {
 impl DiagramStyle {
     pub fn render_svg(self, code: &str) -> Result<String, String> {
         match self {
-            Self::Mermaid { dark } => {
-                let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
-                render_with_theme(code, theme, None)
-            }
+            Self::Mermaid { dark } => render_with_theme(code, mermaid_theme(dark), None),
             Self::Workspace(palette) => palette.render_svg(code),
         }
     }

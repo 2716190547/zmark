@@ -1817,7 +1817,36 @@ fn render_appearance_tab(
         custom.custom_theme.variant(custom.editing_dark),
         custom.editing_dark,
     );
-    let on_select_custom = on_set_palette.clone();
+    let cards = ALL_PALETTES.iter()
+        .map(|palette| (palette.id, ThemeColors::resolve(palette.id, effective_dark)))
+        .chain([(CUSTOM_PALETTE_ID, resolved_custom)])
+        .map(|(id, colors)| {
+            let on_select = on_set_palette.clone();
+            let swatches = div().flex().items_center().gap_1()
+                .when(id == CUSTOM_PALETTE_ID, |row| {
+                    row.children([colors.surface, colors.syntax_heading, colors.syntax_keyword].map(|color| {
+                        div().size(ui_rem(8.)).rounded_full().bg(color)
+                    }))
+                })
+                .child(div().w(ui_rem(24.)).h(ui_rem(4.)).rounded_sm().bg(colors.accent));
+            div()
+                .id(id)
+                .min_w(ui_rem(0.))
+                .p_3()
+                .rounded(ui_rem(tk::RADIUS_CARD))
+                .border_2()
+                .border_color(if current_palette == id { theme.accent } else { theme.hairline() })
+                .bg(colors.bg)
+                .text_color(colors.text_primary)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_select(id, window, cx))
+                .flex().flex_col().justify_between().gap_3()
+                .child(div().flex().items_center().justify_between()
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("Aa"))
+                    .child(swatches))
+                .child(div().text_size(ui_rem(tk::TEXT_BODY)).font_weight(FontWeight::MEDIUM)
+                    .child(zmark_core::i18n::localize_palette_name(id, strings)))
+        });
 
     div()
         .flex()
@@ -1848,7 +1877,27 @@ fn render_appearance_tab(
         ))
         .child(render_setting_group(
             None,
-            vec![zoom_controls.into_any_element()],
+            vec![
+                zoom_controls.into_any_element(),
+                render_setting_row(
+                    strings.mermaid_default_colors,
+                    None,
+                    render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
+                        on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
+                    }),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.reduce_motion_label,
+                    Some(strings.reduce_motion_desc.into()),
+                    render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
+                        on_toggle_reduce_motion(!reduce_motion, window, cx);
+                    }),
+                    theme,
+                )
+                .into_any_element(),
+            ],
             theme,
         ))
         .child(
@@ -1856,147 +1905,15 @@ fn render_appearance_tab(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    render_section_title(strings.palette, theme),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(ALL_PALETTES.chunks(2).map(|pair| {
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_row()
-                                .gap_2()
-                                .children(pair.iter().map(|desc| {
-                                    let is_active = current_palette == desc.id;
-                                    let palette_id = desc.id;
-                                    let on_set = on_set_palette.clone();
-                                    let resolved = ThemeColors::resolve(desc.id, effective_dark);
-
-                                    div()
-                                        .flex_1()
-                                        .p_3()
-                                        .rounded(ui_rem(tk::RADIUS_CARD))
-                                        .bg(resolved.bg)
-                                        .cursor_pointer()
-                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                            on_set(palette_id, window, cx);
-                                        })
-                                        .flex()
-                                        .flex_col()
-                                        .justify_between()
-                                        .gap_3()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_base()
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(resolved.text_primary)
-                                                        .child("Aa"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .w(ui_rem(24.))
-                                                        .h(ui_rem(4.))
-                                                        .rounded_sm()
-                                                        .bg(resolved.accent),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(ui_rem(tk::TEXT_BODY))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(resolved.text_primary)
-                                                .child(zmark_core::i18n::localize_palette_name(desc.id, strings)),
-                                        )
-                                        .border_2()
-                                        .border_color(if is_active { theme.accent } else { theme.hairline() })
-                                }))
-                        }))
-                        .child(
-                            div()
-                                .id("palette_card_custom")
-                                .w_full()
-                                .p_3()
-                                .rounded(ui_rem(tk::RADIUS_CARD))
-                                .bg(resolved_custom.bg)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    on_select_custom(CUSTOM_PALETTE_ID, window, cx);
-                                })
-                                .flex()
-                                .flex_col()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(resolved_custom.text_primary)
-                                                .child("Aa"),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(div().size(ui_rem(8.)).rounded_full().bg(resolved_custom.surface))
-                                                .child(div().size(ui_rem(8.)).rounded_full().bg(resolved_custom.syntax_heading))
-                                                .child(div().size(ui_rem(8.)).rounded_full().bg(resolved_custom.syntax_keyword))
-                                                .child(div().w(ui_rem(24.)).h(ui_rem(4.)).rounded_sm().bg(resolved_custom.accent)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(ui_rem(tk::TEXT_BODY))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(resolved_custom.text_primary)
-                                        .child(zmark_core::i18n::localize_palette_name(
-                                            CUSTOM_PALETTE_ID,
-                                            strings,
-                                        )),
-                                )
-                                .border_2()
-                                .border_color(if is_custom_active { theme.accent } else { theme.hairline() }),
-                        ),
-                ),
+                .child(render_section_title(strings.palette, theme))
+                .child(div().grid().grid_cols(3).gap_2().children(cards)),
         )
         .when(is_custom_active, |el| {
             el.child(render_custom_theme_editor(&custom, theme, strings))
         })
-        .child(render_setting_row(
-            strings.mermaid_default_colors,
-            None,
-            render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
-                on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
-            }),
-            theme,
-        ))
         .when_some(font_selects, |el, selects| {
             el.child(render_font_group(selects, theme, strings))
         })
-        .child(render_setting_row(
-            strings.reduce_motion_label,
-            Some(strings.reduce_motion_desc.into()),
-            render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
-                on_toggle_reduce_motion(!reduce_motion, window, cx);
-            }),
-            theme,
-        ))
 }
 
 fn render_editor_save_tab(

@@ -335,7 +335,7 @@ impl RenderOnce for Mermaid {
                 .p_3()
                 .rounded_lg()
                 .border_1()
-                .border_color(self.theme.border)
+                .border_color(if self.selected { self.theme.accent } else { gpui::transparent_black() })
                 .bg(self.theme.bg)
                 .text_color(self.theme.text_muted)
                 .text_xs()
@@ -422,8 +422,8 @@ mod tests {
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
         let original = std::fs::read_to_string(old.file.path()).unwrap();
-        assert!(original.contains(r##"fill="#fdfcf9""##), "paper nodes must cover edges behind them");
-        assert!(original.contains(r##"stroke="#4c6950""##));
+        assert!(original.contains(&format!("fill=\"{}\"", paper.node)), "paper nodes must cover edges behind them");
+        assert!(original.contains(&format!("stroke=\"{}\"", paper.edge)));
         assert!(!original.contains(r#"<rect width="100%""#), "the card owns the paper background");
         assert!(original.contains(&format!("fill=\"{}\"", paper.label_bg)));
         assert!(original.contains("#de3456"));
@@ -452,7 +452,7 @@ mod tests {
             let svg = std::fs::read_to_string(new.file.path()).unwrap();
             if mermaid_colors {
                 assert!(svg.contains(if dark { "#7c6fbd" } else { "#9370db" }));
-                assert!(svg.contains(if dark { "fill=\"#1e1e2ecc\"" } else { "fill=\"#f5f3ffbf\"" }));
+                assert!(svg.contains(if dark { "fill=\"#1e1e2e\"" } else { "fill=\"#f5f3ff\"" }));
             } else {
                 assert!(svg.contains(&colors.group.to_string()));
                 assert!(svg.contains(&format!("stroke=\"{}\"", colors.outline)));

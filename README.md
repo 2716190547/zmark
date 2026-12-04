@@ -98,7 +98,7 @@ ZMark/
 
 **Stable release `v0.2.19`** bounds SVG preview and lightbox raster sizes during zoom and pan, refines the light paper palette and table/diagram harmony, and improves Mermaid label placement and authored colors. [Release Notes](docs/releases/v0.2.19.md)
 
-**Beta `v0.2.20-beta.1`** uses Mermaid's light and dark colors by default. Turn off **Use default Mermaid colors** in Settings → Appearance to match diagrams to your ZMark palette. [Beta release notes](docs/releases/v0.2.20-beta.1.md)
+**Beta `v0.2.20-beta.2`** uses Mermaid’s light and dark colors by default, with solid fills behind nodes and edge labels. Turn off **Use default Mermaid colors** in Settings → Appearance to match diagrams to your ZMark palette. [Beta release notes](docs/releases/v0.2.20-beta.2.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

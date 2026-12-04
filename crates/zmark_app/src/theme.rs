@@ -182,22 +182,30 @@ impl ThemeColors {
     pub fn diagram_palette(&self) -> DiagramPalette {
         let canvas = self.diagram_surface();
         let group = canvas.blend(self.paper_ink(0.065, 0.07));
-        let node = if self.uses_light_paper() { rgb(0xfdfcf9).into() } else { self.surface };
-        let edge = readable(self.accent, [canvas, group], 3.0);
-        let label = if self.uses_light_paper() {
-            rgb(0xeeeadd).into()
-        } else {
-            canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }))
+        // Nodes carry the colour (warm for the default palette, accent elsewhere); edges and labels stay neutral.
+        let tint = match (self.id, self.is_dark) {
+            ("default", false) => Hsla::from(rgb(0xc9893c)),
+            ("default", true) => Hsla::from(rgb(0xd9a066)),
+            _ => self.accent,
         };
+        let node = if self.uses_light_paper() {
+            canvas.blend(tint.opacity(0.16))
+        } else {
+            self.surface.blend(tint.opacity(0.14))
+        };
+        let edge = readable(canvas.blend(self.text_muted.opacity(0.7)), [canvas, group], 3.0);
+        let outline = readable(self.text_muted.blend(tint.opacity(0.45)), [canvas, group, node], 3.0);
+        // Slightly off the canvas so the label reads as a chip while still masking the edge behind it.
+        let label = canvas.blend(self.paper_ink(0.05, 0.06));
         DiagramPalette {
             dark: self.is_dark,
             edge: diagram_rgb(edge),
             group: diagram_rgb(group),
             node: diagram_rgb(node),
-            outline: diagram_rgb(readable(self.text_muted, [canvas, group, node], 3.0)),
+            outline: diagram_rgb(outline),
             text: diagram_rgb(readable(self.text_primary, [group, node, canvas], 4.5)),
             label_bg: diagram_rgb(label),
-            label_text: diagram_rgb(readable(self.syntax_inline_code, [label], 4.5)),
+            label_text: diagram_rgb(readable(self.text_muted, [label], 4.5)),
         }
     }
 
