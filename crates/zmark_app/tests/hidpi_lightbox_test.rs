@@ -97,7 +97,8 @@ fn test_open_lightbox_uses_same_is_dark_variant_as_preview() {
     use zmark_core::mermaid::DiagramStyle;
     let dark = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(true).diagram_palette());
     let light = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(false).diagram_palette());
-    assert_eq!(resolve_lightbox_svg_path(&light_svg_path, code_hash, DiagramStyle::Mermaid { dark: true }), light_svg_path);
+    let current_svg = temp_dir.join("zmark-diagram-preview.svg");
+    assert_eq!(resolve_lightbox_svg_path(&current_svg, code_hash, DiagramStyle::Mermaid { dark: true }), current_svg);
     let resolved_dark = resolve_lightbox_svg_path(&light_svg_path, code_hash, dark);
     assert_eq!(resolved_dark, dark_svg_path);
     let resolved_dark_content = std::fs::read_to_string(&resolved_dark).unwrap();

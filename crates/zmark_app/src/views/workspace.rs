@@ -6285,11 +6285,17 @@ pub fn resolve_lightbox_svg_path(
     if let Some(path) = crate::views::preview::cached_diagram_path(code_hash, palette) {
         if path.is_file() { return path; }
     }
-    let zmark_core::mermaid::DiagramStyle::Workspace(colors) = palette else {
+    // Only a legacy input can use the legacy cache, whose names omit the palette.
+    let light = format!("{code_hash:016x}_light.svg");
+    let dark = format!("{code_hash:016x}_dark.svg");
+    if !svg_path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name == light || name == dark) {
         return svg_path.to_path_buf();
+    }
+    let is_dark = match palette {
+        zmark_core::mermaid::DiagramStyle::Mermaid { dark } => dark,
+        zmark_core::mermaid::DiagramStyle::Workspace(colors) => colors.dark,
     };
-    let expected_variant = if colors.dark { "dark" } else { "light" };
-    let filename = format!("{:016x}_{}.svg", code_hash, expected_variant);
+    let filename = if is_dark { dark } else { light };
 
     let preview_cache_dir = std::env::temp_dir().join("zmark").join("mermaid");
     let preview_candidate = preview_cache_dir.join(&filename);
