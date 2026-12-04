@@ -448,7 +448,7 @@ mod tests {
             let svg = std::fs::read_to_string(new.file.path()).unwrap();
             if mermaid_colors {
                 assert!(svg.contains(if dark { "#7c6fbd" } else { "#9370db" }));
-                if !dark { assert!(svg.contains("#eeeadd")); }
+                assert!(svg.contains(if dark { "fill=\"#1e1e2ecc\"" } else { "fill=\"#f5f3ffbf\"" }));
             } else {
                 assert!(svg.contains(&colors.group.to_string()));
                 assert!(svg.contains(&format!("stroke=\"{}\"", colors.outline)));

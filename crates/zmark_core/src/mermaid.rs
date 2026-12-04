@@ -51,6 +51,20 @@ graph TD
     }
 
     #[test]
+    fn default_mermaid_captions_keep_renderer_colors_and_alpha() {
+        for dark in [false, true] {
+            let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
+            for code in ["flowchart LR\nA -->|提交问题| B", "stateDiagram-v2\nA --> B: 提交问题"] {
+                let svg = (DiagramStyle::Mermaid { dark }).render_svg(code).unwrap();
+                let background = format!("fill=\"{}\"", theme.edge_label_bg);
+                let text = format!("fill=\"{}\"", theme.edge_label_text);
+                assert!(svg.lines().any(|line| line.contains("<rect ") && line.contains(&background)));
+                assert!(svg.lines().any(|line| line.contains(">提交问题</text>") && line.contains(&text)));
+            }
+        }
+    }
+
+    #[test]
     fn inline_caption_palette_is_scoped_to_flow_and_state() {
         let palette = DiagramPalette {
             dark: false,
@@ -1174,7 +1188,7 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     } else {
         (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
-    render_with_theme(code, diagram_theme(is_dark), bg, text)
+    render_with_theme(code, diagram_theme(is_dark), Some((bg, text)))
 }
 
 fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
@@ -1205,7 +1219,10 @@ pub enum DiagramStyle {
 impl DiagramStyle {
     pub fn render_svg(self, code: &str) -> Result<String, String> {
         match self {
-            Self::Mermaid { dark } => render_to_svg_themed(code, dark),
+            Self::Mermaid { dark } => {
+                let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
+                render_with_theme(code, theme, None)
+            }
             Self::Workspace(palette) => palette.render_svg(code),
         }
     }
@@ -1251,16 +1268,18 @@ impl DiagramPalette {
             muted_text: self.text,
             ..diagram_theme(self.dark)
         };
-        render_with_theme(code, theme, self.label_bg, self.label_text)
+        render_with_theme(code, theme, Some((self.label_bg, self.label_text)))
     }
 }
 
-fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, label_bg: DiagramColor, label_text: DiagramColor) -> Result<String, String> {
+fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Option<(DiagramColor, DiagramColor)>) -> Result<String, String> {
     let sanitized = sanitize_mermaid(code);
     use rusty_mermaid::DiagramKind::{Flowchart, State};
-    if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
-        theme.edge_label_bg = DiagramColor { a: 255, ..label_bg };
-        theme.edge_label_text = label_text;
+    if let Some((background, text)) = caption {
+        if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
+            theme.edge_label_bg = DiagramColor { a: 255, ..background };
+            theme.edge_label_text = text;
+        }
     }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
