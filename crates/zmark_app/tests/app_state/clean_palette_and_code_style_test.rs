@@ -107,7 +107,7 @@ fn test_eight_palettes_six_syntax_tokens_matrix() {
     assert_eq!(def_light.syntax_attribute, rgb(0x4a6785).into(), "default light syntax_attribute");
     assert_eq!(def_light.syntax_string, rgb(0x4f6f52).into(), "default light syntax_string");
     assert_eq!(def_light.syntax_number, rgb(0x8a5a2b).into(), "default light syntax_number");
-    assert_eq!(def_light.syntax_comment, rgb(0x626c77).into(), "default light syntax_comment");
+    assert_eq!(def_light.syntax_comment, rgb(0x5e6873).into(), "default light syntax_comment");
     assert_eq!(def_light.syntax_inline_code, rgb(0x2c2c2c).into(), "default light syntax_inline_code");
     assert_eq!(def_light.syntax_link, rgb(0x326f69).into(), "default light syntax_link");
     assert_eq!(def_light.syntax_bullet, rgb(0x8c8c8c).into(), "default light syntax_bullet");

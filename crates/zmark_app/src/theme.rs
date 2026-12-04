@@ -537,7 +537,7 @@ impl ThemeColors {
                 syntax_function: rgb(0x265bbe).into(),
                 syntax_string: rgb(0x4f6f52).into(),
                 syntax_number: rgb(0x8a5a2b).into(),
-                syntax_comment: rgb(0x626c77).into(), // >=4.5:1 on code_bg
+                syntax_comment: rgb(0x5e6873).into(), // >=4.5:1 on code_bg
                 syntax_inline_code: rgb(0x2c2c2c).into(),
                 syntax_link: rgb(0x326f69).into(), // Teal links on paper and shaded table headers
                 syntax_bullet: rgb(0x8c8c8c).into(), // Markdown markers fade into the page
