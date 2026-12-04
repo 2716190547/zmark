@@ -57,7 +57,7 @@ pub fn release_lightbox_image(path: &std::path::Path, window: &mut Window, cx: &
 pub struct LightboxState {
     pub is_open: bool,
     pub svg_path: Option<PathBuf>,
-    pub diagram_palette: Option<zmark_core::mermaid::DiagramPalette>,
+    pub diagram_palette: Option<zmark_core::mermaid::DiagramStyle>,
     pub code_hash: Option<u64>,
     pub zoom: f32,
     /// Original logical size, independent of the displayed texture's pixel budget.

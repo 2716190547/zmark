@@ -2,7 +2,7 @@ use zmark_app::views::preview::DiagramCache;
 
 #[test]
 fn test_diagram_cache_lru_cap_and_eviction() {
-    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let temp_dir = std::env::temp_dir().join("zmark_test_cache");
     let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -40,7 +40,7 @@ fn test_diagram_cache_lru_cap_and_eviction() {
 
 #[test]
 fn diagram_cache_enforces_a_texture_byte_budget() {
-    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let temp_dir = std::env::temp_dir().join("zmark_test_cache_bytes");
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
@@ -82,7 +82,7 @@ fn diagram_cache_enforces_a_texture_byte_budget() {
 /// visible diagram and re-renders (writes + inserts) the ones that miss.
 #[test]
 fn visible_diagrams_over_budget_are_kept_and_not_rerendered_every_frame() {
-    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let temp_dir = std::env::temp_dir().join("zmark_test_cache_visible");
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).unwrap();
@@ -121,7 +121,7 @@ fn visible_diagrams_over_budget_are_kept_and_not_rerendered_every_frame() {
 
 #[test]
 fn offscreen_lightbox_source_stays_pinned_until_close() {
-    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let dir = tempfile::tempdir().unwrap();
     let svg = r#"<svg width="500" height="500"></svg>"#;
     let paths: Vec<_> = (0..2).map(|i| dir.path().join(format!("{i}.svg"))).collect();
@@ -144,7 +144,7 @@ fn offscreen_lightbox_source_stays_pinned_until_close() {
 
 #[test]
 fn hidden_decoded_assets_are_released_once_without_deleting_svg_sources() {
-    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let dir = tempfile::tempdir().unwrap();
     let paths: Vec<_> = (0..3).map(|i| dir.path().join(format!("{i}.svg"))).collect();
     let mut cache = DiagramCache::new(16);

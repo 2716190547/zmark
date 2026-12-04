@@ -1197,6 +1197,21 @@ fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
 pub use rusty_mermaid::Color as DiagramColor;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DiagramStyle {
+    Mermaid { dark: bool },
+    Workspace(DiagramPalette),
+}
+
+impl DiagramStyle {
+    pub fn render_svg(self, code: &str) -> Result<String, String> {
+        match self {
+            Self::Mermaid { dark } => render_to_svg_themed(code, dark),
+            Self::Workspace(palette) => palette.render_svg(code),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DiagramPalette {
     pub dark: bool,
     pub edge: DiagramColor,

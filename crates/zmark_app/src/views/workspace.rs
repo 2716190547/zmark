@@ -2655,7 +2655,7 @@ impl WorkspaceView {
         );
         self.state.update_appearance(is_sys_dark);
 
-        let palette = self.theme(cx).diagram_palette();
+        let palette = self.theme(cx).diagram_style();
         self.lightbox.diagram_palette = Some(palette);
         let actual_svg_path = resolve_lightbox_svg_path(&svg_path, code_hash, palette);
         self.lightbox_fallback =
@@ -4473,9 +4473,9 @@ impl Render for WorkspaceView {
         }
         let is_fullscreen = window.is_fullscreen();
 
-        if self.lightbox.is_open && self.lightbox.diagram_palette.is_some_and(|old| old != self.state.theme.diagram_palette()) {
+        if self.lightbox.is_open && self.lightbox.diagram_palette.is_some_and(|old| old != self.state.theme.diagram_style()) {
             if let Some(code_hash) = self.lightbox.code_hash {
-                let palette = self.state.theme.diagram_palette();
+                let palette = self.state.theme.diagram_style();
                 let themed = crate::views::preview::themed_diagram_path(code_hash, palette, window, cx)
                     .or_else(|| self.lightbox.svg_path.as_ref().and_then(|old| {
                         let path = resolve_lightbox_svg_path(old, code_hash, palette);
@@ -6280,12 +6280,15 @@ fn drop_image_with_optional_window(
 pub fn resolve_lightbox_svg_path(
     svg_path: &std::path::Path,
     code_hash: u64,
-    palette: zmark_core::mermaid::DiagramPalette,
+    palette: zmark_core::mermaid::DiagramStyle,
 ) -> std::path::PathBuf {
     if let Some(path) = crate::views::preview::cached_diagram_path(code_hash, palette) {
         if path.is_file() { return path; }
     }
-    let expected_variant = if palette.dark { "dark" } else { "light" };
+    let zmark_core::mermaid::DiagramStyle::Workspace(colors) = palette else {
+        return svg_path.to_path_buf();
+    };
+    let expected_variant = if colors.dark { "dark" } else { "light" };
     let filename = format!("{:016x}_{}.svg", code_hash, expected_variant);
 
     let preview_cache_dir = std::env::temp_dir().join("zmark").join("mermaid");

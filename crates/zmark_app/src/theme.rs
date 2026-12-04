@@ -1,5 +1,5 @@
 use gpui::*;
-use zmark_core::mermaid::{DiagramColor, DiagramPalette};
+use zmark_core::mermaid::{DiagramColor, DiagramPalette, DiagramStyle};
 
 fn diagram_rgb(color: Hsla) -> DiagramColor {
     let rgb = color.to_rgb();
@@ -89,6 +89,7 @@ pub struct ThemeColors {
     #[allow(dead_code)]
     pub name: &'static str,
     pub is_dark: bool,
+    pub mermaid_default_colors: bool,
     pub native_selection: Option<(bool, Hsla, Hsla)>,
     pub bg: Hsla,
     pub surface: Hsla,
@@ -167,6 +168,14 @@ impl ThemeColors {
             rgb(0xfaf9f6).into()
         } else {
             self.surface
+        }
+    }
+
+    pub fn diagram_style(&self) -> DiagramStyle {
+        if self.mermaid_default_colors {
+            DiagramStyle::Mermaid { dark: self.is_dark }
+        } else {
+            DiagramStyle::Workspace(self.diagram_palette())
         }
     }
 
@@ -462,11 +471,13 @@ impl ThemeColors {
         preferences: &zmark_core::config::Preferences,
         is_dark: bool,
     ) -> Self {
-        if preferences.palette == zmark_core::config::CUSTOM_PALETTE_ID {
+        let mut theme = if preferences.palette == zmark_core::config::CUSTOM_PALETTE_ID {
             Self::from_custom_palette(preferences.custom_theme.variant(is_dark), is_dark)
         } else {
             Self::resolve(&preferences.palette, is_dark)
-        }
+        };
+        theme.mermaid_default_colors = preferences.mermaid_default_colors;
+        theme
     }
 
     pub fn resolve(palette_id: &str, is_dark: bool) -> Self {
@@ -495,6 +506,7 @@ impl ThemeColors {
                 id: "default",
                 name: "Default",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x181716).into(),      // Warm deep espresso (#181716)
                 surface: rgb(0x21201e).into(), // Warm dark stone surface (#21201E)
                 border: rgb(0x32302d).into(),  // Warm dark hairline divider (#32302D)
@@ -523,6 +535,7 @@ impl ThemeColors {
                 id: "default",
                 name: "Default",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xf5f4f0).into(),      // Warm stone paper for window & sidebar (#F5F4F0)
                 surface: rgb(0xffffff).into(), // Pure crisp white paper canvas (#FFFFFF)
                 border: rgb(0xe6e4de).into(),  // Delicate warm stone hairline divider (#E6E4DE)
@@ -555,6 +568,7 @@ impl ThemeColors {
                 id: "claude",
                 name: "Claude Warm",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1a1917).into(),
                 surface: rgb(0x24221f).into(),
                 border: rgb(0x36332e).into(),
@@ -583,6 +597,7 @@ impl ThemeColors {
                 id: "claude",
                 name: "Claude Warm",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfaf9f6).into(),
                 surface: rgb(0xf3efea).into(),
                 border: rgb(0xe6dfd5).into(),
@@ -615,6 +630,7 @@ impl ThemeColors {
                 id: "macos",
                 name: "macOS Vibrant",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1c1c1e).into(),
                 surface: rgb(0x2c2c2e).into(),
                 border: rgb(0x3a3a3c).into(),
@@ -643,6 +659,7 @@ impl ThemeColors {
                 id: "macos",
                 name: "macOS Vibrant",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xeeeeef).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xdcdce0).into(),
@@ -675,6 +692,7 @@ impl ThemeColors {
                 id: "tokyo-night",
                 name: "Tokyo Night",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1a1b26).into(),
                 surface: rgb(0x1f2335).into(),
                 border: rgb(0x292e42).into(),
@@ -703,6 +721,7 @@ impl ThemeColors {
                 id: "tokyo-night",
                 name: "Tokyo Night",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xe1e2e7).into(),
                 surface: rgb(0xd5d6db).into(),
                 border: rgb(0xb4b5b9).into(),
@@ -735,6 +754,7 @@ impl ThemeColors {
                 id: "nord",
                 name: "Nord",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x2e3440).into(),
                 surface: rgb(0x3b4252).into(),
                 border: rgb(0x434c5e).into(),
@@ -763,6 +783,7 @@ impl ThemeColors {
                 id: "nord",
                 name: "Nord",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xeceff4).into(),
                 surface: rgb(0xe5e9f0).into(),
                 border: rgb(0xd8dee9).into(),
@@ -795,6 +816,7 @@ impl ThemeColors {
                 id: "github",
                 name: "GitHub Modern",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x0d1117).into(),
                 surface: rgb(0x161b22).into(),
                 border: rgb(0x30363d).into(),
@@ -823,6 +845,7 @@ impl ThemeColors {
                 id: "github",
                 name: "GitHub Modern",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xf4f6f8).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xd0d7de).into(),
@@ -855,6 +878,7 @@ impl ThemeColors {
                 id: "solarized",
                 name: "Solarized",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x002b36).into(),
                 surface: rgb(0x073642).into(),
                 border: rgb(0x586e75).into(),
@@ -883,6 +907,7 @@ impl ThemeColors {
                 id: "solarized",
                 name: "Solarized",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfdf6e3).into(),
                 surface: rgb(0xeee8d5).into(),
                 border: rgb(0x93a1a1).into(),
@@ -915,6 +940,7 @@ impl ThemeColors {
                 id: "one-dark",
                 name: "One Dark Pro",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x21252b).into(),
                 surface: rgb(0x282c34).into(),
                 border: rgb(0x353b45).into(),
@@ -943,6 +969,7 @@ impl ThemeColors {
                 id: "one-dark",
                 name: "One Dark Pro",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfafafa).into(),
                 surface: rgb(0xf0f0f0).into(),
                 border: rgb(0xe0e0e0).into(),

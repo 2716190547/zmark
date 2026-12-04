@@ -735,6 +735,22 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let settings = cx.entity().clone();
+        let on_toggle_mermaid_colors = Arc::new(move |enabled: bool, _: &mut Window, cx: &mut App| {
+            settings.update(cx, |this, cx| {
+                this.preferences.mermaid_default_colors = enabled;
+                if let Some(ws) = this.workspace.upgrade() {
+                    ws.update(cx, |ws, cx| {
+                        ws.state.preferences.mermaid_default_colors = enabled;
+                        ws.state.recompute_theme();
+                        ws.state.save_preferences();
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        });
+
         let view_ln = cx.entity().clone();
         let on_toggle_line_numbers = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
             view_ln.update(cx, |this, cx| {
@@ -1067,6 +1083,7 @@ impl Render for SettingsWindowView {
                             &current_palette,
                             effective_dark,
                             self.preferences.reduce_motion,
+                            self.preferences.mermaid_default_colors,
                             &theme,
                             strings,
                             CustomThemeEditorProps {
@@ -1083,6 +1100,7 @@ impl Render for SettingsWindowView {
                             },
                             on_set_mode,
                             on_set_palette,
+                            on_toggle_mermaid_colors,
                             on_toggle_reduce_motion,
                             zoom_controls,
                         )
@@ -1781,11 +1799,13 @@ fn render_appearance_tab(
     current_palette: &str,
     effective_dark: bool,
     reduce_motion: bool,
+    mermaid_default_colors: bool,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     custom: CustomThemeEditorProps<'_>,
     on_set_mode: Arc<dyn Fn(ThemeMode, &mut Window, &mut App)>,
     on_set_palette: Arc<dyn Fn(&'static str, &mut Window, &mut App)>,
+    on_toggle_mermaid_colors: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     zoom_controls: impl IntoElement,
 ) -> impl IntoElement {
@@ -1958,6 +1978,14 @@ fn render_appearance_tab(
         .when(is_custom_active, |el| {
             el.child(render_custom_theme_editor(&custom, theme, strings))
         })
+        .child(render_setting_row(
+            strings.mermaid_default_colors,
+            None,
+            render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
+                on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
+            }),
+            theme,
+        ))
         .when_some(font_selects, |el, selects| {
             el.child(render_font_group(selects, theme, strings))
         })

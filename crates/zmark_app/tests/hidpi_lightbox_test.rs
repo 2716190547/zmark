@@ -94,8 +94,10 @@ fn test_open_lightbox_uses_same_is_dark_variant_as_preview() {
     std::fs::write(&dark_svg_path, r##"<svg id="preview_dark"><rect fill="#1e1e1e"/></svg>"##).unwrap();
 
     // 1. Dark mode active: even when called with light_svg_path, resolving must return the dark variant
-    let dark = zmark_app::theme::ThemeColors::default_palette(true).diagram_palette();
-    let light = zmark_app::theme::ThemeColors::default_palette(false).diagram_palette();
+    use zmark_core::mermaid::DiagramStyle;
+    let dark = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(true).diagram_palette());
+    let light = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(false).diagram_palette());
+    assert_eq!(resolve_lightbox_svg_path(&light_svg_path, code_hash, DiagramStyle::Mermaid { dark: true }), light_svg_path);
     let resolved_dark = resolve_lightbox_svg_path(&light_svg_path, code_hash, dark);
     assert_eq!(resolved_dark, dark_svg_path);
     let resolved_dark_content = std::fs::read_to_string(&resolved_dark).unwrap();

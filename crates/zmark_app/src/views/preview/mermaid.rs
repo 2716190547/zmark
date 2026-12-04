@@ -8,7 +8,7 @@ use std::{
 #[derive(Clone, Hash)]
 struct Source {
     code: Arc<str>,
-    palette: DiagramPalette,
+    palette: DiagramStyle,
 }
 struct SvgAsset;
 struct Svg {
@@ -205,7 +205,7 @@ pub(super) fn cached_raster_for_path(
 
 pub(super) fn themed_path(
     hash: u64,
-    palette: DiagramPalette,
+    palette: DiagramStyle,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<PathBuf> {
@@ -255,7 +255,7 @@ impl RenderOnce for Mermaid {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.code.hash(&mut hasher);
         let hash = hasher.finish();
-        let palette = self.theme.diagram_palette();
+        let palette = self.theme.diagram_style();
         let key = (hash, palette);
         let source = Source {
             code: self.code,
@@ -385,12 +385,15 @@ mod tests {
     struct Card {
         dark: bool,
         palette: &'static str,
+        mermaid_colors: bool,
     }
     impl Render for Card {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut theme = crate::theme::ThemeColors::resolve(self.palette, self.dark);
+            theme.mermaid_default_colors = self.mermaid_colors;
             Mermaid {
                 code: Arc::from(FLOWCHART),
-                theme: crate::theme::ThemeColors::resolve(self.palette, self.dark),
+                theme,
                 strings: zmark_core::i18n::get_strings(zmark_core::i18n::SupportedLocale::En),
                 open: None,
                 width: 640.0,
@@ -399,7 +402,8 @@ mod tests {
     }
     #[gpui::test]
     fn visible_mermaid_uses_background_asset_and_refreshes_the_theme(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| Card { dark: false, palette: "default" });
+        use zmark_core::mermaid::DiagramStyle;
+        let (view, cx) = cx.add_window_view(|_, _| Card { dark: false, palette: "default", mermaid_colors: false });
         for _ in 0..4 {
             cx.update(|window, cx| {
                 super::super::release_evicted_diagram_images(window, cx);
@@ -407,22 +411,24 @@ mod tests {
             });
             cx.run_until_parked();
         }
+        let paper = crate::theme::ThemeColors::default_palette(false).diagram_palette();
         let source = Source {
             code: Arc::from(FLOWCHART),
-            palette: crate::theme::ThemeColors::default_palette(false).diagram_palette(),
+            palette: DiagramStyle::Workspace(paper),
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
         let original = std::fs::read_to_string(old.file.path()).unwrap();
         assert!(original.contains(r##"fill="#fdfcf9""##), "paper nodes must cover edges behind them");
         assert!(original.contains(r##"stroke="#4c6950""##));
         assert!(!original.contains(r#"<rect width="100%""#), "the card owns the paper background");
-        assert!(original.contains(&format!("fill=\"{}\"", source.palette.label_bg)));
+        assert!(original.contains(&format!("fill=\"{}\"", paper.label_bg)));
         assert!(original.contains("#de3456"));
-        for (id, dark) in [("claude", false), ("default", true)] {
+        for (id, dark, mermaid_colors) in [("default", false, true), ("claude", false, false), ("default", true, false), ("default", true, true)] {
             cx.update(|_, cx| {
                 view.update(cx, |card, cx| {
                     card.palette = id;
                     card.dark = dark;
+                    card.mermaid_colors = mermaid_colors;
                     cx.notify();
                 })
             });
@@ -433,19 +439,23 @@ mod tests {
                 });
                 cx.run_until_parked();
             }
+            let colors = crate::theme::ThemeColors::resolve(id, dark).diagram_palette();
             let themed = Source {
                 code: source.code.clone(),
-                palette: crate::theme::ThemeColors::resolve(id, dark).diagram_palette(),
+                palette: if mermaid_colors { DiagramStyle::Mermaid { dark } } else { DiagramStyle::Workspace(colors) },
             };
             let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&themed).unwrap().unwrap());
             let svg = std::fs::read_to_string(new.file.path()).unwrap();
-            let fill = themed.palette.group;
-            assert!(svg.contains(&format!("#{:02x}{:02x}{:02x}", fill.r, fill.g, fill.b)));
+            if mermaid_colors {
+                assert!(svg.contains(if dark { "#7c6fbd" } else { "#9370db" }));
+                if !dark { assert!(svg.contains("#eeeadd")); }
+            } else {
+                assert!(svg.contains(&colors.group.to_string()));
+                assert!(svg.contains(&format!("stroke=\"{}\"", colors.outline)));
+                assert!(svg.contains(&format!("stroke=\"{}\"", colors.edge)));
+                assert!(!svg.contains(r#"<rect width="100%""#));
+            }
             assert!(svg.contains("#de3456"));
-            let border = themed.palette.outline;
-            assert!(svg.contains(&format!("stroke=\"{border}\"")));
-            assert!(svg.contains(&format!("stroke=\"{}\"", themed.palette.edge)));
-            assert!(!svg.contains(r#"<rect width="100%""#));
             assert_ne!(old.file.path(), new.file.path());
             assert_ne!(original, svg);
         }
@@ -455,7 +465,7 @@ mod tests {
     fn native_asset_deduplicates_success_and_failure(cx: &mut TestAppContext) {
         let source = Source {
             code: Arc::from("graph TD\nAlpha[中文] --> Beta[Next]\n"),
-            palette: crate::theme::ThemeColors::default_palette(false).diagram_palette(),
+            palette: crate::theme::ThemeColors::default_palette(false).diagram_style(),
         };
         cx.update(|cx| {
             assert!(cx.fetch_asset::<SvgAsset>(&source).is_none());

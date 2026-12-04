@@ -467,6 +467,8 @@ pub struct Preferences {
     /// Skip interface transitions, pulses and other decorative motion.
     #[serde(default)]
     pub reduce_motion: bool,
+    #[serde(default = "default_true")]
+    pub mermaid_default_colors: bool,
     /// Show the editor gutter line numbers.
     #[serde(default = "default_true")]
     pub show_line_numbers: bool,
@@ -526,6 +528,7 @@ impl Default for Preferences {
             auto_save_delay_ms: 1000,
             auto_save_on_blur: true,
             reduce_motion: false,
+            mermaid_default_colors: true,
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
@@ -801,6 +804,19 @@ mod tests {
         assert_eq!(Preferences::sanitize_line_height(f32::NAN), 1.6);
         assert_eq!(Preferences::sanitize_line_height(f32::INFINITY), 1.6);
         assert_eq!(Preferences::sanitize_line_height(f32::NEG_INFINITY), 1.6);
+    }
+
+    #[test]
+    fn mermaid_colors_default_on_and_preserve_explicit_choice() {
+        let defaults = Preferences::default();
+        assert!(defaults.mermaid_default_colors);
+        let mut old = toml::Table::try_from(defaults).unwrap();
+        old.remove("mermaid_default_colors");
+        let mut loaded: Preferences = old.try_into().unwrap();
+        assert!(loaded.mermaid_default_colors);
+        loaded.mermaid_default_colors = false;
+        let restored: Preferences = toml::from_str(&toml::to_string(&loaded).unwrap()).unwrap();
+        assert!(!restored.mermaid_default_colors);
     }
 
     #[test]

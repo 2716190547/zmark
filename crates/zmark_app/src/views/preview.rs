@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::*;
 use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
 use zmark_core::i18n::I18nStrings;
-use zmark_core::mermaid::DiagramPalette;
+use zmark_core::mermaid::DiagramStyle;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -1403,7 +1403,7 @@ struct DiagramCacheEntry {
     image_requested: bool,
 }
 
-type DiagramKey = (u64, DiagramPalette);
+type DiagramKey = (u64, DiagramStyle);
 
 pub struct DiagramCache {
     entries: std::collections::HashMap<DiagramKey, DiagramCacheEntry>,
@@ -1575,11 +1575,11 @@ pub fn release_evicted_diagram_images(window: &mut Window, cx: &mut App) -> bool
     true
 }
 
-pub fn themed_diagram_path(code_hash: u64, palette: DiagramPalette, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
+pub fn themed_diagram_path(code_hash: u64, palette: DiagramStyle, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
     mermaid::themed_path(code_hash, palette, window, cx)
 }
 
-pub fn cached_diagram_path(code_hash: u64, palette: DiagramPalette) -> Option<std::path::PathBuf> {
+pub fn cached_diagram_path(code_hash: u64, palette: DiagramStyle) -> Option<std::path::PathBuf> {
     DIAGRAM_CACHE.lock().unwrap().get(&(code_hash, palette))
 }
 
