@@ -176,7 +176,7 @@ impl ThemeColors {
         let node = if self.uses_light_paper() { rgb(0xfdfcf9).into() } else { self.surface };
         let edge = readable(self.accent, [canvas, group], 3.0);
         let label = if self.uses_light_paper() {
-            rgb(0xdce7dc).into()
+            rgb(0xeeeadd).into()
         } else {
             canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }))
         };

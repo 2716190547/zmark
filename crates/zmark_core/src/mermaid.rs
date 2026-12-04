@@ -1171,7 +1171,7 @@ pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String>
     let (bg, text) = if is_dark {
         (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
     } else {
-        (DiagramColor::rgb(0xdc, 0xe7, 0xdc), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
+        (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
     render_with_theme(code, diagram_theme(is_dark), bg, text)
 }
