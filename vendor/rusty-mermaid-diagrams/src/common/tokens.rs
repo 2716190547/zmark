@@ -146,7 +146,14 @@ pub fn text_until<'i>(close_delim: char, input: &mut &'i str) -> ModalResult<&'i
             *input = &input[c.len_utf8()..];
         } else if c == close_delim && depth == 0 {
             let consumed = &start[..start.len() - input.len()];
-            return Ok(consumed);
+            // `A[("text")]` and `-->|"text"|` quote the whole label; the quotes are
+            // syntax, not content.
+            let unquoted = consumed
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .filter(|inner| !inner.contains('"'))
+                .unwrap_or(consumed);
+            return Ok(unquoted);
         } else {
             if c == '[' || c == '(' || c == '{' {
                 depth += 1;
@@ -198,7 +205,11 @@ fn decode_html_entities(s: &str) -> String {
 
 /// Parse `:::className`, returning the class name.
 pub fn style_class<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
-    (":::", identifier).map(|(_, name)| name).parse_next(input)
+    (":::", class_name).map(|(_, name)| name).parse_next(input)
+}
+
+pub fn class_name<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
+    take_while(1.., |c: char| c.is_alphanumeric() || c == '_' || c == '-').parse_next(input)
 }
 
 #[cfg(test)]

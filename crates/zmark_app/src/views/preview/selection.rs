@@ -214,6 +214,7 @@ pub struct TextLayoutRegion {
     pub flat_char_offset: usize,
     pub content_key: Option<zmark_core::syntax::CodeKey>,
     pub fence_open_line: Option<usize>,
+    pub links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +230,7 @@ pub struct TextRegionInfo {
     pub flat_char_offset: usize,
     pub content_key: Option<zmark_core::syntax::CodeKey>,
     pub fence_open_line: Option<usize>,
+    pub links: Vec<(std::ops::Range<usize>, String)>,
 }
 
 pub type RegionsRegistry = std::sync::Mutex<Vec<TextLayoutRegion>>;
@@ -238,25 +240,27 @@ pub(crate) fn with_text_probe(el: gpui::Div, info: TextRegionInfo, regions: Arc<
     #[cfg(feature = "test-observation")]
     let key = info.text.clone();
     let probe = gpui::canvas(
-        move |bounds, _window, _cx| {
+        move |bounds, window, _cx| {
             #[cfg(feature = "test-observation")]
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
             reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
                 bounds,
                 text: info.text.clone(),
                 font_name: info.font_name,
-                font_size: info.font_size,
+                font_size: info.font_size * scale,
                 line_height_factor: info.line_height_factor,
-                padding_left: info.padding_left,
-                padding_top: info.padding_top,
-                padding_right: info.padding_right,
+                padding_left: info.padding_left * scale,
+                padding_top: info.padding_top * scale,
+                padding_right: info.padding_right * scale,
                 flat_char_offset: info.flat_char_offset,
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,
+                links: info.links.clone(),
             });
         },
         |_bounds, _paint, _window, _cx| {},
@@ -274,25 +278,27 @@ pub(crate) fn with_text_probe_stateful(el: gpui::Stateful<gpui::Div>, info: Text
     #[cfg(feature = "test-observation")]
     let key = info.text.clone();
     let probe = gpui::canvas(
-        move |bounds, _window, _cx| {
+        move |bounds, window, _cx| {
             #[cfg(feature = "test-observation")]
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
             reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
                 bounds,
                 text: info.text.clone(),
                 font_name: info.font_name,
-                font_size: info.font_size,
+                font_size: info.font_size * scale,
                 line_height_factor: info.line_height_factor,
-                padding_left: info.padding_left,
-                padding_top: info.padding_top,
-                padding_right: info.padding_right,
+                padding_left: info.padding_left * scale,
+                padding_top: info.padding_top * scale,
+                padding_right: info.padding_right * scale,
                 flat_char_offset: info.flat_char_offset,
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,
+                links: info.links.clone(),
             });
         },
         |_bounds, _paint, _window, _cx| {},
@@ -305,6 +311,28 @@ pub(crate) fn with_text_probe_stateful(el: gpui::Stateful<gpui::Div>, info: Text
     el.relative().child(probe)
 }
 
+fn shape_single_line(
+    text_system: &gpui::WindowTextSystem,
+    line: &str,
+    font_name: &'static str,
+    font_size: f32,
+) -> gpui::ShapedLine {
+    let run = gpui::TextRun {
+        len: line.len(),
+        font: gpui::font(font_name),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    text_system.shape_line(
+        gpui::SharedString::from(line.to_string()),
+        gpui::px(font_size),
+        &[run],
+        None,
+    )
+}
+
 pub fn calculate_single_line_char_offset_with_font(
     text_system: &gpui::WindowTextSystem,
     line: &str,
@@ -315,22 +343,7 @@ pub fn calculate_single_line_char_offset_with_font(
     if line.is_empty() || x_pos <= 0.0 {
         return 0;
     }
-    let font = gpui::font(font_name);
-    let font_size_px = gpui::px(font_size);
-    let run = gpui::TextRun {
-        len: line.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let shaped = text_system.shape_line(
-        gpui::SharedString::from(line.to_string()),
-        font_size_px,
-        &[run],
-        None,
-    );
+    let shaped = shape_single_line(text_system, line, font_name, font_size);
     let target_x = gpui::px(x_pos);
     if target_x >= shaped.width {
         return line.chars().count();
@@ -353,26 +366,16 @@ pub fn calculate_single_line_char_offset_with_font(
     char_count
 }
 
-pub fn calculate_text_click_char_offset(
+/// Builds wrapped visual lines `(text, char_offset_in_text)` for `text` within `width_limit`.
+fn build_visual_lines(
     text_system: &gpui::WindowTextSystem,
     text: &str,
-    x_pos: f32,
-    y_pos: f32,
     font_name: &'static str,
     font_size: f32,
-    line_height_factor: f32,
     width_limit: Option<f32>,
-) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    if y_pos <= 0.0 && x_pos <= 0.0 {
-        return 0;
-    }
-
+) -> Vec<(String, usize)> {
     let font = gpui::font(font_name);
     let font_size_px = gpui::px(font_size);
-    let total_chars = text.chars().count();
 
     let mut visual_lines: Vec<(String, usize)> = Vec::new();
     let mut current_char_offset = 0;
@@ -445,6 +448,29 @@ pub fn calculate_text_click_char_offset(
 
         current_char_offset += phys_char_count + 1;
     }
+
+    visual_lines
+}
+
+pub fn calculate_text_click_char_offset(
+    text_system: &gpui::WindowTextSystem,
+    text: &str,
+    x_pos: f32,
+    y_pos: f32,
+    font_name: &'static str,
+    font_size: f32,
+    line_height_factor: f32,
+    width_limit: Option<f32>,
+) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    if y_pos <= 0.0 && x_pos <= 0.0 {
+        return 0;
+    }
+
+    let total_chars = text.chars().count();
+    let visual_lines = build_visual_lines(text_system, text, font_name, font_size, width_limit);
 
     if visual_lines.is_empty() {
         return 0;
@@ -614,4 +640,95 @@ pub fn hit_test_point_across_all_regions(
     let offset = compute_offset_in_region(text_system, &matching_region, click_x, click_y, block_len);
 
     Some(PreviewCharPosition::new(matching_region.block_ix, offset))
+}
+
+/// Returns the exact character index directly under `(click_x, click_y)` inside `region`,
+/// or `None` when the pointer is outside the rendered glyph glyphs (padding / trailing space).
+fn char_index_at_point_in_region(
+    text_system: &gpui::WindowTextSystem,
+    region: &TextLayoutRegion,
+    click_x: f32,
+    click_y: f32,
+) -> Option<usize> {
+    if region.text.is_empty() {
+        return None;
+    }
+    let rx = f32::from(region.bounds.left()) + region.padding_left;
+    let ry = f32::from(region.bounds.top()) + region.padding_top;
+    let local_x = click_x - rx;
+    let local_y = click_y - ry;
+    if local_x < 0.0 || local_y < 0.0 {
+        return None;
+    }
+    let rw = (f32::from(region.bounds.size.width) - region.padding_left - region.padding_right)
+        .max(10.0);
+    let visual_lines = build_visual_lines(
+        text_system,
+        &region.text,
+        region.font_name,
+        region.font_size,
+        Some(rw),
+    );
+    if visual_lines.is_empty() {
+        return None;
+    }
+    let line_height = region.font_size * region.line_height_factor;
+    if line_height <= 0.0 {
+        return None;
+    }
+    let line_idx = (local_y / line_height).floor() as usize;
+    let (vl_str, vl_offset) = visual_lines.get(line_idx)?;
+    if vl_str.is_empty() {
+        return None;
+    }
+
+    let shaped = shape_single_line(text_system, vl_str, region.font_name, region.font_size);
+    let target_x = gpui::px(local_x);
+    if target_x < gpui::px(0.) || target_x > shaped.width {
+        return None;
+    }
+    let byte_indices: Vec<usize> = vl_str.char_indices().map(|(i, _)| i).collect();
+    let char_count = byte_indices.len();
+    for (k, _) in byte_indices.iter().enumerate() {
+        let next_gx = if k + 1 < char_count {
+            shaped.x_for_index(byte_indices[k + 1])
+        } else {
+            shaped.width
+        };
+        if target_x <= next_gx {
+            return Some(vl_offset + k);
+        }
+    }
+    None
+}
+
+/// Finds a link URL directly under `mouse_pos` within any registered text region.
+pub fn link_at_point(
+    regions: &[TextLayoutRegion],
+    text_system: &gpui::WindowTextSystem,
+    mouse_pos: Point<Pixels>,
+) -> Option<String> {
+    let click_x = f32::from(mouse_pos.x);
+    let click_y = f32::from(mouse_pos.y);
+
+    let mut matching: Vec<&TextLayoutRegion> = regions
+        .iter()
+        .filter(|r| !r.links.is_empty() && r.bounds.contains(&mouse_pos))
+        .collect();
+    matching.sort_by(|a, b| {
+        let a_mid = f32::from(a.bounds.left()) + f32::from(a.bounds.size.width) / 2.0;
+        let b_mid = f32::from(b.bounds.left()) + f32::from(b.bounds.size.width) / 2.0;
+        let da = (a_mid - click_x).abs();
+        let db = (b_mid - click_x).abs();
+        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    for region in matching {
+        if let Some(local_offset) = char_index_at_point_in_region(text_system, region, click_x, click_y) {
+            if let Some((_, url)) = region.links.iter().find(|(range, _)| range.contains(&local_offset)) {
+                return Some(url.clone());
+            }
+        }
+    }
+    None
 }

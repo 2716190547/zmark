@@ -11,6 +11,9 @@ resolver = "2"
 # char and slices with `get`; remove once upstream fixes it.
 [patch.crates-io]
 rusty-mermaid-diagrams = { path = "vendor/rusty-mermaid-diagrams" }
+rusty-mermaid-dagre = { path = "vendor/rusty-mermaid-dagre" }
+resvg = { path = "vendor/resvg" }
+tiny-skia = { path = "vendor/tiny-skia" }
 
 # Speed up incremental dev/test builds and runtime SVG/syntax/image test execution.
 [profile.dev]

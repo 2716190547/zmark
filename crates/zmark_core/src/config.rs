@@ -445,6 +445,9 @@ pub struct Preferences {
     #[serde(default)]
     pub code_font_family: String,
     pub font_size: f32,
+    /// Application interface zoom, in percent.
+    #[serde(default = "Preferences::default_ui_zoom")]
+    pub ui_zoom: u16,
     #[serde(default = "default_line_height")]
     pub line_height: f32,
     pub max_column_width: f32,
@@ -464,6 +467,8 @@ pub struct Preferences {
     /// Skip interface transitions, pulses and other decorative motion.
     #[serde(default)]
     pub reduce_motion: bool,
+    #[serde(default = "default_true")]
+    pub mermaid_default_colors: bool,
     /// Show the editor gutter line numbers.
     #[serde(default = "default_true")]
     pub show_line_numbers: bool,
@@ -473,6 +478,12 @@ pub struct Preferences {
     /// Click a preview block to edit its source in place (off: the preview is read-only).
     #[serde(default)]
     pub preview_inline_edit: bool,
+    /// Allow dragging the preview column edges to adjust reading width.
+    #[serde(default = "default_true")]
+    pub preview_width_resizable: bool,
+    /// Subscribe to prerelease (`-beta.N`) updates in addition to stable releases.
+    #[serde(default)]
+    pub include_beta_updates: bool,
     /// One-time preference migrations (0 = pre-0.2.1 config).
     #[serde(default)]
     pub config_version: u32,
@@ -505,6 +516,7 @@ impl Default for Preferences {
             font_family: "system-ui".to_string(),
             code_font_family: String::new(),
             font_size: 16.0,
+            ui_zoom: Self::UI_ZOOM_DEFAULT,
             line_height: 1.6,
             max_column_width: 760.0,
             drawer_width: DEFAULT_DRAWER_WIDTH,
@@ -516,9 +528,12 @@ impl Default for Preferences {
             auto_save_delay_ms: 1000,
             auto_save_on_blur: true,
             reduce_motion: false,
+            mermaid_default_colors: true,
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
+            preview_width_resizable: true,
+            include_beta_updates: false,
             config_version: CURRENT_CONFIG_VERSION,
             workspace_roots: Vec::new(),
             sidebar_hidden_paths: Vec::new(),
@@ -533,6 +548,24 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub const UI_ZOOM_MIN: u16 = 80;
+    pub const UI_ZOOM_MAX: u16 = 150;
+    pub const UI_ZOOM_STEP: u16 = 10;
+    pub const UI_ZOOM_DEFAULT: u16 = 100;
+
+    fn default_ui_zoom() -> u16 {
+        Self::UI_ZOOM_DEFAULT
+    }
+
+    pub fn sanitize_ui_zoom(value: u16) -> u16 {
+        let value = value.clamp(Self::UI_ZOOM_MIN, Self::UI_ZOOM_MAX);
+        ((value + Self::UI_ZOOM_STEP / 2) / Self::UI_ZOOM_STEP) * Self::UI_ZOOM_STEP
+    }
+
+    pub fn ui_scale(&self) -> f32 {
+        f32::from(Self::sanitize_ui_zoom(self.ui_zoom)) / 100.0
+    }
+
     /// Returns the active keybinding specification for `action` (`""` means unbound).
     pub fn shortcut_spec(&self, action: ShortcutActionId) -> &str {
         self.shortcuts
@@ -607,6 +640,7 @@ impl Preferences {
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
         let content = fs::read_to_string(path)?;
         let mut pref: Preferences = toml::from_str(&content)?;
+        pref.ui_zoom = Self::sanitize_ui_zoom(pref.ui_zoom);
         pref.line_height = Self::sanitize_line_height(pref.line_height);
         pref.drawer_width = Self::sanitize_drawer_width(pref.drawer_width);
         pref.max_column_width = Self::sanitize_column_width(pref.max_column_width);
@@ -770,6 +804,19 @@ mod tests {
         assert_eq!(Preferences::sanitize_line_height(f32::NAN), 1.6);
         assert_eq!(Preferences::sanitize_line_height(f32::INFINITY), 1.6);
         assert_eq!(Preferences::sanitize_line_height(f32::NEG_INFINITY), 1.6);
+    }
+
+    #[test]
+    fn mermaid_colors_default_on_and_preserve_explicit_choice() {
+        let defaults = Preferences::default();
+        assert!(defaults.mermaid_default_colors);
+        let mut old = toml::Table::try_from(defaults).unwrap();
+        old.remove("mermaid_default_colors");
+        let mut loaded: Preferences = old.try_into().unwrap();
+        assert!(loaded.mermaid_default_colors);
+        loaded.mermaid_default_colors = false;
+        let restored: Preferences = toml::from_str(&toml::to_string(&loaded).unwrap()).unwrap();
+        assert!(!restored.mermaid_default_colors);
     }
 
     #[test]

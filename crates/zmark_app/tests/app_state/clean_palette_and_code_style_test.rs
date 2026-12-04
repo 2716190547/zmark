@@ -3,12 +3,12 @@ use gpui::rgb;
 
 #[gpui::test]
 fn native_input_theme_tracks_every_palette_without_a_second_color_source(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
+    cx.add_empty_window().update(|window, cx| {
         zmark_app::theme::init_components(cx);
         for palette in ALL_PALETTES {
             for dark in [false, true] {
                 let theme = ThemeColors::resolve(palette.id, dark);
-                zmark_app::theme::sync_component_theme(&theme, cx);
+                zmark_app::theme::sync_component_theme(&theme, 1.0, window, cx);
                 let native = gpui_component::Theme::global(cx);
                 assert_eq!(native.is_dark(), dark);
                 assert_eq!(native.colors.foreground, theme.text_primary);
@@ -39,9 +39,16 @@ fn test_default_palette_neutral_colors() {
     );
     assert_eq!(
         light.code_bg,
-        rgb(0xf6f5ef).into(),
-        "Default light code_bg must be #f6f5ef (Warm paper code block per Phase I)"
+        light.diagram_surface(),
+        "Default light code shares the diagram canvas background"
     );
+    assert_eq!(light.table_header_bg(), light.diagram_surface());
+    assert_eq!(light.diagram_surface(), rgb(0xf5f4ee).into());
+    let palette = light.diagram_palette();
+    assert!(palette.node.r > palette.node.g && palette.node.g > palette.node.b);
+    assert!(palette.label_bg.r >= palette.label_bg.g && palette.label_bg.g > palette.label_bg.b);
+    assert_ne!(palette.label_bg, palette.edge);
+    assert_ne!(palette.label_bg, zmark_core::mermaid::DiagramColor::rgb(0xf5, 0xf4, 0xee));
     let sel_light = light.selection_bg();
     assert!(
         sel_light.h >= 25.0 / 360.0 && sel_light.h <= 45.0 / 360.0,
@@ -104,9 +111,9 @@ fn test_eight_palettes_six_syntax_tokens_matrix() {
     assert_eq!(def_light.syntax_attribute, rgb(0x4a6785).into(), "default light syntax_attribute");
     assert_eq!(def_light.syntax_string, rgb(0x4f6f52).into(), "default light syntax_string");
     assert_eq!(def_light.syntax_number, rgb(0x8a5a2b).into(), "default light syntax_number");
-    assert_eq!(def_light.syntax_comment, rgb(0x626c77).into(), "default light syntax_comment");
+    assert_eq!(def_light.syntax_comment, rgb(0x5e6873).into(), "default light syntax_comment");
     assert_eq!(def_light.syntax_inline_code, rgb(0x2c2c2c).into(), "default light syntax_inline_code");
-    assert_eq!(def_light.syntax_link, rgb(0x3a7a74).into(), "default light syntax_link");
+    assert_eq!(def_light.syntax_link, rgb(0x326f69).into(), "default light syntax_link");
     assert_eq!(def_light.syntax_bullet, rgb(0x8c8c8c).into(), "default light syntax_bullet");
 
     // 2. default dark
@@ -386,27 +393,49 @@ fn test_default_reading_contrast_and_structural_tokens() {
         "syntax_comment on code_bg must be >= 4.5:1, got {comment_cr:.2}"
     );
 
-    let muted_lum = hsla_luminance(light.text_muted);
-    let bg_lum = hsla_luminance(light.bg);
-    let muted_cr = wcag_contrast(muted_lum, bg_lum);
-    assert!(
-        (2.5..4.0).contains(&muted_cr),
-        "text_muted on paper should stay a secondary ~3:1 tone, got {muted_cr:.2}"
-    );
-
-    // Structural colors are neutral overlays, not accent tints.
-    assert_eq!(light.blockquote_border().a, 0.15);
-    assert_eq!(light.blockquote_bg().a, 0.02);
-    assert_eq!(light.table_header_bg().a, 0.02);
-    assert_eq!(light.table_border().a, 0.08);
-    assert_eq!(light.table_row_border().a, 0.06);
-    assert_eq!(light.heading_rule().a, 0.08);
+    let paper = light.reading_surface();
+    assert!(contrast(light.syntax_link, over(light.table_header_bg(), paper)) >= 4.5);
+    for background in [paper, light.bg, light.code_bg, light.control_selection_bg(), over(light.segmented_track_bg(), light.bg)] {
+        assert!(contrast(light.text_muted, background) >= 4.5);
+    }
+    let quote = over(light.blockquote_bg(), paper);
+    assert!(contrast(over(light.blockquote_border(), quote), quote) >= 3.0);
+    let line_contrast = |line| contrast(over(line, paper), paper);
+    assert!(contrast(light.text_primary, light.table_header_bg()) >= 4.5);
+    assert!(line_contrast(light.blockquote_bg()) > line_contrast(light.table_header_bg()));
+    assert!(line_contrast(light.table_row_border()) >= 1.3);
+    assert!(line_contrast(light.heading_rule()) > line_contrast(light.table_row_border()));
+    assert!(line_contrast(light.table_border()) > line_contrast(light.heading_rule()));
 }
 
 fn relative_luminance(color: gpui::Hsla) -> f32 {
     let rgb = color.to_rgb();
     let lin = |c: f32| if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
     0.2126 * lin(rgb.r) + 0.7152 * lin(rgb.g) + 0.0722 * lin(rgb.b)
+}
+
+#[test]
+fn diagram_and_gutter_contrast_follow_the_document_palette() {
+    for id in ALL_PALETTES.iter().map(|palette| palette.id).chain(["custom"]) {
+        for dark in [false, true] {
+            let mut theme = ThemeColors::resolve(id, dark);
+            if id == "custom" {
+                theme.accent = theme.surface;
+                theme.text_muted = theme.surface;
+            }
+            let p = theme.diagram_palette();
+            let edge = p.edge.luminance();
+            for bg in [p.group.luminance(), hsla_luminance(theme.diagram_surface())] {
+                assert!(wcag_contrast(edge, bg) >= 3.0, "{id} dark={dark}: edge");
+            }
+            assert!(wcag_contrast(p.label_text.luminance(), p.label_bg.luminance()) >= 4.5,
+                "{id} dark={dark}: caption");
+            let (inactive, active) = theme.editor_gutter_colors();
+            for fg in [inactive, active] {
+                assert!(contrast(fg, theme.reading_surface()) >= 4.5, "{id} dark={dark}: gutter");
+            }
+        }
+    }
 }
 
 fn over(fg: gpui::Hsla, bg: gpui::Hsla) -> gpui::Hsla {

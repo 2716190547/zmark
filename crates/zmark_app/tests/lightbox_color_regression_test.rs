@@ -1,26 +1,16 @@
 use zmark_app::state::AppState;
 use zmark_app::views::lightbox::TEST_DROP_IMAGE_COUNT;
 use zmark_app::views::workspace::WorkspaceView;
-use gpui::{App, Asset, ImageAssetLoader, ImgResourceLoader, Resource, TestAppContext, Window};
-use std::path::{Path, PathBuf};
+use gpui::{Asset, ImageAssetLoader, ImgResourceLoader, Resource, TestAppContext};
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Retrieves the rendered image displayed by the lightbox.
-///
-/// Follows P2-3: single production path using GPUI's file `ImgResourceLoader`.
-fn retrieve_lightbox_render_image(
-    candidate_path: Option<&Path>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<Arc<gpui::RenderImage>> {
-    let path = candidate_path?;
-    let resource = Resource::Path(Arc::from(path));
-    window
-        .get_asset::<ImgResourceLoader>(&resource, cx)
-        .and_then(|r| r.ok())
+fn retrieve_lightbox_render_image(ws: &WorkspaceView) -> Option<Arc<gpui::RenderImage>> {
+    ws.lightbox_sharp.as_ref().map(|(img, _)| img.clone())
 }
 
 /// Helper to create a test SVG containing:
@@ -98,67 +88,40 @@ async fn test_lightbox_matches_preview_bgra_pixels_opaque_and_alpha(cx: &mut Tes
     let svg_path = temp_dir.join(format!("{:016x}_light.svg", code_hash));
     std::fs::write(&svg_path, test_svg_content()).unwrap();
 
-    let candidate_path = cx.update(|window, app| {
+    cx.update(|window, app| {
         view.update(app, |ws, cx| {
             ws.open_lightbox(svg_path.clone(), code_hash, window, cx);
             cx.notify();
         });
         let ws = view.read(app);
-        assert!(
-            ws.lightbox.hidpi_svg_path.is_some(),
-            "lightbox must produce an exclusive HiDPI target path"
+        assert_eq!(
+            ws.lightbox.displayed_path().map(|p| p.as_path()),
+            Some(svg_path.as_path()),
+            "displayed_path must be set upon open"
         );
-        let path = ws
-            .lightbox
-            .displayed_path()
-            .cloned()
-            .expect("displayed_path must be set upon open");
-        assert_ne!(
-            path, svg_path,
-            "exclusive HiDPI path must not equal input diagram SVG path"
-        );
-        assert_ne!(
-            path, reference_svg_path,
-            "target path must not equal reference SVG path"
-        );
-        path
-    });
-
-    let target_res = Resource::Path(Arc::from(candidate_path.as_path()));
-
-    // Controlled timing:
-    // In a single callback:
-    // 1. Purge target key from ImgResourceLoader so any subsequent load can ONLY originate from the element
-    // 2. Immediately execute window.draw(app) to trigger the element paint
-    // Note on GPUI 0.2.2 semantics: window.get_asset internally calls cx.fetch_asset().now_or_never().
-    // It is NOT a side-effect-free pure read. We intentionally do NOT call get_asset before draw to avoid
-    // self-loading side effects.
-    cx.update(|window, app| {
-        app.remove_asset::<ImgResourceLoader>(&target_res);
         let _ = window.draw(app);
     });
     cx.run_until_parked();
 
-    // Query:
-    // The very first window.get_asset call after draw must immediately return Some(Ok(RenderImage)).
-    // If the element did not render (mutB) or used another channel (mutA), fetch_asset().now_or_never()
-    // synchronously returns None because no background executor runs after this point.
+    let target_res = Resource::Path(Arc::from(svg_path.as_path()));
     let lightbox_render_image = cx
         .update(|window, app| {
-            window
-                .get_asset::<ImgResourceLoader>(&target_res, app)
-                .and_then(|r| r.ok())
+            let _ = window.draw(app);
+            assert!(
+                window.get_asset::<ImgResourceLoader>(&target_res, app).is_none(),
+                "SVG lightbox must not trigger ImgResourceLoader duplicate rasterization"
+            );
+            retrieve_lightbox_render_image(view.read(app))
         })
-        .expect("element must have loaded the target on paint (first get_asset returned None or Err)");
+        .expect("lightbox_sharp must have rendered the target SVG");
 
     let lightbox_bytes = lightbox_render_image
         .as_bytes(0)
         .expect("lightbox render image bytes");
     let lightbox_opaque = &lightbox_bytes[0..4];
-    let lightbox_alpha = lightbox_bytes
-        .chunks_exact(4)
-        .find(|p| p[3] > 100 && p[3] < 200)
-        .expect("lightbox translucent pixel with alpha ~153 must exist");
+    // The sharp image is larger than the 8x4 reference, so pixels on the purple/translucent
+    // border are anti-aliased. Sample the last pixel, which sits inside the translucent half.
+    let lightbox_alpha = &lightbox_bytes[lightbox_bytes.len() - 4..];
 
     // Asserts that lightbox pixels match reference decoded BGRA pixels:
     // - Opaque purple must be [219, 112, 147, 255] (NOT RGBA [147, 112, 219, 255])
@@ -186,7 +149,6 @@ async fn test_lightbox_matches_preview_bgra_pixels_opaque_and_alpha(cx: &mut Tes
     // Private cleanup: only clean up files created for this test
     let _ = std::fs::remove_file(reference_svg_path);
     let _ = std::fs::remove_file(svg_path);
-    let _ = std::fs::remove_file(&candidate_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
 
@@ -229,8 +191,7 @@ async fn test_lightbox_dark_and_light_theme_variants(cx: &mut TestAppContext) {
 
     cx.update(|window, app| {
         let _ = window.draw(app);
-        let candidate_path = view.read(app).lightbox.displayed_path().cloned();
-        let img = retrieve_lightbox_render_image(candidate_path.as_deref(), window, app)
+        let img = retrieve_lightbox_render_image(view.read(app))
             .expect("light mode lightbox image rendered");
         let bytes = img.as_bytes(0).unwrap();
         let pixel = &bytes[0..4];
@@ -256,8 +217,7 @@ async fn test_lightbox_dark_and_light_theme_variants(cx: &mut TestAppContext) {
 
     cx.update(|window, app| {
         let _ = window.draw(app);
-        let candidate_path = view.read(app).lightbox.displayed_path().cloned();
-        let img = retrieve_lightbox_render_image(candidate_path.as_deref(), window, app)
+        let img = retrieve_lightbox_render_image(view.read(app))
             .expect("dark mode lightbox image rendered after live theme switch");
         let bytes = img.as_bytes(0).unwrap();
         let pixel = &bytes[0..4];
@@ -297,35 +257,22 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
         });
     });
 
-    let check_asset_purged = |path: Option<&Path>, window: &mut Window, app: &mut App| {
-        if let Some(p) = path {
-            let resource = Resource::Path(Arc::from(p));
-            assert!(
-                window.get_asset::<ImgResourceLoader>(&resource, app).is_none(),
-                "asset for path {:?} must be purged from ImgResourceLoader",
-                p
-            );
-        }
-    };
-
     // --- Path 1: close_lightbox ---
     let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
-    let p1_path = cx.update(|window, app| {
+    cx.update(|window, app| {
         view.update(app, |ws, cx| {
             ws.open_lightbox(sample_svg.clone(), 3001, window, cx);
             cx.notify();
         });
         let _ = window.draw(app);
-        view.read(app).lightbox.displayed_path().cloned()
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
         let _ = window.draw(app);
-        let has_image = p1_path.as_ref().and_then(|p| {
-            window.get_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(p.as_path())), app)
-        }).is_some();
-        assert!(has_image, "image 3001 must be loaded in cache before close");
+        let img1 = retrieve_lightbox_render_image(view.read(app))
+            .expect("image 3001 must be loaded before close");
+        assert!(window.has_image_atlas_entry(&img1));
 
         view.update(app, |ws, cx| {
             ws.close_lightbox(window, cx);
@@ -333,33 +280,31 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
         });
 
         assert!(!view.read(app).lightbox.is_open, "lightbox must be closed");
+        assert!(view.read(app).lightbox_sharp.is_none());
         assert_eq!(
             TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
             drops_before + 1,
             "close_lightbox must increment TEST_DROP_IMAGE_COUNT"
         );
-
-        check_asset_purged(p1_path.as_deref(), window, app);
+        assert!(!window.has_image_atlas_entry(&img1));
     });
 
     // --- Path 2: replacement open_lightbox ---
     let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
-    let p2_path = cx.update(|window, app| {
+    cx.update(|window, app| {
         view.update(app, |ws, cx| {
             ws.open_lightbox(sample_svg.clone(), 3002, window, cx);
             cx.notify();
         });
         let _ = window.draw(app);
-        view.read(app).lightbox.displayed_path().cloned()
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
         let _ = window.draw(app);
-        let has_image = p2_path.as_ref().and_then(|p| {
-            window.get_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(p.as_path())), app)
-        }).is_some();
-        assert!(has_image, "image 3002 must be loaded before replacement");
+        let img2 = retrieve_lightbox_render_image(view.read(app))
+            .expect("image 3002 must be loaded before replacement");
+        assert!(window.has_image_atlas_entry(&img2));
 
         // Open 3003 while 3002 is still open: must drop 3002!
         view.update(app, |ws, cx| {
@@ -372,26 +317,20 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
             drops_before + 1,
             "replacement open_lightbox must increment TEST_DROP_IMAGE_COUNT"
         );
-
-        check_asset_purged(p2_path.as_deref(), window, app);
+        assert!(!window.has_image_atlas_entry(&img2));
+        let _ = window.draw(app);
     });
 
     // --- Path 3: on_document_swapped ---
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
     cx.run_until_parked();
 
     let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
-    let p3_path = cx.update(|_window, app| {
-        view.read(app).lightbox.displayed_path().cloned()
-    });
 
     cx.update(|window, app| {
-        let has_image = p3_path.as_ref().and_then(|p| {
-            window.get_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(p.as_path())), app)
-        }).is_some();
-        assert!(has_image, "image 3003 must be loaded before document swap");
+        let _ = window.draw(app);
+        let img3 = retrieve_lightbox_render_image(view.read(app))
+            .expect("image 3003 must be loaded before document swap");
+        assert!(window.has_image_atlas_entry(&img3));
 
         view.update(app, |ws, cx| {
             ws.on_document_swapped(Some(window), cx);
@@ -402,13 +341,13 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
             !view.read(app).lightbox.is_open,
             "lightbox must be closed after document swap"
         );
+        assert!(view.read(app).lightbox_sharp.is_none());
         assert_eq!(
             TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
             drops_before + 1,
             "on_document_swapped must increment TEST_DROP_IMAGE_COUNT"
         );
-
-        check_asset_purged(p3_path.as_deref(), window, app);
+        assert!(!window.has_image_atlas_entry(&img3));
     });
 
     let _ = std::fs::remove_file(sample_svg);
@@ -467,36 +406,20 @@ async fn test_actual_decoded_render_image_budget(cx: &mut TestAppContext) {
     ];
 
     for (name, path, sf, hash) in cases {
-        let candidate_path = cx.update(|window, app| {
+        cx.update(|window, app| {
             view.update(app, |ws, cx| {
                 ws.open_lightbox_with_scale(path.clone(), hash, sf, window, cx);
                 cx.notify();
             });
             let _ = window.draw(app);
-            view.read(app)
-                .lightbox
-                .displayed_path()
-                .cloned()
-                .expect("displayed_path must be set")
         });
-
-        // Ensure newly generated files use _v3.svg suffix to avoid old unbudgeted cache files
-        assert!(
-            candidate_path.to_string_lossy().ends_with("_v3.svg")
-                || candidate_path == path,
-            "cached file {:?} must have _v3 suffix",
-            candidate_path
-        );
 
         cx.run_until_parked();
 
         cx.update(|window, app| {
             let _ = window.draw(app);
-            let resource = Resource::Path(Arc::from(candidate_path.as_path()));
-            let render_img = window
-                .get_asset::<ImgResourceLoader>(&resource, app)
-                .expect("asset must be loaded in cache by element draw")
-                .expect("RenderImage decode must succeed");
+            let render_img = retrieve_lightbox_render_image(view.read(app))
+                .expect("lightbox_sharp RenderImage decode must succeed");
 
             let size = render_img.size(0);
             let pw = size.width.0 as u64;
@@ -504,26 +427,15 @@ async fn test_actual_decoded_render_image_budget(cx: &mut TestAppContext) {
             let area = pw * ph;
             let max_side = pw.max(ph);
 
-            eprintln!(
-                "[BUDGET TEST] {}: sf={} => decoded {}x{} (area={} px = {:.2} MP, max_side={})",
-                name,
-                sf,
-                pw,
-                ph,
-                area,
-                (area as f64) / 1_000_000.0,
-                max_side
-            );
-
             assert!(
-                max_side <= 4000,
-                "Case {}: physical max side {} exceeds 4000px budget!",
+                max_side <= 2560,
+                "Case {}: physical max side {} exceeds 2560px budget!",
                 name,
                 max_side
             );
             assert!(
-                area <= 16_000_000,
-                "Case {}: physical pixels {} exceed 16MP budget!",
+                area <= 4_000_000,
+                "Case {}: physical pixels {} exceed 4MP budget!",
                 name,
                 area
             );
@@ -555,29 +467,26 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
     let _ = std::fs::create_dir_all(&temp_dir);
     let shared_svg = temp_dir.join("shared_preview.svg");
     std::fs::write(&shared_svg, test_svg_content()).unwrap();
-    let shared_res = Resource::Path(Arc::from(shared_svg.as_path()));
 
-    // 1. Lightbox opens in fallback mode (using shared_svg without exclusive HiDPI)
-    let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
+    // Shared preview RenderImage (held outside lightbox, simulating Preview's RasterAsset).
+    let shared_pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+    let shared_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(shared_pixels)]));
+
     cx.update(|window, app| {
-        view.update(app, |ws, _cx| {
-            let evicted = ws.lightbox.open(shared_svg.clone(), 7777);
-            assert_eq!(evicted, None, "open with fallback has no previous exclusive image");
+        view.update(app, |ws, cx| {
+            ws.open_lightbox(shared_svg.clone(), 7777, window, cx);
+            ws.lightbox_fallback = Some(shared_render.clone());
+            cx.notify();
         });
-        let _ = window.draw(app);
+        window.draw(app).clear(app);
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
-        let _ = window.draw(app);
-        assert!(
-            window.get_asset::<ImgResourceLoader>(&shared_res, app).is_some(),
-            "shared asset must be loaded in cache by element paint"
-        );
-    });
+        window.draw(app).clear(app);
+        assert!(view.read(app).lightbox_sharp.is_some());
+        let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
 
-    // 2. Close lightbox: must NOT drop or purge preview's shared_svg!
-    cx.update(|window, app| {
         view.update(app, |ws, cx| {
             ws.close_lightbox(window, cx);
         });
@@ -585,53 +494,34 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
         assert!(!view.read(app).lightbox.is_open);
         assert_eq!(
             TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
-            drops_before,
-            "closing fallback lightbox must NOT drop image from atlas"
-        );
-        assert!(
-            window.get_asset::<ImgResourceLoader>(&shared_res, app).is_some(),
-            "shared preview asset MUST REMAIN cached in ImgResourceLoader after fallback lightbox close"
+            drops_before + 1,
+            "close drops lightbox_sharp only while shared fallback remains owned externally"
         );
     });
 
-    // 3. Contrast: open exclusive HiDPI lightbox, verify closing DOES drop exclusive image but leaves shared intact
-    let hidpi_candidate = cx.update(|window, app| {
+    // Contrast: when lightbox_fallback is the last owner (strong_count == 1), close drops both.
+    cx.update(|window, app| {
+        let unique_pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([40, 50, 60, 255]));
+        let unique_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(unique_pixels)]));
         view.update(app, |ws, cx| {
             ws.open_lightbox(shared_svg.clone(), 8888, window, cx);
+            ws.lightbox_fallback = Some(unique_render);
             cx.notify();
         });
-        let _ = window.draw(app);
-        view.read(app).lightbox.hidpi_svg_path.clone().expect("must have exclusive HiDPI path")
+        window.draw(app).clear(app);
     });
     cx.run_until_parked();
 
     cx.update(|window, app| {
-        let _ = window.draw(app);
-        let hidpi_res = Resource::Path(Arc::from(hidpi_candidate.as_path()));
-        if view.read(app).lightbox_sharp.is_some() {
-            assert!(view.read(app).lightbox.hidpi_svg_path.is_none(), "sharp pixels replace the exclusive fallback");
-            assert!(window.get_asset::<ImgResourceLoader>(&hidpi_res, app).is_none(), "replaced fallback must not retain a second texture");
-        } else {
-            assert!(window.get_asset::<ImgResourceLoader>(&hidpi_res, app).is_some(), "fallback stays until sharp pixels are ready");
-        }
-
-        let drops_before_close = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
+        window.draw(app).clear(app);
+        let drops_before = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
         view.update(app, |ws, cx| {
             ws.close_lightbox(window, cx);
         });
-
         assert_eq!(
             TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
-            drops_before_close + 1,
-            "closing exclusive HiDPI lightbox MUST drop exclusive image from atlas"
-        );
-        assert!(
-            window.get_asset::<ImgResourceLoader>(&hidpi_res, app).is_none(),
-            "exclusive HiDPI asset must be purged from ImgResourceLoader"
-        );
-        assert!(
-            window.get_asset::<ImgResourceLoader>(&shared_res, app).is_some(),
-            "shared preview asset MUST STILL REMAIN cached"
+            drops_before + 2,
+            "close must drop both lightbox_sharp and orphaned lightbox_fallback"
         );
     });
 
@@ -640,78 +530,132 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
 }
 
 #[gpui::test]
-async fn test_lightbox_write_failure_fallback_without_blank_screen(cx: &mut TestAppContext) {
+async fn test_zoomed_crop_does_not_load_full_svg_into_img_resource_loader(cx: &mut TestAppContext) {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let state = AppState::new_isolated(zmark_core::document::Document::new_scratch());
         WorkspaceView::new(state, cx)
     });
 
-    cx.update(|window, app| {
-        view.update(app, |ws, _cx| {
-            ws.window_handle = Some(window.window_handle());
-        });
-    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
 
-    let temp_dir = std::env::temp_dir().join("zmark_test_write_failure");
+    let temp_dir = std::env::temp_dir().join("zmark_test_crop_no_img_loader");
     let _ = std::fs::create_dir_all(&temp_dir);
-    let fallback_svg = temp_dir.join("fallback.svg");
-    std::fs::write(&fallback_svg, test_svg_content()).unwrap();
-
-    let code_hash: u64 = 0xeeee_ffff_0000;
-
-    // Create a directory where the HiDPI file would be written, causing std::fs::write to fail
-    let cache_dir = std::env::temp_dir().join("zmark").join("mermaid_hidpi");
-    let _ = std::fs::create_dir_all(&cache_dir);
-
-    let (expected_unwritable_path, scale_bucket) = cx.update(|window, app| {
-        let is_dark = view.read(app).theme(app).is_dark;
-        let variant_str = if is_dark { "dark" } else { "light" };
-        let sb = zmark_core::mermaid::scale_factor_to_bucket(window.scale_factor());
-        let path = cache_dir.join(format!("{:016x}_{}_{}_v3.svg", code_hash, variant_str, sb));
-        (path, sb)
-    });
-
-    // Remove a file from an earlier test run before blocking the current cache target.
-    if expected_unwritable_path.is_file() {
-        std::fs::remove_file(&expected_unwritable_path).unwrap();
-    }
-    std::fs::create_dir_all(&expected_unwritable_path).unwrap();
+    let large_svg = temp_dir.join("large_flowchart.svg");
+    std::fs::write(
+        &large_svg,
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800"><rect width="1000" height="800" fill="#9370db"/></svg>"##,
+    )
+    .unwrap();
+    let svg_res = Resource::Path(Arc::from(large_svg.as_path()));
 
     cx.update(|window, app| {
         view.update(app, |ws, cx| {
-            ws.open_lightbox(fallback_svg.clone(), code_hash, window, cx);
+            ws.open_lightbox(large_svg.clone(), 0x1234_5678, window, cx);
+            ws.lightbox.set_zoom(4.0);
             cx.notify();
         });
         let _ = window.draw(app);
     });
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
 
     cx.update(|window, app| {
         let _ = window.draw(app);
         let ws = view.read(app);
-        assert!(ws.lightbox.is_open, "lightbox must be open in fallback mode");
-        assert_eq!(
-            ws.lightbox.displayed_path(),
-            Some(&fallback_svg),
-            "fallback to fallback_svg must occur without blank screen"
+        assert!(ws.lightbox_sharp_crop.is_some(), "4x zoom on 1000x800 enters sharp_crop");
+        let (img, px_size) = ws.lightbox_sharp.as_ref().expect("cropped sharp image ready");
+        assert!(
+            px_size.0.max(px_size.1) <= 2560 && (px_size.0 as u64) * (px_size.1 as u64) <= 3_000_000,
+            "cropped sharp image obeys 3MP / 2560px budget: {px_size:?}"
         );
-        assert_eq!(
-            ws.lightbox.hidpi_svg_path,
-            None,
-            "no hidpi_svg_path created"
+        assert!(window.has_image_atlas_entry(img));
+        assert!(
+            window.get_asset::<ImgResourceLoader>(&svg_res, app).is_none(),
+            "crop fallback must NEVER decode the full SVG into ImgResourceLoader"
         );
-
-        // Verify LIGHTBOX_DIAGRAM_CACHE does NOT have any entry for this failed write
-        let mut cache = zmark_app::views::lightbox::LIGHTBOX_DIAGRAM_CACHE.lock().unwrap();
-        assert_eq!(
-            cache.get(&(code_hash, ws.lightbox.is_dark.unwrap_or(false), scale_bucket)),
-            None,
-            "failed generation must NOT be inserted into cache"
-        );
+        view.update(app, |ws, cx| ws.close_lightbox(window, cx));
     });
 
-    let _ = std::fs::remove_dir(&expected_unwritable_path);
-    let _ = std::fs::remove_file(fallback_svg);
+    let _ = std::fs::remove_file(large_svg);
     let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[gpui::test]
+async fn test_clip_path_svg_cropped_render_preserves_clip_mask_pixels(cx: &mut TestAppContext) {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let (view, cx) = cx.add_window_view(|_window, cx| {
+        let state = AppState::new_isolated(zmark_core::document::Document::new_scratch());
+        WorkspaceView::new(state, cx)
+    });
+
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+
+    let temp_dir = std::env::temp_dir().join("zmark_test_clip_path_crop");
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let clip_svg = temp_dir.join("clipped.svg");
+    // Left half is inside the clip rect (opaque red), right half is outside (transparent).
+    std::fs::write(
+        &clip_svg,
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400">
+            <defs><clipPath id="half"><rect x="0" y="0" width="400" height="400"/></clipPath></defs>
+            <g clip-path="url(#half)"><rect x="0" y="0" width="800" height="400" fill="#ff0000"/></g>
+        </svg>"##,
+    )
+    .unwrap();
+
+    cx.update(|window, app| {
+        view.update(app, |ws, cx| {
+            ws.open_lightbox(clip_svg.clone(), 0x5555, window, cx);
+            ws.lightbox.set_zoom(4.0);
+            cx.notify();
+        });
+        let _ = window.draw(app);
+    });
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let ws = view.read(app);
+        let (img, _) = ws.lightbox_sharp.as_ref().expect("cropped clipped sharp image ready");
+        let w = img.size(0).width.0 as usize;
+        let h = img.size(0).height.0 as usize;
+        let bytes = img.as_bytes(0).expect("BGRA bytes available");
+        let mid_y = h / 2;
+        let inside_idx = (mid_y * w + w / 8) * 4;
+        let outside_idx = (mid_y * w + w * 7 / 8) * 4;
+        assert_eq!(&bytes[inside_idx..inside_idx + 4], &[0, 0, 255, 255]);
+        assert_eq!(&bytes[outside_idx..outside_idx + 4], &[0, 0, 0, 0]);
+        view.update(app, |ws, cx| ws.close_lightbox(window, cx));
+    });
+
+    let _ = std::fs::remove_file(clip_svg);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn svg_crop_matches_full_image_with_letterboxing_and_percentage_geometry() {
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    for alignment in ["xMidYMid meet", "xMaxYMin slice", "none"] {
+        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 100" preserveAspectRatio="{alignment}"><rect width="50%" height="100%" fill="red"/></svg>"##);
+        let crop = zmark_core::mermaid::crop_svg_to_region(&svg, (100., 50.), (10., 5., 40., 20.));
+        let full = renderer.render_single_frame(svg.as_bytes(), 0.5).unwrap();
+        let part = renderer.render_single_frame(crop.as_bytes(), 0.5).unwrap();
+        let full = full.as_bytes(0).unwrap();
+        let part = part.as_bytes(0).unwrap();
+        for y in 0..20 {
+            let offset = ((y + 5) * 100 + 10) * 4;
+            assert_eq!(&full[offset..offset + 160], &part[y * 160..(y + 1) * 160], "{alignment}, row {y}");
+        }
+    }
+}
+
+#[test]
+fn filter_can_move_an_offscreen_shape_into_the_viewport() {
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20"><defs><filter id="move" filterUnits="userSpaceOnUse" x="-100" y="0" width="200" height="20"><feOffset dx="100"/></filter></defs><g filter="url(#move)"><rect x="-90" width="20" height="20" fill="red"/></g></svg>"##;
+    let renderer = gpui::SvgRenderer::new(Arc::new(()));
+    let image = renderer.render_single_frame(svg, 0.5).unwrap();
+    let center = (10 * 100 + 20) * 4;
+    assert_eq!(&image.as_bytes(0).unwrap()[center..center + 4], &[0, 0, 255, 255]);
 }

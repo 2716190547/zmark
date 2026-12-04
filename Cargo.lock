@@ -5746,7 +5746,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "release_tool"
-version = "0.2.16"
+version = "0.2.20-beta.2"
 dependencies = [
  "hex",
  "ring",
@@ -5779,8 +5779,6 @@ dependencies = [
 [[package]]
 name = "resvg"
 version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b563218631706d614e23059436526d005b50ab5f2d506b55a17eb65c5eb83419"
 dependencies = [
  "gif 0.14.2",
  "image-webp",
@@ -6059,8 +6057,6 @@ checksum = "f5f52a4bbcf5e0a71cb3196ba21d3aeafee381a49d8d861e2af56a4f54cb047d"
 [[package]]
 name = "rusty-mermaid-dagre"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8975006c080286313a4f2b5a9fe90727fc10d4905781082ea21a8890017800ee"
 dependencies = [
  "rusty-mermaid-core",
  "rusty-mermaid-graph",
@@ -6070,10 +6066,12 @@ dependencies = [
 name = "rusty-mermaid-diagrams"
 version = "0.2.0"
 dependencies = [
+ "kurbo 0.11.3",
  "rusty-mermaid-core",
  "rusty-mermaid-dagre",
  "rusty-mermaid-graph",
  "thiserror 2.0.21",
+ "unicode-linebreak",
  "winnow 0.7.15",
 ]
 
@@ -6943,8 +6941,6 @@ dependencies = [
 [[package]]
 name = "tiny-skia"
 version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab"
 dependencies = [
  "arrayref",
  "arrayvec",
@@ -9048,7 +9044,7 @@ checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
 
 [[package]]
 name = "zmark_app"
-version = "0.2.16"
+version = "0.2.20-beta.2"
 dependencies = [
  "cocoa 0.26.0",
  "core-foundation 0.10.0",
@@ -9066,6 +9062,7 @@ dependencies = [
  "objc",
  "percent-encoding",
  "ring",
+ "semver",
  "serde_json",
  "tempfile",
  "usvg 0.45.1",
@@ -9074,7 +9071,7 @@ dependencies = [
 
 [[package]]
 name = "zmark_core"
-version = "0.2.16"
+version = "0.2.20-beta.2"
 dependencies = [
  "dirs 6.0.0",
  "pulldown-cmark",

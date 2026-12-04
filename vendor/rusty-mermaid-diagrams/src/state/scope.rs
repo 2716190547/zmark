@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{Shape, SimpleTextMeasure, Style, TextMeasure, TextStyle};
-use rusty_mermaid_dagre::{EdgeLabel, NodeLabel};
+use rusty_mermaid_dagre::{EdgeLabel, LabelPos, NodeLabel};
 use rusty_mermaid_graph::{Graph, NodeId};
 
 use super::bridge::{
     CHOICE_SIZE, FORK_JOIN_HEIGHT, FORK_JOIN_WIDTH, PADDING_X, PADDING_Y, START_END_SIZE,
 };
 use super::ir::{StateDiagram, StateKind, StateNode, StateNote, StateTransition};
+use crate::common::rendering::EDGE_LABEL_PAD;
 
 /// Process one scope (top-level or inside a composite): create nodes, pseudo-states,
 /// edges, and compound parent relationships.
@@ -284,9 +285,11 @@ pub(super) fn wire_edges<'a, M: TextMeasure>(
 
         let mut label = EdgeLabel::default();
         if let Some(text) = &t.label {
-            let ts = ctx.measurer.measure(text, ctx.style);
-            label.width = ts.width;
-            label.height = ts.height;
+            let style = TextStyle { font_size: 12.0, ..ctx.style.clone() };
+            let ts = ctx.measurer.measure(text, &style);
+            label.width = ts.width + 2.0 * EDGE_LABEL_PAD;
+            label.height = ts.height + 2.0 * EDGE_LABEL_PAD;
+            label.labelpos = LabelPos::Center;
         }
         ctx.graph.add_edge(src, dst, label);
         all_transitions.push(t);

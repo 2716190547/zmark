@@ -4,6 +4,40 @@ use zmark_core::document::Document;
 use gpui::TestAppContext;
 
 #[gpui::test]
+fn interface_zoom_shortcuts_update_window_layout_and_saved_preference(cx: &mut TestAppContext) {
+    use zmark_core::config::Preferences;
+
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        WorkspaceView::new(AppState::new_isolated(Document::new_scratch()), cx)
+    });
+    let (config, original_font_size) = cx.update(|window, app| {
+        let workspace = view.read(app);
+        let handle = workspace.focus_handle.clone();
+        let config = workspace.state.preferences_path.clone();
+        let font_size = workspace.state.preferences.font_size;
+        window.focus(&handle, app);
+        window.draw(app).clear(app);
+        (config, font_size)
+    });
+
+    cx.simulate_keystrokes("secondary-=");
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+        assert_eq!(window.rem_size(), gpui::px(17.6));
+    });
+    let saved = Preferences::load_from_path(&config).unwrap();
+    assert_eq!(saved.ui_zoom, 110);
+    assert_eq!(saved.font_size, original_font_size);
+
+    cx.simulate_keystrokes("secondary-0");
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+        assert_eq!(window.rem_size(), gpui::px(16.));
+    });
+    assert_eq!(Preferences::load_from_path(&config).unwrap().ui_zoom, 100);
+}
+
+#[gpui::test]
 fn hidden_panes_defer_layout_until_they_are_shown(cx: &mut gpui::TestAppContext) {
     use zmark_app::state::ViewMode;
     let (view, cx) = cx.add_window_view(|_, cx| {

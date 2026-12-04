@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-4B5563?style=flat-square)](#下载与安装)
 [![Languages](https://img.shields.io/badge/i18n-10%20%E7%A7%8D%E8%AF%AD%E8%A8%80-10B981?style=flat-square)](#核心特性)
 
-[简体中文](README.zh-CN.md) · [English](README.md) · [下载安装包](https://github.com/2716190547/zmark/releases/tag/v0.2.16) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
+[简体中文](README.zh-CN.md) · [English](README.md) · [下载安装包](https://github.com/2716190547/zmark/releases/latest) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
 
 </div>
 
@@ -37,7 +37,7 @@
 | --- | --- |
 | **写作视图与同步滚动** | 支持 **源码**、**左右分屏** 与 **纯净预览** 一键切换，可在「设置 → 编辑与保存」打开两个默认关闭的开关：预览中单击块就地编辑、头部多标签；分屏模式提供按语法块精确对齐的平滑同步滚动；支持将 `.md` 文件、文件夹或本地图片直接拖拽进窗口打开；支持已有路径文件的定时自动保存与窗口失焦保存；草稿首次手动保存时选择位置；直接启动时恢复上次打开的文件，从 Finder 打开的文件直接进入编辑。 |
 | **Markdown 与源码支持** | 完整支持标题、粗体/斜体/删除线、引用块、多层有序与无序列表、交互式任务清单（`[ ]` / `[x]`）、自适应列宽表格、`[toc]` 内嵌可点击目录、`<br>` / `<br/>` 换行与多语言代码块高亮（右上角一键复制）；非 Markdown 文件自动进入带行号的源码编辑模式。 |
-| **Mermaid 与本地媒体** | 基于 `rusty-mermaid` 本机渲染流程图（内置 UTF-8 中文节点修复）；支持 PNG / JPEG / GIF / WebP / SVG 本地图片及内置 `zmark-asset://` 矢量插图（macOS 大图使用原生 ImageIO 缩略解码）；点击任意图表或图片进入 HiDPI 灯箱放大检视。 |
+| **Mermaid 与本地媒体** | 基于 `rusty-mermaid` 本机渲染流程图，支持 UTF-8 节点标签和长标签自动换行；支持 PNG / JPEG / GIF / WebP / SVG 本地图片及内置 `zmark-asset://` 矢量插图（macOS 大图使用原生 ImageIO 缩略解码）；点击任意图表或图片进入 HiDPI 灯箱放大检视。 |
 | **工作区侧栏与大纲检索** | 侧栏分工作区文件夹、外部文件与草稿三组展示；支持按文件名实时模糊过滤，并可通过快捷键在**文件夹树**与**文档标题大纲**间快速互切；支持 Shift / Cmd / Ctrl 多选、批量移除（5 秒内可撤销）、移入废纸篓、双击标题原地重命名、将文件或文件夹置顶到所在文件夹最前、拖动边缘调整侧栏宽度以及文档内高亮查找。 |
 | **主题调色板与字体排印** | 支持浅色 / 深色 / 跟随系统；内置 **7 套精选主题**（克劳德温润、macOS 原生、东京之夜、北欧极简、GitHub 浅色、柔和浅黄、暗色极客）并提供浅色/深色独立的 **19 项完整颜色自定义编辑器**；可从已安装字体中分别选择正文与代码字体，可调节字号、阅读栏宽（预览中可拖动正文栏边缘）、行高、Tab 缩进、行号显示与减少动态效果。 |
 | **快捷键自定义与欢迎示例** | 内置 **17 项可点击重录快捷键**，支持 `Backspace` 清空、`Esc` 取消以及冲突检测一键覆盖；首次启动打开具名欢迎示范文档（`欢迎使用 ZMark.md`），内含交互式 `[toc]` 目录与内置矢量 SVG 插画；关闭后不再自动出现，可在「设置 > 关于」中重新打开。 |
@@ -70,7 +70,7 @@ flowchart LR
 | **桌面 UI 引擎** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
 | **Markdown 与同步锚点** | **`pulldown-cmark 0.13`** (SIMD) | 高性能 CommonMark / GFM 解析并生成源码行锚点，驱动分屏平滑对齐滚动。 |
 | **代码语法高亮** | **`syntect 5.3`** + **`two-face 0.5.2`** | 覆盖主流编程语言与标记语言高亮（macOS 启用 `onig`，Windows/Linux 启用 `fancy-regex`）。 |
-| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`usvg 0.45.1`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
+| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
 | **本地图像解码** | **`image 0.25.10`** + macOS ImageIO | 高效解码 PNG、JPEG、GIF、WebP，按纹理预算控制内存并在切走或隐藏时及时释放。 |
 | **配置与发布校验** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | 管理 `config.toml` 用户偏好、稀疏快捷键覆写与带签名更新校验。 |
 
@@ -83,6 +83,9 @@ ZMark/
 │   ├── zmark_app/         # GPUI 桌面工作台、源码/分屏/预览、侧栏与大纲、灯箱与设置窗口
 │   └── release_tool/      # 发行打包与签名更新清单工具
 ├── vendor/
+│   ├── resvg/                   # 裁切分组与滤镜图层边界并优化 clipPath 掩码内存占用
+│   ├── tiny-skia/               # 大尺寸位图缓冲 4 MiB 容量桶化以减少分配器碎片
+│   ├── rusty-mermaid-dagre/     # 复合分组标题间距与 Dagre 布局留白修正
 │   └── rusty-mermaid-diagrams/  # 修复 Mermaid 非 ASCII / 中文字符切片越界问题的本地补丁
 ├── packaging/             # macOS Bundle、Windows Inno Setup 与 Linux 桌面打包配置
 ├── scripts/               # 本机打包脚本 (bundle_macos.sh)、全量门禁 (full_gate.sh) 与发布脚本
@@ -93,9 +96,11 @@ ZMark/
 
 ## 下载与安装
 
-**当前最新版本：`v0.2.16`** · [版本更新说明](docs/releases/v0.2.16.md)
+**稳定版 `v0.2.19`** 限制 SVG 预览与灯箱缩放平移时的纹理尺寸，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
 
-可从 [GitHub Releases](https://github.com/2716190547/zmark/releases/tag/v0.2.16) 下载对应系统安装包；国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单（DMG 与 Linux 安装包请前往 GitHub 下载）。v0.2.12 及更早版本保留在已归档的 [zmark-releases](https://github.com/2716190547/zmark-releases/releases) 仓库。
+**Beta `v0.2.20-beta.2`** 默认使用 Mermaid 的明暗配色，节点和连线标签采用不透明底色。在「设置 → 外观」关闭「使用 Mermaid 默认配色」，图表就会跟随 ZMark 调色板。[Beta 更新说明](docs/releases/v0.2.20-beta.2.md)
+
+可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
 | 平台 | 架构 | 安装包格式 | 安装说明 |
 | --- | --- | --- | --- |
@@ -130,6 +135,8 @@ ZMark/
 | 有序列表（Markdown） | `Cmd+Shift+7` | `Ctrl+Shift+7` |
 | 退出多选 / 关闭查找 / 关闭弹窗 | `Esc` | `Esc` |
 
+使用 `Cmd`（macOS）或 `Ctrl`（Windows/Linux）加 `+`、`−`、`0`，可同时放大、缩小或重置工作区与设置窗口。「**设置 → 外观 → 界面缩放**」显示当前比例，可在 80% 到 150% 之间调整，重启后保留。
+
 ---
 
 ## 从源码构建
@@ -154,9 +161,9 @@ Linux 等平台的系统构建依赖见 [`.github/workflows/build-desktop.yml`](
   ```sh
   ./scripts/bundle_macos.sh --install
   ```
-- **发布前全量门禁校验（workspace 全量测试 + Phase H/I 专项 + 打包）**：
+- **发布前全量门禁校验（workspace 全量测试、Phase H/I 专项和 rename 检查）**：
   ```sh
-  ./scripts/full_gate.sh --bundle
+  ./scripts/full_gate.sh
   ```
 - **发布与性能文档**：参阅 [`docs/releases/README.md`](docs/releases/README.md) 与 [`docs/plans/theme-selection-and-memory-audit.md`](docs/plans/theme-selection-and-memory-audit.md)。
 

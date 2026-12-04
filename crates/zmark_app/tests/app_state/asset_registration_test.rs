@@ -26,6 +26,8 @@ const PRODUCTION_ICONS: &[&str] = &[
     "icons/refresh.svg",
     "icons/x.svg",
     "icons/maximize.svg",
+    "icons/restore.svg",
+    "icons/square.svg",
     "welcome/hero.svg",
     "welcome/lightbox-badge.svg",
 ];

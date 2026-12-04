@@ -17,8 +17,8 @@
 ## 本地验证、安装与最终门禁（2026-11-13 / 2026-11-18 用户更新）
 
 - 日常代码修改和本机体验迭代直接运行 `./scripts/bundle_macos.sh --install`，构建并安装到本机供用户验收。改动过程中一律不运行测试，包括 `cargo test` 单元测试和 `scripts/dev_check.sh`，只做编译和本机安装，报告填写“未运行（按用户要求）”。测试统一放到提交推送时运行（见下条最终门禁）。用户明确要求快速检查时才使用 `scripts/dev_check.sh`。（2026-11-27 用户重申）
-- 安装前若检测到 `ZMark` 正在运行，可先保存应用中的改动、优雅退出应用并提交本地工作区改动，再执行安装，无需请求用户手动退出。
-- 准备推送构建更新时，在最终候选上运行一次 `scripts/full_gate.sh`，覆盖 `cargo test --workspace`、串行的 Phase H/I 六个专项和 rename 门禁。需要发布用的应用包时加 `--bundle`，并确认 `target/bundle/ZMark.app` 已生成。门禁通过后再推送。
+- 安装前若检测到 `ZMark` 正在运行，可先保存应用中的改动、优雅退出应用并提交本地工作区改动，再执行安装，无需请求用户手动退出。若安装脚本因应用正在运行而中止，直接退出应用（如 `osascript -e 'quit app "ZMark"'`）后重试，不要停下等待用户。（2026-12-04 用户确认）
+- 准备推送构建更新时，先提交最终候选，再运行一次 `scripts/full_gate.sh`，覆盖 `cargo test --workspace`、串行的 Phase H/I 六个专项和 rename 门禁。需要本机验收包时加 `--bundle`，并确认 `target/bundle/ZMark.app` 已生成。门禁通过后再推送。公开发行复用同一提交的成功 CI 产物和本地门禁记录。
 - 最终门禁中，Phase H 的 21 项与 Phase I 的 28 项观测专项须串行运行并分别报告。Phase H B3/B4 共 8 项与默认 workspace 测试重叠，分报时注明重叠，汇总时去重。默认 workspace 测试不包含 Phase I 两组及 Phase H B1/B2。
 - Phase I 两个目标由 `required-features` 隔离。最终门禁使用同一条命令运行六个目标：`cargo test -p zmark_app --features test-observation --test phase_i_syntax_and_warm_palette_test --test rework4_stage_a_workspace_test --test phase_h_b1_real_geometry --test phase_h_b2_highlight_matches_copy --test phase_h_b3_autoscroll_real_events --test phase_h_b4_cmd_c_routing -- --test-threads=1`。
 
@@ -60,7 +60,9 @@ GPUI 0.2 的窗口装饰、拖拽与灯箱变换限制已记录在 `docs/adr/002
 
 ## 构建与交付
 
-- 发布与分发规范（2026-11-18 用户更新）：执行版本发布时，不再下载校验 CI `.sha256` 文件，也不对草稿、GitHub 公开 Release 或镜像产物做回下载 SHA-256 二次比对（详见 `docs/releases/README.md`）；仅在本地为 `latest.json` / `latest-windows.json` 计算待上传产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。
+- 稳定版发布时，由发布机优先同步 Gitee，Actions 补传缺失资产。以 Gitee 最新版 API 确认两个安装包和两份签名更新清单齐全为同步完成。按 [发布指南](docs/releases/README.md#gitee-镜像发布规范) 交接上传任务并记录耗时。
+
+- 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
 - 构建失败不要报告完成。
 - 报告改动文件、实际执行的检查和结果。已提交时附 commit hash，已运行 `cargo test --workspace` 时列出 passed/failed 数量。
 - 逐条对照需求说明：已完成 / 替代实现 / 未完成。

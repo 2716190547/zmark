@@ -194,10 +194,8 @@ async fn lightbox_100_percent_uses_original_svg_not_hidpi_texture(cx: &mut TestA
     cx.update(|window, cx| {
         view.update(cx, |ws, cx| {
             ws.open_lightbox(path.clone(), 0xface_bead_1234_5678, window, cx);
-            assert!(
-                ws.lightbox.hidpi_svg_path.is_some(),
-                "test must use the real HiDPI path"
-            );
+            assert!(ws.lightbox.is_open);
+            assert_eq!(ws.lightbox.svg_path.as_deref(), Some(path.as_path()));
             cx.notify();
         });
         let _ = window.draw(cx);
@@ -382,6 +380,17 @@ fn test_lightbox_drag_pan() {
 }
 
 #[test]
+fn sharp_crop_spends_the_pixel_budget_on_visible_content_first() {
+    let mut state = LightboxState::new();
+    state.open_with_size(PathBuf::from("diagram.svg"), 1, (4000.0, 3000.0));
+    state.update_viewport(size(px(1200.0), px(625.0)));
+    state.set_zoom(1.0);
+    let crop = zmark_app::views::lightbox::sharp_crop(&state, 2.0).unwrap();
+    assert_eq!(crop.px, (2400, 1250));
+    assert_eq!(crop.region, (1400.0, 1231.5, 1200.0, 625.0));
+}
+
+#[test]
 fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     use zmark_app::views::lightbox::sharp_target_px;
     let mut state = LightboxState::new();
@@ -400,7 +409,17 @@ fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     }
     state.set_zoom(5.0);
     let (w, h) = sharp_target_px(&state, 2.0);
-    assert!(w.max(h) <= 4000 && (w as u64) * (h as u64) <= 16_000_000, "capped: {w}x{h}");
+    assert!(w.max(h) <= 2560 && (w as u64) * (h as u64) <= 3_000_000, "capped: {w}x{h}");
+
+    state.update_viewport(size(px(1200.), px(800.)));
+    state.set_zoom(4.0);
+    let crop = zmark_app::views::lightbox::sharp_crop(&state, 2.0)
+        .expect("4x zoom of 400x200 at 2x scale exceeds 2560px and uses sharp_crop");
+    assert!(
+        crop.px.0.max(crop.px.1) <= 2560 && (crop.px.0 as u64) * (crop.px.1 as u64) <= 3_000_000,
+        "crop capped: {:?}",
+        crop.px
+    );
 
     let png = dir.path().join("p.png");
     image::DynamicImage::new_rgba8(10, 10).save(&png).unwrap();
@@ -436,6 +455,18 @@ async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(cx: 
         assert_eq!(image.size(0).width.0 as u32, px_size.0, "bitmap matches the requested width");
         assert!(px_size.0 >= 800, "2x zoom of a 400px SVG needs at least 800 physical px, got {px_size:?}");
     });
+    // Return to the displayed zoom before the delayed replacement can finish.
+    for zoom in [1.0, 2.0] {
+        cx.update(|window, cx| {
+            view.update(cx, |ws, cx| {
+                ws.lightbox.set_zoom(zoom);
+                cx.notify();
+            });
+            let _ = window.draw(cx);
+            let ws = view.read(cx);
+            assert_eq!(ws.lightbox_sharp_task.is_some(), zoom == 1.0);
+        });
+    }
     cx.update(|window, cx| view.update(cx, |ws, cx| ws.close_lightbox(window, cx)));
     cx.update(|_, cx| {
         let ws = view.read(cx);

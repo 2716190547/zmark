@@ -81,6 +81,66 @@ impl InlineGroup {
         }
         out
     }
+
+    /// Returns `(char_range, url)` for every link in this group using `plain_text()` character offsets.
+    pub fn link_char_ranges(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        let mut out = Vec::new();
+        let mut cursor = 0usize;
+        for item in &self.0 {
+            let len = match item {
+                InlineItem::Text(s) => {
+                    for (byte_range, url) in bare_url_ranges(s) {
+                        let start_c = cursor + s[..byte_range.start].chars().count();
+                        let end_c = start_c + url.chars().count();
+                        out.push((start_c..end_c, url.to_string()));
+                    }
+                    s.chars().count()
+                }
+                InlineItem::Bold(s)
+                | InlineItem::Italic(s)
+                | InlineItem::Strikethrough(s)
+                | InlineItem::Code(s) => s.chars().count(),
+                InlineItem::Link { text, url, .. } => {
+                    let len = text.chars().count();
+                    if len > 0 && !url.is_empty() {
+                        out.push((cursor..cursor + len, url.clone()));
+                    }
+                    len
+                }
+                InlineItem::Image { alt, .. } => alt.chars().count(),
+                InlineItem::LineBreak => 1,
+            };
+            cursor += len;
+        }
+        out
+    }
+}
+
+/// Returns `(byte_range, url)` for every bare `http://` or `https://` URL in `text`.
+pub fn bare_url_ranges(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut out = Vec::new();
+    let mut search = 0usize;
+    while search < text.len() {
+        let next_https = text[search..].find("https://").map(|r| (r, "https://".len()));
+        let next_http = text[search..].find("http://").map(|r| (r, "http://".len()));
+        let Some((rel, prefix_len)) = (match (next_https, next_http) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }) else {
+            break;
+        };
+        let start = search + rel;
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+            .map(|r| start + r)
+            .unwrap_or(text.len());
+        if end - start > prefix_len {
+            out.push((start..end, &text[start..end]));
+        }
+        search = end.max(start + prefix_len);
+    }
+    out
 }
 
 /// A parsed heading outline item for table of contents navigation.

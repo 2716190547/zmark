@@ -1,8 +1,8 @@
 # 版本与发布
 
-当前版本：**0.2.16**。更新说明：[v0.2.16](v0.2.16.md)。
+当前稳定版为 **0.2.19**，见 [v0.2.19 发布说明](v0.2.19.md)。当前预发行版调整了 Mermaid 节点和连线标签的底色，并将外观配色样卡排为三列，见 [v0.2.20-beta.2 发布说明](v0.2.20-beta.2.md)。
 
-从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。v0.2.12 及更早版本留在已归档的 [`2716190547/zmark-releases`](https://github.com/2716190547/zmark-releases/releases)，以保留旧下载链接，详见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
+从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 
 ## 版本来源
 
@@ -13,26 +13,37 @@
 
 ## 验证与推送
 
-本机体验迭代按用户约定不运行测试，直接构建安装。准备推送构建更新时，对最终候选执行：
+本机体验迭代按用户约定直接构建安装。准备推送构建更新时，完成自行审查、提交最终候选，并运行一次完整门禁。
 
 ```sh
-scripts/full_gate.sh --bundle
-bash scripts/test_release_assets.sh
+./scripts/full_gate.sh
 ```
 
-门禁覆盖 workspace 测试、串行的 Phase H/I 六目标、rename 检查及 macOS bundle。完成自行审查后提交并推送至 `dev`（按用户指令同步合入 `master`），GitHub Actions `build-desktop` 生成三个平台的产物。
+门禁覆盖 workspace 测试、串行的 Phase H/I 六目标及 rename 检查。需要本机验收包时可加 `--bundle`。脚本通过后记录当前提交，供同一工作区的发布命令复用。门禁通过后推送至 `dev`（按用户指令同步合入 `master`）。GitHub Actions `build-desktop` 生成一份覆盖三个平台的第三方许可证声明，原生文件系统检查和打包分别运行并各自缓存，所有任务通过后该 run 才可用于发布。
 
 ## 公开发行
 
-仅使用同一次成功 CI、同一 source commit 的产物。将 Actions 产物下载到 `target/` 下的独立目录后直接传入脚本（**无需额外下载 `.sha256` 校验文件或回下载产物核对 SHA-256**；macOS 也可在同 source commit 下由 `release.sh` 直接调用 `./scripts/bundle_macos.sh` 打包），执行：
+在该提交的工作区运行发布命令，传入成功的 `build-desktop` run ID。
 
 ```sh
-ZMARK_MACOS_ZIP=/absolute/path/ZMark-<version>-macos.zip \
-ZMARK_WINDOWS_SETUP=/absolute/path/ZMark-<version>-setup.exe \
-ZMARK_LINUX_ASSETS_DIR=/absolute/path/linux-artifacts \
-./scripts/release.sh <version>
+./scripts/release.sh <version> <build-desktop-run-id>
 ```
 
-默认发布到 `2716190547/zmark`；`ZMARK_RELEASES_REPO` 仅在 0.2.13 过渡发布时临时指向归档前的旧仓库。发布脚本会再次运行测试门禁，核验 macOS 签名和版本，创建 DMG、仅基于本地待上传产物计算 SHA-256 并签名 macOS/Windows 更新清单（供应用内自动更新验签使用），随后直接创建公开发行并用 GitHub API 核对资产条目完整即可，**不再回下载草稿或公开下载产物二次比对 SHA-256**。发布说明默认读取 `docs/releases/v<version>.md`；可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
+脚本核对 CI 提交和本地 `HEAD`，自动下载三平台产物并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验，DMG 由 CI 打包和校验。脚本直接使用 CI 生成的 DMG、Linux 软件包及其公开校验文件，在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
 
-Gitee 镜像由本仓库 `.github/workflows/mirror-gitee.yml` 在 Release 发布后同步，需要仓库 Secret `GITEE_RELEASE_TOKEN`；镜像仓库保留 `zeng_sc/zmark-releases` 原名，因为已安装客户端的国内备用地址写死了它。镜像保证同步 macOS ZIP、Windows 安装程序和两份签名更新清单，DMG 与 Linux 包以 GitHub 为准。镜像上传使用 runner 预装的 curl；**无需回下载核对已上传或既有资产的 SHA-256**。GitHub 发布成功不代表镜像已经更新。发布记录须写明 source commit、CI run、各测试结果与发布资产条目确认结果。CI 通过不能替代 Windows/Linux 桌面实机体验验收。
+默认发布到 `2716190547/zmark`。发布说明默认读取 `docs/releases/v<version>.md`，可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
+
+Beta 版本号采用 `X.Y.Z-beta.N`。发布命令将其标记为 GitHub 预发行版，并更新 `beta` 标签下的 `beta.json` 和 `beta-windows.json`。已开启「接收 Beta 测试版更新」的 macOS 和 Windows 客户端会检查 Beta 和稳定版并选择较新的可用版本。Gitee 镜像同步稳定版。
+
+DMG 与 Linux 包由 GitHub 提供。发布记录须分别写明 source commit、CI run、各测试结果、GitHub 资产条目和 Gitee 镜像结果。Windows/Linux 桌面体验需在对应平台实机验收。
+
+### Gitee 镜像发布规范
+
+从下一次稳定版起，由发布机优先同步 `zeng_sc/zmark-releases`，GitHub Actions 负责补传缺失文件。
+
+1. **发布机接手。** GitHub 正式版公开且资产核对通过后，等 `.github/workflows/mirror-gitee.yml` 的发布触发任务出现。发布机具备上传条件时，若同一版本的任务正在排队或运行，先取消并确认它已结束，再开始本机上传。若任务已完成，先用 Gitee API 核对现有资产。
+2. **只上传缺失资产。** 优先使用发布机上已有的 GitHub 发布原件。如果发布脚本的临时目录已清理，确认 GitHub 最新稳定版就是本次发布的版本后，可在发布机凭 `GITEE_TOKEN` 运行 `python3 -u .github/scripts/mirror-gitee.py`，由脚本下载并补传缺失文件。先通过 Gitee API 确认 macOS ZIP 和 Windows 安装包齐全，再上传原始的 `latest.json` 和 `latest-windows.json`。请求报错后先查 API，确认文件仍缺失再重试。
+3. **由 Actions 补传。** 发布机缺少凭据时，交给发布触发的镜像任务。若本机中断或上传失败，等本机上传结束后再手动触发工作流补传，定时任务也会补齐缺失文件。工作流使用仓库 Secret `GITEE_RELEASE_TOKEN`。
+4. **核对并记录耗时。** 以 Gitee 最新版 API 返回正式版标签和四项资产齐全为同步完成。记录从 GitHub 公开到镜像齐全的总耗时、两个安装包各自的上传耗时和重试原因。排查慢上传时同时记录上传字节数、平均上传速率和首字节响应时间，以区分传输停滞与等待响应。GitHub 发布结果与 Gitee 同步结果分别记录。
+
+`v0.2.17` 从 GitHub 正式版公开到确认 Gitee 四项资产齐全约 21 分钟。Actions 从开始下载到开始上传约 3 秒，Windows 安装包上传耗时 4 分 40 秒，macOS ZIP 首次上传在 15 分钟后超时。取消远端任务后，本机补传同一份 ZIP 耗时 15 秒，两份清单各约 1 秒。下一次稳定版会记录两个安装包的本机耗时和整条链路耗时。[Actions 日志](https://github.com/2716190547/zmark/actions/runs/46365723768) · [Gitee 正式版](https://gitee.com/zeng_sc/zmark-releases/releases/tag/v0.2.17)

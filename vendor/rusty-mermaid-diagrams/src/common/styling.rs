@@ -2,7 +2,7 @@ use winnow::combinator::{opt, separated};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use super::tokens::{identifier, ws};
+use super::tokens::{class_name, identifier, ws};
 
 /// A single CSS-like style property, e.g. `fill:#f9f` or `stroke-width:4px`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +80,7 @@ fn id_list(input: &mut &str) -> ModalResult<Vec<String>> {
 pub fn class_def_body(input: &mut &str) -> ModalResult<ClassDef> {
     (
         ws,
-        // "default" is a valid class name in mermaid
-        take_while(1.., |c: char| {
-            c.is_ascii_alphanumeric() || c == '_' || c == '-'
-        }),
+        class_name,
         ws,
         style_properties,
     )
@@ -105,7 +102,7 @@ pub fn style_stmt_body(input: &mut &str) -> ModalResult<StyleStmt> {
 /// Parse `class nodeId1,nodeId2 className`.
 /// The `class` keyword should already be consumed.
 pub fn class_apply_body(input: &mut &str) -> ModalResult<ClassApply> {
-    (ws, id_list, ws, identifier)
+    (ws, id_list, ws, class_name)
         .map(|(_, ids, _, class_name): (_, _, _, &str)| ClassApply {
             ids,
             class_name: class_name.to_string(),

@@ -35,6 +35,118 @@ graph TD
     }
 
     #[test]
+    fn flowchart_edge_labels_cover_all_routes_in_both_themes() {
+        use rusty_mermaid::Primitive;
+        let code = "flowchart LR\nA -->|first| B\nB -->|second| C";
+        for dark in [false, true] {
+            let scene = rusty_mermaid::render(code, &diagram_theme(dark)).unwrap();
+            let elements = scene.elements();
+            let last_route = elements.iter().rposition(|e| matches!(e.primitive, Primitive::Path { .. })).unwrap();
+            for label in ["first", "second"] {
+                let text = elements.iter().position(|e| matches!(&e.primitive, Primitive::Text { content, .. } if content == label)).unwrap();
+                assert!(text > last_route + 1);
+                assert!(matches!(&elements[text - 1].primitive, Primitive::Rect { style, .. } if style.fill.is_some_and(|color| color.a == 255)));
+            }
+        }
+    }
+
+    #[test]
+    fn default_mermaid_nodes_and_captions_use_opaque_renderer_colors() {
+        for dark in [false, true] {
+            let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
+            for code in ["flowchart LR\nA -->|提交问题| B", "stateDiagram-v2\nA --> B: 提交问题"] {
+                let svg = (DiagramStyle::Mermaid { dark }).render_svg(code).unwrap();
+                let background = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.edge_label_bg });
+                let node = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.node_fill });
+                assert!(svg.contains(&node));
+                let text = format!("fill=\"{}\"", theme.edge_label_text);
+                let lines: Vec<_> = svg.lines().collect();
+                assert!(lines.windows(2).any(|pair| pair[0].contains("<rect ") && pair[0].contains(&background)
+                    && pair[1].contains(">提交问题</text>") && pair[1].contains(&text)));
+            }
+        }
+    }
+
+    #[test]
+    fn inline_caption_palette_is_scoped_to_flow_and_state() {
+        let palette = DiagramPalette {
+            dark: false,
+            edge: DiagramColor::rgb(60, 90, 60),
+            outline: DiagramColor::rgb(60, 70, 60),
+            node: DiagramColor::rgb(225, 225, 225),
+            text: DiagramColor::BLACK,
+            group: DiagramColor::rgb(80, 80, 80),
+            label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
+            label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
+        };
+        for code in ["flowchart TD\nA -->|next| B", "stateDiagram-v2\nA --> B: next"] {
+            let svg = palette.render_svg(code).unwrap();
+            let background = svg.lines().find(|line| line.contains("fill=\"#aabbcc\"")).unwrap();
+            assert!(!background.contains("stroke="));
+            assert!(svg.lines().any(|line| line.contains("fill=\"#123456\"") && line.contains(">next</text>")));
+        }
+        let sequence = "sequenceDiagram\nA->>B: next";
+        assert!(!palette.render_svg(sequence).unwrap().contains("#aabbcc"));
+    }
+
+    #[test]
+    fn state_transition_labels_fit_between_reciprocal_routes() {
+        let code = "stateDiagram-v2
+            [*] --> Idle
+            Idle --> Active: start_session
+            Active --> Active: renew session
+            Active --> Task: begin current business process
+            Task --> Paused: switch to the knowledge track
+            Paused --> Task: resume_task 恢复
+            Task --> Active: finish current process";
+        assert_edge_labels_separate(code, 6);
+    }
+
+    #[test]
+    fn flowchart_parallel_branches_keep_both_conditions_readable() {
+        assert_edge_labels_separate("flowchart TD\nA -->|是| B\nA -->|需要另外确认的条件| B", 2);
+    }
+
+    fn assert_edge_labels_separate(code: &str, expected: usize) {
+        use rusty_mermaid::Primitive;
+        let theme = diagram_theme(false);
+        let scene = rusty_mermaid::render(code, &theme).unwrap();
+        let labels: Vec<_> = scene.elements().windows(2).filter_map(|pair| {
+            match (&pair[0].primitive, &pair[1].primitive) {
+                (Primitive::Rect { bbox, .. }, Primitive::Text { style, .. })
+                    if style.font_size == theme.font_size_edge_label => Some(bbox),
+                _ => None,
+            }
+        }).collect();
+        assert_eq!(labels.len(), expected);
+        for (i, a) in labels.iter().enumerate() {
+            for b in &labels[..i] {
+                assert!(a.right() <= b.left() || b.right() <= a.left()
+                    || a.bottom() <= b.top() || b.bottom() <= a.top(), "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn flowchart_wraps_long_labels_before_layout() {
+        let chinese = "图".repeat(18);
+        let source = format!(
+            r#"flowchart TD
+    A["An architecture diagram with automatic line wrapping"] --> B["{chinese}节点<br/>完成"]
+"#,
+        );
+        let manual = format!(
+            r#"flowchart TD
+    A["An architecture diagram with<br/>automatic line wrapping"] --> B["{chinese}<br/>节点<br/>完成"]
+"#,
+        );
+
+        let svg = render_to_svg(&source).expect("automatic wrapping should render");
+        assert_eq!(svg, render_to_svg(&manual).expect("manual breaks should render"));
+        assert_eq!(svg.matches("dy=\"16.8\"").count(), 3);
+    }
+
+    #[test]
     fn test_render_complex_flowchart_with_subgraphs() {
         let code = r#"
 flowchart TD
@@ -98,6 +210,68 @@ flowchart LR
         let height_attr = extract_attr(&svg, "height=").expect("height attr");
         let height: f64 = height_attr.parse().expect("parse height");
         assert!(height < 400.0, "SVG height should be compact (<400px), but was {}", height);
+    }
+
+    #[test]
+    fn crop_svg_to_region_maps_natural_units_onto_viewbox() {
+        let raw = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000.00 1000.00" width="1000.00" height="500.00"><g></g></svg>"#;
+        let cropped = crop_svg_to_region(raw, (1000.0, 500.0), (100.0, 50.0, 200.0, 100.0));
+        assert!(cropped.contains(r#"viewBox="100 50 200 100""#), "{cropped}");
+        assert_eq!(extract_svg_dimensions(&cropped), (200.0, 100.0));
+        assert!(cropped.contains(r#"viewBox="0 0 2000.00 1000.00""#));
+        assert!(cropped.ends_with("<g></g></svg></svg>"));
+        assert_eq!(crop_svg_to_region(raw, (1000.0, 500.0), (0.0, 0.0, 0.0, 10.0)), raw);
+    }
+
+    #[test]
+    fn flowchart_quoted_edge_and_cylinder_labels_drop_their_quotes() {
+        let code = "flowchart TB\n    A -->|\"REST API\"| B\n    C[(\"MySQL<br/>3306\")]\n    B --> C\n";
+        let svg = render_to_svg(code).expect("should render");
+        assert!(!svg.contains("&quot;"), "quotes are syntax, not label text: {svg}");
+        assert!(svg.contains("REST API"));
+        assert!(svg.contains("MySQL"));
+    }
+
+    #[test]
+    fn large_flowchart_groups_fit_their_children() {
+        let mut code = String::from("flowchart TB\n    subgraph G[\"Solo\"]\n        S[one]\n    end\n    subgraph H[\"Wide\"]\n");
+        for i in 0..12 {
+            code.push_str(&format!("        N{i}[node {i}]\n"));
+        }
+        code.push_str("    end\n    S --> N0\n");
+        let svg = render_to_svg(&code).expect("should render");
+        let rects: Vec<f64> = svg
+            .match_indices("rx=\"5\"")
+            .filter_map(|(i, _)| {
+                let head = &svg[..i];
+                let w = head.rfind("width=\"")? + 7;
+                head[w..].split('"').next()?.parse().ok()
+            })
+            .collect();
+        let narrow = rects.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(narrow < 300.0, "a one-node group must not span the whole diagram: {rects:?}");
+    }
+
+    #[test]
+    fn edge_label_line_breaks_keep_chinese_intact() {
+        let code = "flowchart LR\n    A -->|写接口返回统计信息<br/>回写 chunk_count| B\n";
+        let svg = render_to_svg(code).expect("should render");
+        assert!(svg.contains("写接口返回统计信息"), "{svg}");
+        assert!(svg.contains("回写 chunk_count"));
+        assert!(!svg.contains("&lt;br"));
+        assert!(svg.contains("PingFang SC"), "text with Chinese names a Simplified Chinese font first");
+    }
+
+    #[test]
+    fn plain_latin_text_keeps_the_monospace_stack() {
+        let svg = render_to_svg("flowchart LR\n    A[Alpha] --> B[Beta]\n").expect("should render");
+        assert!(!svg.contains("PingFang SC"));
+    }
+
+    #[test]
+    fn br_replacement_leaves_other_angle_brackets_alone() {
+        assert_eq!(replace_br_tags("a<br/>b<BR>c<br />d"), "a\nb\nc\nd");
+        assert_eq!(replace_br_tags("1 < 2 <b>x</b> <brand>"), "1 < 2 <b>x</b> <brand>");
     }
 
     #[test]
@@ -429,7 +603,7 @@ fn handle_tag_bracket(c: char, rem_chars: &[char], out: &mut String) {
     }
 }
 
-fn strip_class_annotations(line: &str) -> String {
+fn normalize_label_syntax(line: &str, preserve_classes: bool) -> String {
     let mut out = String::with_capacity(line.len());
     let mut in_quotes = false;
     let mut in_pipe_label = false;
@@ -508,7 +682,7 @@ fn strip_class_annotations(line: &str) -> String {
                 handle_tag_bracket(c, &chars[i..], &mut out);
                 i += 1;
             }
-            ':' if bracket_depth == 0 => {
+            ':' if bracket_depth == 0 && !preserve_classes => {
                 if i + 2 < chars.len() && chars[i + 1] == ':' && chars[i + 2] == ':' {
                     let mut id_len = 0;
                     while i + 3 + id_len < chars.len() {
@@ -886,9 +1060,10 @@ fn desugar_edges(line: &str) -> Vec<String> {
 /// Steps:
 /// 1. Line stitching preprocessor (& prefix or trailing arrow continuation).
 /// 2. Whitelist bypass for metadata/styles/subgraphs (with subgraph unquoting).
-/// 3. Class annotation stripping (`:::className`).
+/// 3. Label escaping, preserving flowchart class annotations for the parser.
 /// 4. Edge extraction, arrow normalization, and Cartesian product expansion for `&`.
 pub fn sanitize_mermaid(code: &str) -> String {
+    let flowchart = matches!(rusty_mermaid::detect(code), Some(rusty_mermaid::DiagramKind::Flowchart));
     let stitched = stitch_lines(code);
     let mut out = String::with_capacity(code.len());
 
@@ -930,11 +1105,10 @@ pub fn sanitize_mermaid(code: &str) -> String {
             continue;
         }
 
-        // Class annotation stripping (Requirement 4)
-        let stripped = strip_class_annotations(&line);
+        let normalized = normalize_label_syntax(&line, flowchart);
 
         // Edge operator extraction & Cartesian Product Expansion (Requirement 5)
-        let desugared_lines = desugar_edges(&stripped);
+        let desugared_lines = desugar_edges(&normalized);
         for dl in desugared_lines {
             out.push_str(&dl);
             out.push('\n');
@@ -949,17 +1123,171 @@ pub fn render_to_svg(code: &str) -> Result<String, String> {
     render_to_svg_themed(code, false)
 }
 
+/// Font stack for text that contains Chinese. The renderer picks one font per text run and
+/// falls back to whichever installed font has a missing glyph first, which on macOS is
+/// Arial Unicode MS (Japanese/Traditional forms). Naming a Simplified Chinese font first
+/// makes it the run's font, so those glyphs come out right.
+const CJK_FONT_FAMILY: &str = "'PingFang SC', 'Hiragino Sans GB', 'Heiti SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'Intel One Mono', 'SF Mono', 'Menlo', monospace";
+
+fn contains_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(c as u32,
+            0x2E80..=0x2FDF | 0x3000..=0x303F | 0x31C0..=0x31EF | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F)
+    })
+}
+
+/// Replaces `<br>` variants with newlines. The SVG backend does this byte by byte, which
+/// turns every non-ASCII character in the same text into mojibake.
+fn replace_br_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let is_br = tail.len() >= 3 && tail.is_char_boundary(3) && tail[..3].eq_ignore_ascii_case("<br");
+        let close = is_br.then(|| tail.find('>')).flatten();
+        match close {
+            Some(end) if tail[3..end].trim().trim_start_matches('/').trim().is_empty() => {
+                out.push('\n');
+                rest = &tail[end + 1..];
+            }
+            _ => {
+                out.push('<');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Rebuilds a scene with `<br>` resolved and a Chinese-capable font on text that needs one.
+fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
+    let mut fixed = rusty_mermaid::Scene::new(scene.width, scene.height);
+    for element in scene.elements() {
+        let mut primitive = element.primitive.clone();
+        if let rusty_mermaid::Primitive::Text { content, style, .. } = &mut primitive {
+            if content.contains('<') {
+                *content = replace_br_tags(content);
+            }
+            if contains_cjk(content) {
+                style.font_family = CJK_FONT_FAMILY.to_string();
+            }
+        }
+        match &element.id {
+            Some(id) => fixed.push_identified(primitive, id.clone()),
+            None => fixed.push(primitive),
+        }
+    }
+    fixed
+}
+
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
-    let sanitized = sanitize_mermaid(code);
-    let theme = if is_dark {
-        rusty_mermaid::Theme::dark()
+    let (bg, text) = if is_dark {
+        (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
     } else {
-        rusty_mermaid::Theme::light()
+        (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
     };
+    render_with_theme(code, diagram_theme(is_dark), Some((bg, text)))
+}
+
+fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
+    let mut theme = mermaid_theme(is_dark);
+    if !is_dark {
+        theme.note_stroke = DiagramColor::rgb(128, 125, 55);
+        theme.muted_text = DiagramColor::rgb(96, 94, 89);
+        theme.lifeline_stroke = DiagramColor::rgb(139, 128, 161);
+    }
+    theme
+}
+
+fn mermaid_theme(dark: bool) -> rusty_mermaid::Theme {
+    let mut theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
+    // Edges are painted first. Solid default nodes hide routes crossing behind labels.
+    theme.node_fill.a = 255;
+    theme.edge_label_bg.a = 255;
+    theme
+}
+
+pub use rusty_mermaid::Color as DiagramColor;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DiagramStyle {
+    Mermaid { dark: bool },
+    Workspace(DiagramPalette),
+}
+
+impl DiagramStyle {
+    pub fn render_svg(self, code: &str) -> Result<String, String> {
+        match self {
+            Self::Mermaid { dark } => render_with_theme(code, mermaid_theme(dark), None),
+            Self::Workspace(palette) => palette.render_svg(code),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DiagramPalette {
+    pub dark: bool,
+    pub edge: DiagramColor,
+    pub outline: DiagramColor,
+    pub node: DiagramColor,
+    pub text: DiagramColor,
+    pub group: DiagramColor,
+    pub label_bg: DiagramColor,
+    pub label_text: DiagramColor,
+}
+
+impl DiagramPalette {
+    pub fn render_svg(self, code: &str) -> Result<String, String> {
+        let theme = rusty_mermaid::Theme {
+            // The SVG renderer omits its background rect for WHITE. GPUI paints the card.
+            background: DiagramColor::WHITE,
+            node_fill: self.node,
+            node_text: self.text,
+            node_stroke: self.outline,
+            edge_stroke: self.edge,
+            edge_label_text: self.text,
+            edge_label_bg: self.group,
+            composite_fill: self.group,
+            composite_stroke: self.outline,
+            composite_label: self.text,
+            subgraph_fill: self.group,
+            subgraph_stroke: self.outline,
+            subgraph_label: self.text,
+            start_fill: self.edge,
+            end_inner_fill: self.edge,
+            note_fill: self.label_bg,
+            note_text: self.label_text,
+            note_stroke: self.edge,
+            lifeline_stroke: self.outline,
+            activation_fill: self.label_bg,
+            activation_stroke: self.outline,
+            muted_text: self.text,
+            ..diagram_theme(self.dark)
+        };
+        render_with_theme(code, theme, Some((self.label_bg, self.label_text)))
+    }
+}
+
+fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Option<(DiagramColor, DiagramColor)>) -> Result<String, String> {
+    let sanitized = sanitize_mermaid(code);
+    use rusty_mermaid::DiagramKind::{Flowchart, State};
+    if let Some((background, text)) = caption {
+        if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
+            theme.edge_label_bg = DiagramColor { a: 255, ..background };
+            theme.edge_label_text = text;
+        }
+    }
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rusty_mermaid::to_svg(&sanitized, &theme)
+        rusty_mermaid::render(&sanitized, &theme).map(|scene| {
+            let scene = fix_scene_text(&scene);
+            rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme)
+        })
     }));
 
     let raw_svg = match render_result {
@@ -1279,6 +1607,36 @@ pub fn apply_texture_pixel_budget(svg: &str, target_w: f64, target_h: f64) -> St
     new_tag = set_or_insert_attr(&new_tag, "height", &format!("{:.2}", target_h));
 
     format!("{}{}{}", &svg[..tag_start], new_tag, &svg[tag_end..])
+}
+
+/// Narrows an SVG to one rectangle of it so the rasterizer spends its pixel budget on
+/// that part only. `region` is `(x, y, w, h)` in the diagram's natural size
+/// (`natural` = `extract_svg_dimensions`), which can differ from the viewBox when a
+/// texture budget rewrote width/height.
+pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64, f64)) -> String {
+    let (tag_start, tag_end, root_tag) = match find_root_svg_tag(svg) {
+        Some(res) => res,
+        None => return svg.to_string(),
+    };
+    let (nat_w, nat_h) = natural;
+    let (rx, ry, rw, rh) = region;
+    if !(nat_w > 0.0 && nat_h > 0.0 && rw > 0.0 && rh > 0.0) {
+        return svg.to_string();
+    }
+
+    // Keep the author's viewBox, alignment and percentage geometry in the original
+    // viewport. The outer SVG selects a slice in natural display coordinates.
+    let inner = set_or_insert_attr(root_tag, "width", &nat_w.to_string());
+    let mut inner = set_or_insert_attr(&inner, "height", &nat_h.to_string());
+    for axis in ["x", "y"] {
+        if find_attr_range(&inner, axis).is_some() {
+            inner = set_or_insert_attr(&inner, axis, "0");
+        }
+    }
+    format!(
+        r#"{}<svg xmlns="http://www.w3.org/2000/svg" width="{rw}" height="{rh}" viewBox="{rx} {ry} {rw} {rh}">{inner}{}</svg>"#,
+        &svg[..tag_start], &svg[tag_end..],
+    )
 }
 
 fn find_root_svg_tag(svg: &str) -> Option<(usize, usize, &str)> {
