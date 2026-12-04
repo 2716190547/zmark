@@ -767,6 +767,10 @@ fn render_block_element(
             .into_any_element()
         }
         BlockElement::FencedCode { lang, code } => {
+            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let el_range = seg.and_then(|s| {
+                intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
+            });
             if lang.as_deref() == Some("mermaid") {
                 {
                     let hash = {
@@ -776,17 +780,13 @@ fn render_block_element(
                         hasher.finish()
                     };
                     fade_in_card(
-                        render_mermaid_diagram(code, theme, strings, base_font_size, on_open_lightbox, media_width),
+                        render_mermaid_diagram(code, theme, strings, el_range.is_some(), on_open_lightbox, media_width),
                         reduce_motion,
                         format!("mermaid_fade:{hash:016x}:{}", theme.is_dark),
                     )
                 }
             } else {
-                let seg = flat.segments.iter().find(|s| s.child_path == path);
                 let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
-                let el_range = seg.and_then(|s| {
-                    intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
-                });
 
                 let occurrence_path = format!("{}{}", block_ix, &path[1..]);
                 render_code_block(
@@ -1619,6 +1619,7 @@ fn render_mermaid_container(
     image: Option<Arc<RenderImage>>,
     display: (f32, f32),
     code_hash: u64,
+    selected: bool,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
@@ -1630,7 +1631,9 @@ fn render_mermaid_container(
         .my_3()
         .rounded_xl()
         .border_1()
-        .border_color(theme.table_border())
+        .border_color(if selected { theme.accent } else { transparent_black() })
+        .focusable()
+        .focus(|style| style.border_color(theme.accent))
         .bg(theme.diagram_surface())
         .p_4()
         .flex()
@@ -1679,7 +1682,6 @@ fn render_mermaid_container(
 
         container = container
             .cursor(CursorStyle::PointingHand)
-            .hover(|s| s.border_color(theme.accent))
             .on_mouse_down(MouseButton::Left, move |_event, window, app| {
                 app.stop_propagation();
                 cb(p_click.clone(), code_hash, None, window, app);
@@ -1705,11 +1707,11 @@ fn render_mermaid_diagram(
     code: &str,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
-    _base_font_size: f32,
+    selected: bool,
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
     media_width: f32,
 ) -> AnyElement {
-    mermaid::Mermaid { code: Arc::from(code), theme: theme.clone(), strings,
+    mermaid::Mermaid { code: Arc::from(code), theme: theme.clone(), strings, selected,
         open: on_open_lightbox.cloned(), width: media_width }.into_any_element()
 }
 

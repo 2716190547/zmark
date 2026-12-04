@@ -245,6 +245,7 @@ pub(super) fn themed_path(
 #[derive(IntoElement)]
 pub(super) struct Mermaid {
     pub code: Arc<str>,
+    pub selected: bool,
     pub theme: ThemeColors,
     pub strings: &'static I18nStrings,
     pub open: Option<OnOpenLightboxCallback>,
@@ -322,6 +323,7 @@ impl RenderOnce for Mermaid {
                     image,
                     display,
                     hash,
+                    self.selected,
                     &self.theme,
                     self.strings,
                     self.open.as_ref(),
@@ -359,6 +361,7 @@ impl RenderOnce for Mermaid {
                     None,
                     display_size(size, self.width),
                     hash,
+                    self.selected,
                     &self.theme,
                     self.strings,
                     None,
@@ -394,6 +397,7 @@ mod tests {
             Mermaid {
                 code: Arc::from(FLOWCHART),
                 theme,
+                selected: false,
                 strings: zmark_core::i18n::get_strings(zmark_core::i18n::SupportedLocale::En),
                 open: None,
                 width: 640.0,
