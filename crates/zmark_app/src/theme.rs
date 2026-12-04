@@ -176,7 +176,7 @@ impl ThemeColors {
         let node = if self.uses_light_paper() { rgb(0xfdfcf9).into() } else { self.surface };
         let edge = readable(self.accent, [canvas, group], 3.0);
         let label = if self.uses_light_paper() {
-            self.code_bg
+            rgb(0xdce7dc).into()
         } else {
             canvas.blend(edge.opacity(if self.is_dark { 0.38 } else { 0.29 }))
         };
@@ -258,7 +258,7 @@ impl ThemeColors {
     }
 
     pub fn table_header_bg(&self) -> Hsla {
-        if self.uses_light_paper() { rgb(0xf5f4ee).into() } else { self.text_primary.opacity(0.02) }
+        if self.uses_light_paper() { self.code_bg } else { self.text_primary.opacity(0.02) }
     }
 
     pub fn diagram_surface(&self) -> Hsla {
@@ -529,7 +529,7 @@ impl ThemeColors {
                 text_primary: rgb(0x2c2c2c).into(), // Neutral carbon text (#2C2C2C)
                 text_muted: rgb(0x605e59).into(),   // Secondary text on paper, cards and control tracks
                 accent: rgb(0x4c6950).into(),  // Muted sage gray-green accent (#4C6950)
-                code_bg: rgb(0xeeeadd).into(), // Warm inset for code on the reading surface
+                code_bg: rgb(0xf5f4ee).into(), // Shared light-paper fill for code, tables and diagrams
                 conflict_bg: rgb(0xfef3e8).into(),
                 conflict_border: rgb(0xfcd9b8).into(),
                 syntax_keyword: rgb(0xa43f3f).into(),
