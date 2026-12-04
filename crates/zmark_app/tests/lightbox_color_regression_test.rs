@@ -580,3 +580,56 @@ async fn test_zoomed_crop_does_not_load_full_svg_into_img_resource_loader(cx: &m
     let _ = std::fs::remove_file(large_svg);
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
+
+#[gpui::test]
+async fn test_clip_path_svg_cropped_render_preserves_clip_mask_pixels(cx: &mut TestAppContext) {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let (view, cx) = cx.add_window_view(|_window, cx| {
+        let state = AppState::new_isolated(zmark_core::document::Document::new_scratch());
+        WorkspaceView::new(state, cx)
+    });
+
+    cx.simulate_resize(gpui::size(gpui::px(1000.), gpui::px(700.)));
+
+    let temp_dir = std::env::temp_dir().join("zmark_test_clip_path_crop");
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let clip_svg = temp_dir.join("clipped.svg");
+    // Left half is inside the clip rect (opaque red), right half is outside (transparent).
+    std::fs::write(
+        &clip_svg,
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400" viewBox="0 0 800 400">
+            <defs><clipPath id="half"><rect x="0" y="0" width="400" height="400"/></clipPath></defs>
+            <g clip-path="url(#half)"><rect x="0" y="0" width="800" height="400" fill="#ff0000"/></g>
+        </svg>"##,
+    )
+    .unwrap();
+
+    cx.update(|window, app| {
+        view.update(app, |ws, cx| {
+            ws.open_lightbox(clip_svg.clone(), 0x5555, window, cx);
+            ws.lightbox.set_zoom(4.0);
+            cx.notify();
+        });
+        let _ = window.draw(app);
+    });
+    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        let ws = view.read(app);
+        let (img, _) = ws.lightbox_sharp.as_ref().expect("cropped clipped sharp image ready");
+        let w = img.size(0).width.0 as usize;
+        let h = img.size(0).height.0 as usize;
+        let bytes = img.as_bytes(0).expect("BGRA bytes available");
+        let mid_y = h / 2;
+        let inside_idx = (mid_y * w + w / 8) * 4;
+        let outside_idx = (mid_y * w + w * 7 / 8) * 4;
+        assert_eq!(&bytes[inside_idx..inside_idx + 4], &[0, 0, 255, 255]);
+        assert_eq!(&bytes[outside_idx..outside_idx + 4], &[0, 0, 0, 0]);
+        view.update(app, |ws, cx| ws.close_lightbox(window, cx));
+    });
+
+    let _ = std::fs::remove_file(clip_svg);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}

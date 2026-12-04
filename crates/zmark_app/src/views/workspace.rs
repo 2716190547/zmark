@@ -261,6 +261,9 @@ pub struct WorkspaceView {
     pub lightbox_fallback: Option<Arc<gpui::RenderImage>>,
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
     pub lightbox_sharp_task: Option<gpui::Task<()>>,
+    pub lightbox_sharp_cancel: Option<Arc<AtomicBool>>,
+    pub lightbox_sharp_running: Arc<AtomicBool>,
+    pub lightbox_parsed_svg: Option<(std::path::PathBuf, Arc<gpui::ParsedSvg>)>,
     pub syntax_active_task: Option<gpui::Task<()>>,
     pub syntax_pending_request: Option<SyntaxBatchRequest>,
     pub syntax_cancel_flag: Arc<AtomicBool>,
@@ -451,6 +454,9 @@ impl WorkspaceView {
             lightbox_fallback: None,
             lightbox_local_image: None,
             lightbox_sharp_task: None,
+            lightbox_sharp_cancel: None,
+            lightbox_sharp_running: Arc::new(AtomicBool::new(false)),
+            lightbox_parsed_svg: None,
             syntax_active_task: None,
             syntax_pending_request: None,
             syntax_cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -651,10 +657,36 @@ impl WorkspaceView {
         let Some((generation, url, document)) = next else {
             return;
         };
+        let renderer = cx.svg_renderer();
         self.local_image_task = Some(cx.spawn(async move |this, app| {
             let load_url = url.clone();
             let (mut result, candidates) = app.background_executor().spawn(async move {
-                let result = crate::local_images::load_image(&load_url, document.as_deref());
+                let mut result = crate::local_images::load_image(&load_url, document.as_deref());
+                // Cap oversized SVGs in preview at MAX_TEXTURE_SIDE (matching raster images);
+                // the unscaled SVG snapshot stays on disk for sharp Lightbox crops.
+                if let Ok(image) = &mut result {
+                    if image.render.is_none()
+                        && image.width.max(image.height) > crate::local_images::MAX_TEXTURE_SIDE
+                    {
+                        let (out_w, out_h) = crate::local_images::fit_within(
+                            image.width,
+                            image.height,
+                            crate::local_images::MAX_TEXTURE_SIDE,
+                        );
+                        if let Ok(bytes) = std::fs::read(image.path()) {
+                            if let Ok(parsed) = renderer.parse_svg(&bytes) {
+                                if let Some(render) = render_svg_exact(&renderer, &parsed, out_w, out_h) {
+                                    if let Some(inner) = Arc::get_mut(image) {
+                                        inner.width = out_w;
+                                        inner.height = out_h;
+                                        inner.decoded_bytes = u64::from(out_w) * u64::from(out_h) * 4;
+                                        inner.render = Some(render);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let candidates = if result.is_err() && crate::local_images::is_windows_absolute_image(&load_url) {
                     Some(crate::local_images::image_recovery_candidates(&load_url, document.as_deref()))
                 } else { None };
@@ -2047,6 +2079,10 @@ impl WorkspaceView {
         self.release_hidden_diagrams = true;
         self.reveal_active_tab();
         self.lightbox_sharp_task = None;
+        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.lightbox_parsed_svg = None;
         self.lightbox_sharp_want = (0, 0);
         self.lightbox_sharp_want_crop = None;
         self.lightbox_sharp_crop = None;
@@ -2335,6 +2371,10 @@ impl WorkspaceView {
     /// Drops the crisp re-render and cancels any pending one.
     fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
         self.lightbox_sharp_task = None;
+        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.lightbox_parsed_svg = None;
         self.lightbox_sharp_want = (0, 0);
         self.lightbox_sharp_want_crop = None;
         self.lightbox_sharp_crop = None;
@@ -2351,7 +2391,13 @@ impl WorkspaceView {
             Some(crop) => crop.px,
             None => crate::views::lightbox::sharp_target_px(&self.lightbox, window.scale_factor()),
         };
-        if want == (0, 0) {
+        // Reuse the already-decoded preview raster when the whole SVG fits within it.
+        let fallback_covers_want = crop.is_none()
+            && self.lightbox_fallback.as_ref().is_some_and(|fb| {
+                let s = fb.size(0);
+                s.width.0 >= want.0 as i32 && s.height.0 >= want.1 as i32
+            });
+        if want == (0, 0) || fallback_covers_want {
             if self.lightbox_sharp.is_some() || self.lightbox_sharp_task.is_some() {
                 self.clear_lightbox_sharp(window, cx);
             }
@@ -2367,39 +2413,97 @@ impl WorkspaceView {
         self.lightbox_sharp_want_crop = crop;
         if Some(want) == current && crop == self.lightbox_sharp_crop {
             self.lightbox_sharp_task = None;
+            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             return;
         }
         let Some(path) = self.lightbox.svg_path.clone() else { return };
+        if let Some(prev_cancel) = self.lightbox_sharp_cancel.take() {
+            prev_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.lightbox_sharp_cancel = Some(cancel.clone());
+        let cached_parsed = if crop.is_none() {
+            self.lightbox_parsed_svg
+                .as_ref()
+                .filter(|(p, _)| p == &path)
+                .map(|(_, svg)| svg.clone())
+        } else {
+            None
+        };
         let natural = self.lightbox.natural_size;
         let renderer = cx.svg_renderer();
+        let running = self.lightbox_sharp_running.clone();
+        struct ResetOnDrop(Arc<AtomicBool>);
+        impl Drop for ResetOnDrop {
+            fn drop(&mut self) {
+                self.0.store(false, std::sync::atomic::Ordering::Release);
+            }
+        }
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
             if !immediate {
-                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
             }
-            let image = cx
+            // Serialize background SVG rasterizations so rapid zoom/pan never runs
+            // multiple full-layer resvg passes concurrently.
+            loop {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                if running
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                    )
+                    .is_ok()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+            }
+            let guard = ResetOnDrop(running);
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let bg_path = path.clone();
+            let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut bytes = std::fs::read(&path).ok()?;
-                    if let Some(crop) = crop {
-                        let (x, y, w, h) = crop.region;
-                        let text = String::from_utf8(bytes).ok()?;
-                        bytes = zmark_core::mermaid::crop_svg_to_region(
-                            &text,
-                            (natural.0 as f64, natural.1 as f64),
-                            (x as f64, y as f64, w as f64, h as f64),
-                        )
-                        .into_bytes();
+                    let _guard = guard;
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return None;
                     }
-                    let svg = renderer.parse_svg(&bytes).ok()?;
-                    renderer
-                        .render_parsed(
-                            &svg,
-                            gpui::SvgSize::ExactSize(gpui::size(
-                                gpui::DevicePixels(want.0 as i32),
-                                gpui::DevicePixels(want.1 as i32),
-                            )),
-                        )
-                        .ok()
+                    let (svg, parsed_to_cache) = if let Some(svg) = cached_parsed {
+                        (svg, None)
+                    } else {
+                        let mut bytes = std::fs::read(&bg_path).ok()?;
+                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                            return None;
+                        }
+                        if let Some(crop) = crop {
+                            let (x, y, w, h) = crop.region;
+                            let text = String::from_utf8(bytes).ok()?;
+                            bytes = zmark_core::mermaid::crop_svg_to_region(
+                                &text,
+                                (natural.0 as f64, natural.1 as f64),
+                                (x as f64, y as f64, w as f64, h as f64),
+                            )
+                            .into_bytes();
+                        }
+                        let svg = Arc::new(renderer.parse_svg(&bytes).ok()?);
+                        let to_cache = crop.is_none().then(|| svg.clone());
+                        (svg, to_cache)
+                    };
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return None;
+                    }
+                    let image = render_svg_exact(&renderer, &svg, want.0, want.1)?;
+                    Some((parsed_to_cache, image))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -2408,9 +2512,15 @@ impl WorkspaceView {
                     || this.lightbox_sharp_want_crop != crop
                     || !this.lightbox.is_open
                 {
+                    if let Some((_, image)) = result {
+                        crate::views::lightbox::drop_image_from_atlas(cx, image, window);
+                    }
                     return;
                 }
-                if let Some(image) = image {
+                if let Some((parsed_to_cache, image)) = result {
+                    if let Some(svg) = parsed_to_cache {
+                        this.lightbox_parsed_svg = Some((path, svg));
+                    }
                     this.lightbox_sharp_crop = crop;
                     if let Some((old, _)) = this.lightbox_sharp.replace((image, want)) {
                         crate::views::lightbox::drop_image_from_atlas(cx, old, window);
@@ -2548,6 +2658,12 @@ impl WorkspaceView {
         self.close_lightbox(window, cx);
         self.lightbox_local_image = target;
         if let Some(image) = &self.lightbox_local_image {
+            if image.render.is_none() {
+                let resource = gpui::Resource::Path(Arc::from(image_path.as_path()));
+                if let Some(Ok(render)) = window.get_asset::<gpui::ImgResourceLoader>(&resource, cx) {
+                    self.lightbox_fallback = Some(render);
+                }
+            }
             self.lightbox.open_with_size(image_path, 0, image.natural_size);
         } else {
             self.lightbox.open(image_path, 0);
@@ -6680,4 +6796,22 @@ fn buffer_hash(text: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     hasher.finish()
+}
+
+/// Rasterizes a parsed SVG at exact physical pixel dimensions.
+fn render_svg_exact(
+    renderer: &gpui::SvgRenderer,
+    svg: &gpui::ParsedSvg,
+    width: u32,
+    height: u32,
+) -> Option<Arc<gpui::RenderImage>> {
+    renderer
+        .render_parsed(
+            svg,
+            gpui::SvgSize::ExactSize(gpui::size(
+                gpui::DevicePixels(width as i32),
+                gpui::DevicePixels(height as i32),
+            )),
+        )
+        .ok()
 }

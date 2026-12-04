@@ -65,7 +65,7 @@ pub fn check_dimensions(width: u32, height: u32) -> Result<u64, String> {
     Ok(bytes)
 }
 
-fn fit_within(width: u32, height: u32, max_side: u32) -> (u32, u32) {
+pub fn fit_within(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= max_side {
         return (width, height);

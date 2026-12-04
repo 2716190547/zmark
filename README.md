@@ -83,6 +83,9 @@ ZMark/
 │   ├── zmark_app/         # GPUI desktop workspace, split editor/preview, sidebar drawer, lightbox, settings
 │   └── release_tool/      # Release packaging & signed update feed utilities
 ├── vendor/
+│   ├── resvg/                   # Clamped group/filter layer bounds & clip-mask memory fix
+│   ├── tiny-skia/               # 4 MiB capacity bucketing for large raster buffers
+│   ├── rusty-mermaid-dagre/     # Compound group title spacing during Dagre layout
 │   └── rusty-mermaid-diagrams/  # Vendored UTF-8/CJK char-slicing fix for Mermaid parsing
 ├── packaging/             # macOS, Windows Inno Setup, and Linux desktop metadata
 ├── scripts/               # Local bundling (bundle_macos.sh), gate checks (full_gate.sh), release scripts
@@ -93,7 +96,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.18`** improves large Mermaid flowcharts, Chinese labels, and lightbox zoom. It also adds link actions and a preview width lock. [Release Notes](docs/releases/v0.2.18.md)
+**Stable release `v0.2.19`** slashes SVG preview and lightbox zoom/pan memory usage, refines the light paper palette and table/diagram harmony, and improves Mermaid label placement and authored colors. [Release Notes](docs/releases/v0.2.19.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

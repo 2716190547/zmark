@@ -83,7 +83,7 @@ fn preview_pixels(natural: (f32, f32), width: f32, scale: f32) -> (u32, u32) {
     let desired = width.max(1.0).min(natural.0.max(1.0)) * scale.clamp(1.0, 4.0);
     let width = (desired / 64.0).ceil() * 64.0;
     let height = width * natural.1.max(1.0) / natural.0.max(1.0);
-    let ratio = (4_000_000.0 / (width * height))
+    let ratio = (2_000_000.0 / (width * height))
         .sqrt()
         .min(4000.0 / width.max(height))
         .min(1.0);

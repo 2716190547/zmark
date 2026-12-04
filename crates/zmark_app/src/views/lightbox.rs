@@ -277,13 +277,13 @@ fn lightbox_image_size(path: &std::path::Path) -> (f32, f32) {
 }
 
 /// Physical pixel ceiling for a whole-SVG sharp rasterization in the lightbox.
-/// Kept under 4MP (pre-step target 3.6MP, max side 2560px) so CPU + GPU memory stays ~<= 30MB.
+/// Kept at 3MP (max side 2560px) so CPU + GPU memory stays ~<= 24MB.
 const SHARP_MAX_SIDE: f32 = 2560.0;
-const SHARP_MAX_PIXELS: f32 = 3_600_000.0;
+const SHARP_MAX_PIXELS: f32 = 3_000_000.0;
 
 /// Physical pixel size to re-rasterize the open SVG at, or (0, 0) when no re-render applies
-/// (raster image, nothing open). Rounded to 64px steps so small zoom changes reuse the result,
-/// and capped at 2560px per side and ~3.7 megapixels.
+/// (raster image, nothing open). Uses 64px steps up to 1024px and 256px steps above so
+/// zooming avoids allocating dozens of distinct large backing buffers.
 pub fn sharp_target_px(state: &LightboxState, scale_factor: f32) -> (u32, u32) {
     let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
     if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 {
@@ -301,7 +301,8 @@ pub fn sharp_target_px(state: &LightboxState, scale_factor: f32) -> (u32, u32) {
     // both sides separately changed the aspect ratio, so the sharp image arrived
     // letterboxed inside the `Contain` box and the diagram's height jumped.
     let long = w.max(h).max(1.0);
-    let stepped = (((long / 64.0).ceil() as u32).saturating_mul(64)).clamp(64, 2560) as f32;
+    let step = if long <= 1024.0 { 64.0 } else { 256.0 };
+    let stepped = (((long / step).ceil() as u32).saturating_mul(step as u32)).clamp(64, 2560) as f32;
     let scale = stepped / long;
     let side = |v: f32| ((v * scale).round() as u32).clamp(1, 2560);
     (side(w), side(h))

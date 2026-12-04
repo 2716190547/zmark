@@ -83,6 +83,9 @@ ZMark/
 │   ├── zmark_app/         # GPUI 桌面工作台、源码/分屏/预览、侧栏与大纲、灯箱与设置窗口
 │   └── release_tool/      # 发行打包与签名更新清单工具
 ├── vendor/
+│   ├── resvg/                   # 裁切分组与滤镜图层边界并优化 clipPath 掩码内存占用
+│   ├── tiny-skia/               # 大尺寸位图缓冲 4 MiB 容量桶化以减少分配器碎片
+│   ├── rusty-mermaid-dagre/     # 复合分组标题间距与 Dagre 布局留白修正
 │   └── rusty-mermaid-diagrams/  # 修复 Mermaid 非 ASCII / 中文字符切片越界问题的本地补丁
 ├── packaging/             # macOS Bundle、Windows Inno Setup 与 Linux 桌面打包配置
 ├── scripts/               # 本机打包脚本 (bundle_macos.sh)、全量门禁 (full_gate.sh) 与发布脚本
@@ -93,7 +96,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.18`** 改进大型 Mermaid 流程图、中文标签和灯箱缩放，新增链接操作和预览宽度锁定。[版本更新说明](docs/releases/v0.2.18.md)
+**稳定版 `v0.2.19`** 大幅降低 SVG 预览与灯箱缩放平移时的内存占用，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
