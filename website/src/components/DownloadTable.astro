@@ -1,0 +1,38 @@
+---
+const repo = 'https://github.com/2716190547/zmark/releases';
+const { zh = false } = Astro.props;
+const rows = [
+	['macOS (Apple Silicon)', '.dmg', /\.dmg$/],
+	['macOS (Apple Silicon)', '.zip', /\.zip$/],
+	['Windows x86_64', 'Setup .exe', /setup\.exe$/],
+	['Linux x86_64', '.deb', /\.deb$/],
+	['Linux x86_64', '.tar.gz', /\.tar\.gz$/],
+];
+---
+<p id="zm-version">{zh ? '正在读取最新版本…' : 'Loading latest version…'}</p>
+<table>
+	<thead><tr><th>{zh ? '平台' : 'Platform'}</th><th>{zh ? '安装包' : 'Package'}</th></tr></thead>
+	<tbody>
+		{rows.map(([p, label, re]) => (
+			<tr><td>{p}</td><td><a class="zm-dl" data-re={re.source} href={`${repo}/latest`}>{label}</a></td></tr>
+		))}
+	</tbody>
+</table>
+<script>
+	// Fill direct asset links from the latest GitHub release; the static links above are the fallback.
+	fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
+		.then((r) => (r.ok ? r.json() : Promise.reject()))
+		.then((rel) => {
+			document.querySelectorAll<HTMLAnchorElement>('.zm-dl').forEach((a) => {
+				const re = new RegExp(a.dataset.re!);
+				const asset = rel.assets.find((x: { name: string }) => re.test(x.name));
+				if (asset) a.href = asset.browser_download_url;
+			});
+			const v = document.getElementById('zm-version');
+			if (v) v.textContent = `${rel.tag_name}`;
+		})
+		.catch(() => {
+			const v = document.getElementById('zm-version');
+			if (v) v.textContent = '';
+		});
+</script>

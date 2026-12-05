@@ -1,0 +1,13 @@
+/* Warm paper look matching the app's default theme; sage green stays the accent. */
+:root {
+	--sl-color-accent-low: #dfe8df;
+	--sl-color-accent: #4c6950;
+	--sl-color-accent-high: #2f4a33;
+	--sl-color-bg: #f5f4ee;
+}
+:root[data-theme='dark'] {
+	--sl-color-accent-low: #23302a;
+	--sl-color-accent: #82a186;
+	--sl-color-accent-high: #b9d0bc;
+	--sl-color-bg: #181716;
+}
