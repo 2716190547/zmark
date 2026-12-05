@@ -1,0 +1,22 @@
+---
+title: 下载
+description: 下载适用于 macOS、Windows 和 Linux 的 ZMark。
+---
+
+import DownloadTable from '../../../components/DownloadTable.astro';
+
+<DownloadTable zh />
+
+历史版本与发行说明见 [GitHub Releases](https://github.com/2716190547/zmark/releases)。中国大陆用户可通过 [Gitee 镜像](https://gitee.com/zeng_sc/zmark-releases/releases)下载 macOS ZIP 和 Windows 安装包。
+
+| 平台 | 安装方式 |
+| --- | --- |
+| macOS | 打开 DMG 或解压 ZIP，把 `ZMark.app` 拖进 `/Applications`。 |
+| Windows | 运行 setup `.exe`。 |
+| Linux | `sudo dpkg -i ZMark-*.deb`，或解压 `.tar.gz` 后运行 `usr/bin/zmark_app`。 |
+
+:::note
+macOS 版本使用 ad-hoc 签名，未经过 Apple 公证。首次启动被拦截时，右键点击 `ZMark.app` 选择**打开**。Windows 安装包没有发布者代码签名。
+:::
+
+稳定通道的 macOS 和 Windows 版本可在应用内检查更新。

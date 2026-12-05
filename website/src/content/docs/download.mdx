@@ -1,0 +1,22 @@
+---
+title: Download
+description: Download ZMark for macOS, Windows, and Linux.
+---
+
+import DownloadTable from '../../components/DownloadTable.astro';
+
+<DownloadTable />
+
+Older versions and release notes: [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can use the [Gitee mirror](https://gitee.com/zeng_sc/zmark-releases/releases) for the macOS ZIP and Windows installer.
+
+| Platform | Install |
+| --- | --- |
+| macOS | Open the DMG or extract the ZIP, then drag `ZMark.app` into `/Applications`. |
+| Windows | Run the setup `.exe`. |
+| Linux | `sudo dpkg -i ZMark-*.deb`, or extract the `.tar.gz` and run `usr/bin/zmark_app`. |
+
+:::note
+The macOS app is ad-hoc signed and not notarized. If macOS blocks the first launch, right-click `ZMark.app` and choose **Open**. The Windows installer has no publisher code signature.
+:::
+
+macOS and Windows builds on the stable channel can check for updates inside the app.
