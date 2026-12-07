@@ -1,6 +1,6 @@
 # 版本与发布
 
-当前稳定版为 **0.2.19**，见 [v0.2.19 发布说明](v0.2.19.md)。当前预发行版调整了 Mermaid 节点和连线标签的底色，并将外观配色样卡排为三列，见 [v0.2.20-beta.2 发布说明](v0.2.20-beta.2.md)。
+当前稳定版为 **0.2.19**，见 [v0.2.19 发布说明](v0.2.19.md)。当前预发行版补全了 macOS 顶部菜单栏、Linux Wayland/GNOME 客户端窗口控制按钮，并为设置「关于」页加入了水彩画头图与修复了 Logo 边缘裁切，见 [v0.2.20-beta.3 发布说明](v0.2.20-beta.3.md)。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 

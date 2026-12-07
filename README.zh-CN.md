@@ -98,7 +98,7 @@ ZMark/
 
 **稳定版 `v0.2.19`** 限制 SVG 预览与灯箱缩放平移时的纹理尺寸，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
 
-**Beta `v0.2.20-beta.2`** 默认使用 Mermaid 的明暗配色，节点和连线标签采用不透明底色。在「设置 → 外观」关闭「使用 Mermaid 默认配色」，图表就会跟随 ZMark 调色板。[Beta 更新说明](docs/releases/v0.2.20-beta.2.md)
+**Beta `v0.2.20-beta.3`** 补全了 macOS 顶部原生菜单栏、为 Linux Wayland（如 GNOME）回退客户端装饰添加了窗口控制按钮与边缘缩放，并为「设置 → 关于」融入了水彩画头图与修复了 Logo 边缘裁切。[Beta 更新说明](docs/releases/v0.2.20-beta.3.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
