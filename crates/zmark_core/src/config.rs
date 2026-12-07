@@ -437,6 +437,15 @@ fn default_line_height() -> f32 {
     1.6
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedViewMode {
+    Source,
+    #[default]
+    Split,
+    Preview,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
     /// Body and interface font family; `""` or `"system-ui"` keeps the platform default.
@@ -454,6 +463,9 @@ pub struct Preferences {
     /// Sidebar width, set by dragging its right edge.
     #[serde(default = "default_drawer_width")]
     pub drawer_width: f32,
+    /// Last chosen Markdown view mode (`source`, `split`, or `preview`).
+    #[serde(default)]
+    pub view_mode: SavedViewMode,
     pub theme: ThemeMode,
     pub palette: String,
     pub locale: SupportedLocale,
@@ -520,6 +532,7 @@ impl Default for Preferences {
             line_height: 1.6,
             max_column_width: 760.0,
             drawer_width: DEFAULT_DRAWER_WIDTH,
+            view_mode: SavedViewMode::Split,
             theme: ThemeMode::Auto,
             palette: "default".to_string(),
             locale: SupportedLocale::Auto,

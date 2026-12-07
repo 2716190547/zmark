@@ -34,6 +34,26 @@ pub enum ViewMode {
     Preview,
 }
 
+impl From<zmark_core::config::SavedViewMode> for ViewMode {
+    fn from(value: zmark_core::config::SavedViewMode) -> Self {
+        match value {
+            zmark_core::config::SavedViewMode::Source => Self::Source,
+            zmark_core::config::SavedViewMode::Split => Self::Split,
+            zmark_core::config::SavedViewMode::Preview => Self::Preview,
+        }
+    }
+}
+
+impl From<ViewMode> for zmark_core::config::SavedViewMode {
+    fn from(value: ViewMode) -> Self {
+        match value {
+            ViewMode::Source => Self::Source,
+            ViewMode::Split => Self::Split,
+            ViewMode::Preview => Self::Preview,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DrawerTab {
     #[default]
@@ -531,7 +551,7 @@ impl AppState {
             _isolated_preferences_dir: None,
             welcome_key: None,
             editor,
-            view_mode: ViewMode::Split,
+            view_mode: ViewMode::from(preferences.view_mode),
             drawer_open: false,
             drawer_tab: DrawerTab::Files,
             settings_tab: SettingsTab::Appearance,
@@ -554,6 +574,15 @@ impl AppState {
 
     pub fn set_view_mode(&mut self, mode: ViewMode) {
         self.view_mode = mode;
+    }
+
+    pub fn set_preferred_view_mode(&mut self, mode: ViewMode) {
+        self.view_mode = mode;
+        let saved = zmark_core::config::SavedViewMode::from(mode);
+        if self.preferences.view_mode != saved {
+            self.preferences.view_mode = saved;
+            self.save_preferences();
+        }
     }
 
     #[allow(dead_code)]

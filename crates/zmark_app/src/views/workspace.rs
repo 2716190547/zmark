@@ -2177,9 +2177,21 @@ impl WorkspaceView {
     }
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
-        let mode = if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
+        self.apply_view_mode(mode, true, cx);
+    }
+
+    pub(super) fn apply_view_mode(&mut self, mode: ViewMode, persist: bool, cx: &mut Context<Self>) {
+        let is_non_markdown = self
+            .state
+            .doc()
+            .path
+            .as_ref()
+            .is_some_and(|p| !zmark_core::file_ops::is_markdown(p));
+        let mode = if is_non_markdown {
             ViewMode::Source
-        } else { mode };
+        } else {
+            mode
+        };
         if mode == ViewMode::Source {
             self.exit_block_edit(cx);
         }
@@ -2198,7 +2210,11 @@ impl WorkspaceView {
         self.preview_focused = false;
         self.preview_autoscroll_task = None;
         self.preview_mouse_window_pos = None;
-        self.state.set_view_mode(mode);
+        if persist && !is_non_markdown {
+            self.state.set_preferred_view_mode(mode);
+        } else {
+            self.state.set_view_mode(mode);
+        }
         self.syntax_warm_pending = false;
         self.start_warm_coordination_task(cx);
         cx.notify();
@@ -2753,7 +2769,7 @@ impl WorkspaceView {
         let current_tab = self.state.settings_tab;
 
         cx.defer(move |cx| {
-            let bounds = Bounds::centered(None, size(px(680.), px(620.)), cx);
+            let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
             let mut settings_view_weak: Option<WeakEntity<SettingsWindowView>> = None;
             let handle = cx.open_window(
                 WindowOptions {

@@ -213,7 +213,7 @@ impl WorkspaceView {
         let range = found.range;
         self.cancel_source_composition();
         if self.state.view_mode == ViewMode::Preview {
-            self.set_view_mode(ViewMode::Split, cx);
+            self.apply_view_mode(ViewMode::Split, false, cx);
         }
         self.find.current = index;
         self.find
