@@ -2499,13 +2499,13 @@ fn render_about_tab(
         .child(
             div()
                 .w_full()
-                .h(ui_rem(204.))
+                .h(ui_rem(240.))
                 .relative()
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_start()
-                .pt(ui_rem(24.))
+                .pt(ui_rem(44.))
                 .child(
                     img(if theme.is_dark {
                         "brand/about-watercolor-dark.png"
@@ -2534,13 +2534,13 @@ fn render_about_tab(
                         .gap_1p5()
                         .child(
                             img("brand/logo.png")
-                                .w(ui_rem(64.))
-                                .h(ui_rem(64.))
+                                .w(ui_rem(80.))
+                                .h(ui_rem(80.))
                                 .flex_shrink_0(),
                         )
                         .child(
                             div()
-                                .text_base()
+                                .text_lg()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("ZMark"),

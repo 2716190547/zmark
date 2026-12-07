@@ -139,6 +139,44 @@ const copy = zh
 		<title>{copy.title}</title>
 		<meta name="description" content={copy.description} />
 		<link rel="icon" type="image/png" href={`${base}favicon.png`} />
+		<script is:inline define:vars={{ base, zh }}>
+			(() => {
+				if (zh) return;
+				let stored = null;
+				try {
+					stored = typeof localStorage !== 'undefined' ? localStorage.getItem('zm-lang') : null;
+				} catch {}
+				if (stored === 'en') return;
+				if (!stored && document.referrer) {
+					try {
+						const ref = new URL(document.referrer);
+						if (ref.origin === window.location.origin && ref.pathname.startsWith(base + 'zh-cn/')) {
+							return;
+						}
+					} catch {}
+				}
+				let preferZh = stored === 'zh-cn';
+				if (!stored) {
+					const langs = Array.isArray(navigator.languages) && navigator.languages.length
+						? navigator.languages
+						: [navigator.language || ''];
+					for (const raw of langs) {
+						const lang = String(raw || '').toLowerCase();
+						if (lang.startsWith('zh')) {
+							preferZh = true;
+							break;
+						}
+						if (lang.startsWith('en')) {
+							preferZh = false;
+							break;
+						}
+					}
+				}
+				if (preferZh) {
+					window.location.replace(base + 'zh-cn/' + window.location.search + window.location.hash);
+				}
+			})();
+		</script>
 		<script is:inline>
 			(() => {
 				const stored = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
@@ -179,7 +217,7 @@ const copy = zh
 							<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
 						</svg>
 					</button>
-					<a class="zm-lang-link" href={switchHref}>{copy.navOtherLang}</a>
+					<a class="zm-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a>
 				</div>
 			</header>
 		</div>
@@ -361,6 +399,16 @@ const copy = zh
 		</footer>
 
 		<script define:vars={{ zh }}>
+			document.querySelectorAll('.zm-lang-link').forEach((el) => {
+				el.addEventListener('click', () => {
+					const targetLang = el.getAttribute('data-lang-switch');
+					if (!targetLang) return;
+					try {
+						localStorage.setItem('zm-lang', targetLang);
+					} catch {}
+				});
+			});
+
 			const toggleBtn = document.getElementById('zm-theme-toggle');
 			toggleBtn?.addEventListener('click', () => {
 				const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
