@@ -2945,6 +2945,7 @@ impl WorkspaceView {
             if expanded && self.rename_target.as_ref().and_then(|k| k.as_path()).is_some_and(|p| p != path && p.starts_with(path)) {
                 self.finish_rename(false, cx);
             }
+            self.state.persist_expanded_folders();
             cx.notify();
         }
     }
@@ -3143,11 +3144,13 @@ impl WorkspaceView {
         self.restore_sidebar_path(path, cx);
         if self.state.find_root_index_for_path(path).is_some() {
             self.state.expand_to_file(path);
+            self.state.persist_expanded_folders();
             return Ok(());
         }
         match self.state.add_workspace_root(path.to_path_buf()) {
             Ok(_) => {
                 self.state.expand_to_file(path);
+                self.state.persist_expanded_folders();
                 Ok(())
             }
             Err(error) => Err(format_root_add_error(self.state.strings, error)),

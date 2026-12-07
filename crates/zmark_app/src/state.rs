@@ -521,9 +521,28 @@ impl AppState {
         let strings = get_strings(preferences.locale);
         let editor = EditorEngine::new(&doc.buffer);
 
+        let initial_expanded: Option<HashSet<PathBuf>> =
+            preferences.sidebar_expanded_folders.as_ref().map(|paths| {
+                let mut set = HashSet::new();
+                for p in paths {
+                    set.insert(p.clone());
+                    if let Ok(canon) = std::fs::canonicalize(p) {
+                        set.insert(canon);
+                    }
+                }
+                set
+            });
+
         let normalized = normalize_loaded_roots(&preferences.workspace_roots);
-        let workspace_roots = normalized.roots;
+        let mut workspace_roots = normalized.roots;
         let discarded_roots = normalized.discarded;
+        if let Some(ref expanded) = initial_expanded {
+            for root in &mut workspace_roots {
+                if !root.is_missing {
+                    root.is_expanded = expanded.contains(&root.path);
+                }
+            }
+        }
 
         let key = if let Some(ref p) = doc.path {
             DocKey::Path(p.clone())
@@ -568,7 +587,7 @@ impl AppState {
             search_in_progress: false,
             search_truncated: false,
         };
-        state.refresh_all_roots();
+        state.refresh_all_roots_with_budget_and_expanded(ScanBudget::default(), initial_expanded.as_ref());
         state
     }
 
@@ -1175,7 +1194,15 @@ impl AppState {
     }
 
     #[allow(dead_code)]
-    pub fn refresh_all_roots_with_budget(&mut self, mut global_budget: ScanBudget) {
+    pub fn refresh_all_roots_with_budget(&mut self, global_budget: ScanBudget) {
+        self.refresh_all_roots_with_budget_and_expanded(global_budget, None);
+    }
+
+    fn refresh_all_roots_with_budget_and_expanded(
+        &mut self,
+        mut global_budget: ScanBudget,
+        initial_expanded: Option<&HashSet<PathBuf>>,
+    ) {
         let non_missing_count = self.workspace_roots.iter().filter(|r| !r.is_missing).count();
         let mut non_missing_seen = 0;
 
@@ -1212,6 +1239,9 @@ impl AppState {
 
             let mut expanded_paths = HashSet::new();
             collect_expanded_paths(&self.workspace_roots[idx].tree, &mut expanded_paths);
+            if let Some(seed) = initial_expanded {
+                expanded_paths.extend(seed.iter().cloned());
+            }
 
             let root_path = self.workspace_roots[idx].path.clone();
             let (tree, truncated) =
@@ -1344,12 +1374,52 @@ impl AppState {
         found
     }
 
+    pub fn collect_persisted_expanded_folders(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        if let Some(ref saved) = self.search_original_expanded {
+            for r in &self.workspace_roots {
+                if !r.is_missing {
+                    if let Some(orig) = saved.get(&r.path) {
+                        paths.extend(orig.iter().cloned());
+                    }
+                }
+            }
+        } else {
+            for r in &self.workspace_roots {
+                if !r.is_missing {
+                    if r.is_expanded {
+                        paths.push(r.path.clone());
+                    }
+                    paths.extend(r.expanded_folders());
+                }
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    pub fn persist_expanded_folders(&mut self) {
+        if self.search_original_expanded.is_some() {
+            return;
+        }
+        let expanded = Some(self.collect_persisted_expanded_folders());
+        if self.preferences.sidebar_expanded_folders != expanded {
+            self.preferences.sidebar_expanded_folders = expanded;
+            self.save_preferences();
+        }
+    }
+
     #[allow(dead_code)]
     pub fn remove_workspace_root(&mut self, idx: usize) -> Result<Option<WorkspaceRoot>, String> {
         if idx >= self.workspace_roots.len() {
             return Ok(None);
         }
         let removed = self.workspace_roots.remove(idx);
+        let prev_expanded = self.preferences.sidebar_expanded_folders.clone();
+        if let Some(ref mut expanded) = self.preferences.sidebar_expanded_folders {
+            expanded.retain(|p| !p.starts_with(&removed.path));
+        }
         self.preferences.workspace_roots =
             self.workspace_roots.iter().map(|r| r.path.clone()).collect();
         if let Err(e) = self.preferences.save_to_path(&self.preferences_path) {
@@ -1357,6 +1427,7 @@ impl AppState {
             self.workspace_roots.insert(idx, removed);
             self.preferences.workspace_roots =
                 self.workspace_roots.iter().map(|r| r.path.clone()).collect();
+            self.preferences.sidebar_expanded_folders = prev_expanded;
             return Err(format!("Failed to save preferences: {}", e));
         }
         if let Some(ref mut saved) = self.search_original_expanded {
@@ -1401,6 +1472,10 @@ impl AppState {
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), std::io::Error> {
+        self.open_file_inner(path, true)
+    }
+
+    fn open_file_inner(&mut self, path: PathBuf, expand_sidebar: bool) -> Result<(), std::io::Error> {
         let path = path.canonicalize()?;
         self.sync_from_editor();
 
@@ -1408,8 +1483,10 @@ impl AppState {
 
         // Check if already open
         if self.open_docs.iter().any(|d| d.key == target_key) {
-            self.switch_document(&target_key);
-            self.expand_to_file(&path);
+            self.switch_document_inner(&target_key, expand_sidebar);
+            if expand_sidebar {
+                self.expand_to_file(&path);
+            }
             return Ok(());
         }
 
@@ -1446,7 +1523,9 @@ impl AppState {
         if let Some(idx) = self.find_root_index_for_path(&path) {
             self.refresh_root(idx);
         }
-        self.expand_to_file(&path);
+        if expand_sidebar {
+            self.expand_to_file(&path);
+        }
         Ok(())
     }
 
@@ -1480,6 +1559,10 @@ impl AppState {
     }
 
     pub fn switch_document(&mut self, key: &DocKey) {
+        self.switch_document_inner(key, true);
+    }
+
+    fn switch_document_inner(&mut self, key: &DocKey, expand_sidebar: bool) {
         if self.active.as_ref() == Some(key) {
             return;
         }
@@ -1496,8 +1579,10 @@ impl AppState {
             self.active = Some(key.clone());
             self.open_docs[pos].doc.reparse();
             self.load_active_into_editor();
-            if let DocKey::Path(ref p) = key {
-                self.expand_to_file(p);
+            if expand_sidebar {
+                if let DocKey::Path(ref p) = key {
+                    self.expand_to_file(p);
+                }
             }
         }
     }
@@ -1721,16 +1806,22 @@ impl AppState {
         Ok(())
     }
 
-    /// Record the open files so the next plain launch can reopen them. Drafts
-    /// without a path are skipped; auto-save and the close flow handle those.
+    /// Record the open files and sidebar folder expansion state so the next
+    /// plain launch can restore them. Drafts without a path are skipped;
+    /// auto-save and the close flow handle those.
     pub fn remember_session(&mut self) -> Result<(), zmark_core::config::ConfigError> {
         let files: Vec<PathBuf> = self.open_docs.iter().filter_map(|d| d.doc.path.clone()).collect();
         let active = self.doc().path.clone();
-        if files == self.preferences.last_session_files && active == self.preferences.last_active_file {
+        let expanded = Some(self.collect_persisted_expanded_folders());
+        if files == self.preferences.last_session_files
+            && active == self.preferences.last_active_file
+            && expanded == self.preferences.sidebar_expanded_folders
+        {
             return Ok(());
         }
         self.preferences.last_session_files = files;
         self.preferences.last_active_file = active;
+        self.preferences.sidebar_expanded_folders = expanded;
         self.preferences.save_to_path(&self.preferences_path)
     }
 
@@ -1738,12 +1829,13 @@ impl AppState {
     /// then switch to the one that was active. Returns whether anything opened.
     pub fn restore_session(&mut self) -> bool {
         let files: Vec<PathBuf> = self.preferences.last_session_files.iter().filter(|p| p.is_file()).cloned().collect();
+        let expand_sidebar = self.preferences.sidebar_expanded_folders.is_none();
         let mut opened = false;
         for path in &files {
-            opened |= self.open_file(path.clone()).is_ok();
+            opened |= self.open_file_inner(path.clone(), expand_sidebar).is_ok();
         }
         if let Some(active) = self.preferences.last_active_file.clone().filter(|p| p.is_file()) {
-            let _ = self.open_file(active);
+            let _ = self.open_file_inner(active, expand_sidebar);
         }
         opened
     }

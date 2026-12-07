@@ -506,6 +506,10 @@ pub struct Preferences {
     /// Files and folders pinned to the top of their folder in the sidebar, in pin order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sidebar_pinned_paths: Vec<PathBuf>,
+    /// Folders (workspace roots and nested subdirectories) expanded in the sidebar.
+    /// `None` means no expansion state has been persisted yet (legacy fallback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_expanded_folders: Option<Vec<PathBuf>>,
     /// The user closed the welcome guide; it stays hidden until restored in Settings.
     #[serde(default)]
     pub welcome_dismissed: bool,
@@ -551,6 +555,7 @@ impl Default for Preferences {
             workspace_roots: Vec::new(),
             sidebar_hidden_paths: Vec::new(),
             sidebar_pinned_paths: Vec::new(),
+            sidebar_expanded_folders: None,
             welcome_dismissed: false,
             last_session_files: Vec::new(),
             last_active_file: None,
