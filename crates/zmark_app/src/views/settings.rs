@@ -946,10 +946,18 @@ impl Render for SettingsWindowView {
             &theme,
         );
 
+        let show_client_controls = crate::platform::window_uses_client_controls(window);
+        let linux_csd_framed = crate::platform::window_uses_linux_csd(window)
+            && !window.is_maximized()
+            && !window.is_fullscreen();
+
         div()
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()
+            .when(linux_csd_framed, |el| {
+                el.border_1().border_color(theme.border)
+            })
             .bg(theme.bg)
             .text_color(theme.text_primary)
             .flex()
@@ -1056,7 +1064,7 @@ impl Render for SettingsWindowView {
                     .flex_1()
                     .h_full()
                     .p_6()
-                    .when(cfg!(target_os = "windows"), |el| el.pt(px(36.)))
+                    .when(show_client_controls, |el| el.pt(px(36.)))
                     .bg(theme.reading_surface())
                     .overflow_y_scroll()
                     // About keeps the title's space (so content starts at the same
@@ -1216,7 +1224,7 @@ impl Render for SettingsWindowView {
                         .into_any_element(),
                     }),
             )
-            .when(cfg!(target_os = "windows"), |el| {
+            .when(show_client_controls, |el| {
                 el.child(
                     div()
                         .absolute()
@@ -1230,13 +1238,19 @@ impl Render for SettingsWindowView {
                         .bg(theme.bg)
                         .border_b_1()
                         .border_color(theme.border)
-                        .child(div().flex_1().h_full().occlude().window_control_area(WindowControlArea::Drag))
+                        .child(crate::views::workspace::attach_titlebar_drag(
+                            div().id("settings_window_drag_area").flex_1().h_full(),
+                        ))
                         .child(crate::views::workspace::render_window_controls(
+                            window,
                             &theme,
-                            window.is_maximized(),
+                            |window, _cx| {
+                                window.remove_window();
+                            },
                         )),
                 )
             })
+            .children(crate::views::workspace::linux_csd_resize_edges(window))
     }
 }
 
@@ -2475,7 +2489,19 @@ fn render_about_tab(
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(img("brand/logo.png").w(ui_rem(64.)).h(ui_rem(64.)).flex_shrink_0())
+                .child(
+                    div()
+                        .w(ui_rem(64.))
+                        .h(ui_rem(64.))
+                        .flex_shrink_0()
+                        .rounded(ui_rem(16.))
+                        .overflow_hidden()
+                        .bg(theme.surface)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_sm()
+                        .child(img("brand/logo.png").size_full()),
+                )
                 .child(
                     div()
                         .text_base()

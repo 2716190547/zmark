@@ -2740,7 +2740,7 @@ impl WorkspaceView {
         let current_tab = self.state.settings_tab;
 
         cx.defer(move |cx| {
-            let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
+            let bounds = Bounds::centered(None, size(px(680.), px(640.)), cx);
             let handle = cx.open_window(
                 WindowOptions {
                     titlebar: crate::platform::auxiliary_titlebar_options(
@@ -2752,6 +2752,11 @@ impl WorkspaceView {
                     ..Default::default()
                 },
                 |window, cx| {
+                    window
+                        .observe_window_appearance(|_window, cx| {
+                            cx.refresh_windows();
+                        })
+                        .detach();
                     let view = cx.new(|cx| {
                         SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
                     });
@@ -3642,6 +3647,11 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window
+            .observe_window_appearance(|_window, cx| {
+                cx.refresh_windows();
+            })
+            .detach();
         let subscription = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
             if active && !this.window_was_active {
@@ -3743,8 +3753,14 @@ impl WorkspaceView {
             self.title_header_padding(window)
         };
 
-        // Right padding: on Windows/Linux, reserve 138px for system window controls (min/max/close).
-        let header_pr = px(crate::platform::TRAILING_WINDOW_CONTROL_INSET);
+        // Right padding: custom caption buttons sit flush at the trailing edge
+        // on Windows and Linux CSD; macOS and Linux SSD keep their own inset.
+        let show_client_controls = crate::platform::window_uses_client_controls(window);
+        let header_pr = if show_client_controls {
+            px(0.0)
+        } else {
+            px(crate::platform::TRAILING_WINDOW_CONTROL_INSET)
+        };
 
         let active_key = self.state.active.clone();
         let (title_text, tooltip_text) = if active_key.is_some() {
@@ -3884,40 +3900,28 @@ impl WorkspaceView {
                     // Free space after the tabs drags the window (ADR 0029); it never
                     // shrinks below 12px, so overflowing tabs still leave a grip.
                     .when(show_tabs, |el| {
-                        el.child(
+                        el.child(attach_titlebar_drag(
                             div()
                                 .id("canvas_header_drag_area")
                                 .debug_selector(|| "canvas_header_drag_area".into())
                                 .flex_1()
                                 .h_full()
-                                .min_w(ui_rem(12.))
-                                .occlude()
-                                .window_control_area(WindowControlArea::Drag)
-                                .when(!cfg!(target_os = "windows"), |el| {
-                                    el.on_mouse_down(MouseButton::Left, |_e, window, _| {
-                                        window.start_window_move();
-                                    })
-                                }),
-                        )
+                                .min_w(ui_rem(12.)),
+                        ))
                     }),
             )
             // Draggable Window Control Area in center between title and action tools
-            .when(!show_tabs, |el| el.child(
-                div()
-                    .id("canvas_header_drag_area")
-                    .debug_selector(|| "canvas_header_drag_area".into())
-                    .flex_1()
-                    .when(is_renaming, |el| el.flex_none().w(ui_rem(0.)))
-                    .h_full()
-                    .min_w(ui_rem(20.))
-                    .occlude()
-                    .window_control_area(WindowControlArea::Drag)
-                    .when(!cfg!(target_os = "windows"), |el| {
-                        el.on_mouse_down(MouseButton::Left, |_e, window, _| {
-                            window.start_window_move();
-                        })
-                    }),
-            ))
+            .when(!show_tabs, |el| {
+                el.child(attach_titlebar_drag(
+                    div()
+                        .id("canvas_header_drag_area")
+                        .debug_selector(|| "canvas_header_drag_area".into())
+                        .flex_1()
+                        .when(is_renaming, |el| el.flex_none().w(ui_rem(0.)))
+                        .h_full()
+                        .min_w(ui_rem(20.)),
+                ))
+            })
             // Right Group: Flat View Mode Switcher + Action Buttons (Save, Export, Settings)
             .child(
                 if self.sidebar_selection.lock().unwrap().selected.len() > 1 {
@@ -4070,8 +4074,17 @@ impl WorkspaceView {
                             )),
                     ).into_any_element() }
 )
-            .when(cfg!(target_os = "windows") && !is_fullscreen, |el| {
-                el.child(render_window_controls(theme, window.is_maximized()))
+            .when(show_client_controls, |el| {
+                let close_view = cx.entity().clone();
+                el.child(render_window_controls(window, theme, move |window, cx| {
+                    let should_close = close_view.update(cx, |this, cx| {
+                        this.on_window_should_close(Some(window), cx)
+                    });
+                    if should_close {
+                        window.remove_window();
+                        cx.quit();
+                    }
+                }))
             })
     }
 
@@ -5195,6 +5208,13 @@ impl Render for WorkspaceView {
 
                 // Printable text and composition are delivered once by ElementInputHandler.
             }))
+            .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
             .size_full()
             .flex()
             .flex_row()
@@ -5833,11 +5853,25 @@ impl Render for WorkspaceView {
                                     .flex_1()
                                     .min_w(ui_rem(0.))
                                     .min_h(ui_rem(0.))
-                                    .size_full()
+                                    .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full()
                                     .overflow_hidden()
                                     .child(if self.state.active.is_none() {
                                         div()
-                                            .size_full()
+                                            .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full()
                                             .flex()
                                             .flex_col()
                                             .items_center()
@@ -5870,7 +5904,14 @@ impl Render for WorkspaceView {
                                             ViewMode::Source => {
                                                 let view_bounds = cx.entity().clone();
                                                 div()
-                                                    .size_full()
+                                                    .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full()
                                                     .flex()
                                                     .child(
                                                         div()
@@ -5894,7 +5935,14 @@ impl Render for WorkspaceView {
                                                                     |_bounds, _, _window, _cx| {},
                                                                 )
                                                                 .absolute()
-                                                                .size_full(),
+                                                                .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full(),
                                                             )
                                                             .child(render_editor_pane(
                                                                 self.source_display_lines(),
@@ -5939,7 +5987,14 @@ impl Render for WorkspaceView {
                                                             |_bounds, _, _window, _cx| {},
                                                         )
                                                         .absolute()
-                                                        .size_full(),
+                                                        .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full(),
                                                     )
                                                     .child(crate::views::preview::render_preview_pane_with_callbacks(
                                                         self.state.doc().parsed.clone(),
@@ -5969,7 +6024,14 @@ impl Render for WorkspaceView {
                                                     .into_any_element()
                                             }
                                             ViewMode::Split => div()
-                                                .size_full()
+                                                .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full()
                                                 .flex()
                                                 .overflow_hidden()
                                                 // Left Editor Pane
@@ -6010,7 +6072,14 @@ impl Render for WorkspaceView {
                                                                         |_bounds, _, _window, _cx| {},
                                                                     )
                                                                     .absolute()
-                                                                    .size_full(),
+                                                                    .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full(),
                                                                 )
                                                                 .child(render_editor_pane(
                                                                     self.source_display_lines(),
@@ -6091,7 +6160,14 @@ impl Render for WorkspaceView {
                                                                         |_bounds, _, _window, _cx| {},
                                                                     )
                                                                     .absolute()
-                                                                    .size_full(),
+                                                                    .relative()
+            .when(
+                crate::platform::window_uses_linux_csd(window)
+                    && !window.is_maximized()
+                    && !window.is_fullscreen(),
+                |el| el.border_1().border_color(theme.border),
+            )
+            .size_full(),
                                                                 )
                                                                 .child(crate::views::preview::render_preview_pane_with_callbacks(
                                                                     self.state.doc().parsed.clone(),
@@ -6175,7 +6251,8 @@ impl Render for WorkspaceView {
                     })
                     .when(self.state.pending_close.is_some(), |root| {
                         root.child(self.render_close_modal(theme, cx))
-                    });
+                    })
+                    .children(linux_csd_resize_edges(window));
 
         let pinned_diagram = self.lightbox.svg_path.clone();
         let release_hidden = std::mem::take(&mut self.release_hidden_diagrams)
@@ -6608,17 +6685,119 @@ enum ModalButtonRole {
     Primary,
 }
 
-/// Windows has no native title bar when `appears_transparent` is set, so the
-/// canvas header is the single title bar. These client-drawn buttons use the
-/// native non-client hit-test areas, which keeps minimise/maximise/close and
-/// Snap behaviour identical to a system caption bar.
+/// Marks a header spacer as a window drag area and attaches Linux CSD
+/// double-click maximize and title-bar context menu interactions.
+pub(crate) fn attach_titlebar_drag(el: Stateful<Div>) -> Stateful<Div> {
+    let el = el.occlude().window_control_area(WindowControlArea::Drag);
+    if cfg!(target_os = "windows") {
+        return el;
+    }
+    el.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 && crate::platform::window_uses_linux_csd(window) {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    })
+    .on_mouse_down(MouseButton::Right, |event, window, _| {
+        if crate::platform::window_uses_linux_csd(window) && window.window_controls().window_menu {
+            window.show_window_menu(event.position);
+        }
+    })
+}
+
+/// Interactive resize edges/corners for Linux compositors that fall back to
+/// client-side decorations (for example GNOME/Mutter on Wayland).
+pub(crate) fn linux_csd_resize_edges(window: &Window) -> Vec<AnyElement> {
+    if !crate::platform::window_uses_linux_csd(window)
+        || window.is_maximized()
+        || window.is_fullscreen()
+    {
+        return Vec::new();
+    }
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return Vec::new();
+    };
+
+    let make_edge = |edge: ResizeEdge,
+                     cursor: CursorStyle,
+                     configure: fn(Div) -> Div|
+     -> AnyElement {
+        configure(div().absolute().cursor(cursor))
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                window.start_window_resize(edge);
+            })
+            .into_any_element()
+    };
+
+    let mut edges = Vec::with_capacity(8);
+    if !tiling.top {
+        edges.push(make_edge(ResizeEdge::Top, CursorStyle::ResizeUpDown, |d| {
+            d.top_0().left(px(8.)).right(px(8.)).h(px(4.))
+        }));
+    }
+    if !tiling.bottom {
+        edges.push(make_edge(ResizeEdge::Bottom, CursorStyle::ResizeUpDown, |d| {
+            d.bottom_0().left(px(8.)).right(px(8.)).h(px(6.))
+        }));
+    }
+    if !tiling.left {
+        edges.push(make_edge(ResizeEdge::Left, CursorStyle::ResizeLeftRight, |d| {
+            d.left_0().top(px(8.)).bottom(px(8.)).w(px(6.))
+        }));
+    }
+    if !tiling.right {
+        edges.push(make_edge(ResizeEdge::Right, CursorStyle::ResizeLeftRight, |d| {
+            d.right_0().top(px(8.)).bottom(px(8.)).w(px(6.))
+        }));
+    }
+    if !tiling.top && !tiling.left {
+        edges.push(make_edge(
+            ResizeEdge::TopLeft,
+            CursorStyle::ResizeUpLeftDownRight,
+            |d| d.top_0().left_0().w(px(8.)).h(px(8.)),
+        ));
+    }
+    if !tiling.top && !tiling.right {
+        edges.push(make_edge(
+            ResizeEdge::TopRight,
+            CursorStyle::ResizeUpRightDownLeft,
+            |d| d.top_0().right_0().w(px(8.)).h(px(8.)),
+        ));
+    }
+    if !tiling.bottom && !tiling.left {
+        edges.push(make_edge(
+            ResizeEdge::BottomLeft,
+            CursorStyle::ResizeUpRightDownLeft,
+            |d| d.bottom_0().left_0().w(px(8.)).h(px(8.)),
+        ));
+    }
+    if !tiling.bottom && !tiling.right {
+        edges.push(make_edge(
+            ResizeEdge::BottomRight,
+            CursorStyle::ResizeUpLeftDownRight,
+            |d| d.bottom_0().right_0().w(px(8.)).h(px(8.)),
+        ));
+    }
+    edges
+}
+
+/// Windows and Linux CSD have no native title bar, so the canvas header is the
+/// single title bar. Windows uses native non-client hit-test areas; Linux CSD
+/// binds explicit click handlers because GPUI's Linux backend leaves
+/// `on_hit_test_window_control` as a no-op.
 pub(crate) fn render_window_controls(
+    window: &Window,
     theme: &crate::theme::ThemeColors,
-    is_maximized: bool,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     const CLOSE_BUTTON: &str = "btn_window_close";
     const CLOSE_HOVER_BG: u32 = 0xC42B1C;
 
+    let is_maximized = window.is_maximized();
+    let controls = window.window_controls();
+    let use_native_hit_test = cfg!(target_os = "windows");
     let color = theme.text_primary;
     let hover = theme.hover_bg();
     // Different viewBox padding needs different sizes to match the visible glyphs.
@@ -6633,21 +6812,37 @@ pub(crate) fn render_window_controls(
         .flex_shrink_0()
         .h_full()
         .items_center()
-        .child(render_window_control_button(
-            "btn_window_minimize",
-            WindowControlArea::Min,
-            svg().path("icons/minus.svg").size(px(18.)).text_color(color),
-            hover,
-        ))
-        .child(render_window_control_button(
-            "btn_window_maximize",
-            WindowControlArea::Max,
-            svg()
-                .path(maximize_icon)
-                .size(px(maximize_size))
-                .text_color(color),
-            hover,
-        ))
+        .when(use_native_hit_test || controls.minimize, |el| {
+            el.child(
+                render_window_control_button(
+                    "btn_window_minimize",
+                    WindowControlArea::Min,
+                    svg().path("icons/minus.svg").size(px(18.)).text_color(color),
+                    hover,
+                )
+                .when(!use_native_hit_test, |btn| {
+                    btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, window, _| window.minimize_window())
+                }),
+            )
+        })
+        .when(use_native_hit_test || controls.maximize, |el| {
+            el.child(
+                render_window_control_button(
+                    "btn_window_maximize",
+                    WindowControlArea::Max,
+                    svg()
+                        .path(maximize_icon)
+                        .size(px(maximize_size))
+                        .text_color(color),
+                    hover,
+                )
+                .when(!use_native_hit_test, |btn| {
+                    btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, window, _| window.zoom_window())
+                }),
+            )
+        })
         .child(
             render_window_control_button(
                 CLOSE_BUTTON,
@@ -6660,7 +6855,11 @@ pub(crate) fn render_window_controls(
                     .group_hover(CLOSE_BUTTON, |style| style.text_color(white())),
                 rgb(CLOSE_HOVER_BG).into(),
             )
-            .group(CLOSE_BUTTON),
+            .group(CLOSE_BUTTON)
+            .when(!use_native_hit_test, |btn| {
+                btn.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| on_close(window, cx))
+            }),
         )
 }
 

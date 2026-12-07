@@ -4,7 +4,7 @@
 //! hardcoding macOS font names or window-chrome geometry. Nothing here changes
 //! macOS behaviour.
 
-use gpui::{point, px, TitlebarOptions, WindowDecorations};
+use gpui::{point, px, Decorations, TitlebarOptions, Window, WindowDecorations};
 
 /// Default UI (proportional) font family list understood by the platform text system.
 pub const DEFAULT_UI_FONT: &str = if cfg!(target_os = "macos") {
@@ -205,6 +205,39 @@ pub fn window_decorations() -> Option<WindowDecorations> {
     }
 }
 
+/// Whether a window should draw in-app min/max/close caption buttons.
+///
+/// macOS uses native traffic lights; Windows hides its native title bar via
+/// `appears_transparent`; Linux prefers server-side decorations, but Wayland
+/// compositors such as GNOME (Mutter) do not implement `xdg-decoration` and
+/// fall back to `Decorations::Client`.
+pub fn should_render_client_window_controls(
+    is_macos: bool,
+    is_windows: bool,
+    decorations: Decorations,
+    is_fullscreen: bool,
+) -> bool {
+    if is_fullscreen || is_macos {
+        return false;
+    }
+    is_windows || matches!(decorations, Decorations::Client { .. })
+}
+
+pub fn window_uses_client_controls(window: &Window) -> bool {
+    should_render_client_window_controls(
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "windows"),
+        window.window_decorations(),
+        window.is_fullscreen(),
+    )
+}
+
+pub fn window_uses_linux_csd(window: &Window) -> bool {
+    !cfg!(target_os = "macos")
+        && !cfg!(target_os = "windows")
+        && matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
 /// Auxiliary windows use the same transparent titlebar as the main window.
 pub fn auxiliary_titlebar_options(title: &str, traffic_light_y: f32) -> Option<TitlebarOptions> {
     if cfg!(target_os = "macos") {
@@ -324,6 +357,21 @@ mod tests {
             assert!(titlebar_options("ZMark", 12.0).is_none());
             assert_eq!(window_decorations(), Some(WindowDecorations::Server));
         }
+    }
+
+    #[test]
+    fn client_window_controls_policy() {
+        let server = Decorations::Server;
+        let client = Decorations::Client {
+            tiling: gpui::Tiling::default(),
+        };
+        assert!(!should_render_client_window_controls(true, false, server, false));
+        assert!(!should_render_client_window_controls(true, false, client, false));
+        assert!(should_render_client_window_controls(false, true, server, false));
+        assert!(!should_render_client_window_controls(false, true, server, true));
+        assert!(!should_render_client_window_controls(false, false, server, false));
+        assert!(should_render_client_window_controls(false, false, client, false));
+        assert!(!should_render_client_window_controls(false, false, client, true));
     }
 }
 
