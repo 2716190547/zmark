@@ -5853,25 +5853,11 @@ impl Render for WorkspaceView {
                                     .flex_1()
                                     .min_w(ui_rem(0.))
                                     .min_h(ui_rem(0.))
-                                    .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full()
+                                    .size_full()
                                     .overflow_hidden()
                                     .child(if self.state.active.is_none() {
                                         div()
-                                            .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full()
+                                            .size_full()
                                             .flex()
                                             .flex_col()
                                             .items_center()
@@ -5904,14 +5890,7 @@ impl Render for WorkspaceView {
                                             ViewMode::Source => {
                                                 let view_bounds = cx.entity().clone();
                                                 div()
-                                                    .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full()
+                                                    .size_full()
                                                     .flex()
                                                     .child(
                                                         div()
@@ -5935,14 +5914,7 @@ impl Render for WorkspaceView {
                                                                     |_bounds, _, _window, _cx| {},
                                                                 )
                                                                 .absolute()
-                                                                .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full(),
+                                                                .size_full(),
                                                             )
                                                             .child(render_editor_pane(
                                                                 self.source_display_lines(),
@@ -5987,14 +5959,7 @@ impl Render for WorkspaceView {
                                                             |_bounds, _, _window, _cx| {},
                                                         )
                                                         .absolute()
-                                                        .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full(),
+                                                        .size_full(),
                                                     )
                                                     .child(crate::views::preview::render_preview_pane_with_callbacks(
                                                         self.state.doc().parsed.clone(),
@@ -6024,14 +5989,7 @@ impl Render for WorkspaceView {
                                                     .into_any_element()
                                             }
                                             ViewMode::Split => div()
-                                                .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full()
+                                                .size_full()
                                                 .flex()
                                                 .overflow_hidden()
                                                 // Left Editor Pane
@@ -6072,14 +6030,7 @@ impl Render for WorkspaceView {
                                                                         |_bounds, _, _window, _cx| {},
                                                                     )
                                                                     .absolute()
-                                                                    .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full(),
+                                                                    .size_full(),
                                                                 )
                                                                 .child(render_editor_pane(
                                                                     self.source_display_lines(),
@@ -6160,14 +6111,7 @@ impl Render for WorkspaceView {
                                                                         |_bounds, _, _window, _cx| {},
                                                                     )
                                                                     .absolute()
-                                                                    .relative()
-            .when(
-                crate::platform::window_uses_linux_csd(window)
-                    && !window.is_maximized()
-                    && !window.is_fullscreen(),
-                |el| el.border_1().border_color(theme.border),
-            )
-            .size_full(),
+                                                                    .size_full(),
                                                                 )
                                                                 .child(crate::views::preview::render_preview_pane_with_callbacks(
                                                                     self.state.doc().parsed.clone(),
