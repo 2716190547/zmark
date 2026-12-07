@@ -182,21 +182,21 @@ impl ThemeColors {
     pub fn diagram_palette(&self) -> DiagramPalette {
         let canvas = self.diagram_surface();
         let group = canvas.blend(self.paper_ink(0.065, 0.07));
-        // Nodes carry the colour (warm for the default palette, accent elsewhere); edges and labels stay neutral.
+        // Nodes carry the colour (olive gold for the default palette: its gold emphasis nudged toward the sage accent; accent elsewhere); edges and labels stay neutral.
         let tint = match (self.id, self.is_dark) {
-            ("default", false) => Hsla::from(rgb(0xc9893c)),
-            ("default", true) => Hsla::from(rgb(0xd9a066)),
+            ("default", false) => Hsla::from(rgb(0xad9a2f)),
+            ("default", true) => Hsla::from(rgb(0xcfba62)),
             _ => self.accent,
         };
-        let node = if self.uses_light_paper() {
-            canvas.blend(tint.opacity(0.16))
-        } else {
-            self.surface.blend(tint.opacity(0.14))
+        // Every palette: nodes and labels sit lighter than the canvas (light themes mix in white,
+        // dark themes mix in the text colour). Outlines carry the tint, edges stay neutral.
+        let lift = |white_alpha: f32, ink_alpha: f32| {
+            if self.is_dark { canvas.blend(self.text_primary.opacity(ink_alpha)) } else { canvas.blend(white().opacity(white_alpha)) }
         };
-        let edge = readable(canvas.blend(self.text_muted.opacity(0.7)), [canvas, group], 3.0);
-        let outline = readable(self.text_muted.blend(tint.opacity(0.45)), [canvas, group, node], 3.0);
-        // Slightly off the canvas so the label reads as a chip while still masking the edge behind it.
-        let label = canvas.blend(self.paper_ink(0.05, 0.06));
+        let node = lift(0.75, 0.07).blend(tint.opacity(if self.is_dark { 0.16 } else { 0.08 }));
+        let edge = readable(canvas.blend(self.text_muted.opacity(0.9)), [canvas, group], 3.0);
+        let outline = readable(self.text_muted.blend(tint.opacity(0.75)), [canvas, group, node], 3.0);
+        let label = lift(0.6, 0.06);
         DiagramPalette {
             dark: self.is_dark,
             edge: diagram_rgb(edge),

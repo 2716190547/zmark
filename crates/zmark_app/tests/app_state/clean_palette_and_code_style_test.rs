@@ -428,6 +428,8 @@ fn diagram_and_gutter_contrast_follow_the_document_palette() {
             for bg in [p.group.luminance(), hsla_luminance(theme.diagram_surface())] {
                 assert!(wcag_contrast(edge, bg) >= 3.0, "{id} dark={dark}: edge");
             }
+            let canvas_lum = hsla_luminance(theme.diagram_surface());
+            assert!(p.label_bg.luminance() >= canvas_lum && p.node.luminance() > canvas_lum * 0.9, "{id} dark={dark}: lifted");
             assert!(wcag_contrast(p.label_text.luminance(), p.label_bg.luminance()) >= 4.5,
                 "{id} dark={dark}: caption");
             let (inactive, active) = theme.editor_gutter_colors();
