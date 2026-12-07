@@ -9,6 +9,8 @@ const ASSETS: &[(&str, &[u8])] = &[
     ("icons/arrow-up.svg", include_bytes!("../assets/icons/arrow-up.svg")),
     ("icons/arrow-down.svg", include_bytes!("../assets/icons/arrow-down.svg")),
     ("brand/logo.png", include_bytes!("../assets/brand/logo.png")),
+    ("brand/about-watercolor-light.png", include_bytes!("../assets/brand/about-watercolor-light.png")),
+    ("brand/about-watercolor-dark.png", include_bytes!("../assets/brand/about-watercolor-dark.png")),
     ("icons/panel-left.svg", include_bytes!("../assets/icons/panel-left.svg")),
     ("icons/folder.svg", include_bytes!("../assets/icons/folder.svg")),
     ("icons/folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),

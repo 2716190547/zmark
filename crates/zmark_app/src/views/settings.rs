@@ -1073,12 +1073,17 @@ impl Render for SettingsWindowView {
                     .id("settings_content_scroll")
                     .flex_1()
                     .h_full()
-                    .p_6()
-                    .when(show_client_controls, |el| el.pt(px(36.)))
+                    .when(current_tab != SettingsTab::About, |el| {
+                        el.p_6()
+                            .when(show_client_controls, |el| el.pt(px(36.)))
+                    })
+                    .when(current_tab == SettingsTab::About && show_client_controls, |el| {
+                        el.pt(px(32.))
+                    })
                     .bg(theme.reading_surface())
                     .overflow_y_scroll()
-                    // About uses its product header as its heading, so it skips the empty
-                    // page-title spacer and keeps all three cards unclipped inside 540px.
+                    // About uses its watercolor product hero as its heading, so it skips
+                    // the page-title spacer and draws full-bleed across the panel top.
                     .when(current_tab != SettingsTab::About, |el| {
                         el.child(
                             div()
@@ -2490,26 +2495,53 @@ fn render_about_tab(
     div()
         .flex()
         .flex_col()
-        .gap(ui_rem(14.))
-        // Compact product header: logo + title/tagline row so all three cards
-        // fit cleanly inside the 540px default settings window without clipping.
+        // Full-bleed watercolor product hero fading seamlessly into reading_surface().
         .child(
             div()
                 .w_full()
-                .py_1()
+                .h(ui_rem(208.))
+                .relative()
                 .flex()
-                .flex_row()
+                .flex_col()
                 .items_center()
-                .gap_3()
-                .child(img("brand/logo.png").w(ui_rem(56.)).h(ui_rem(56.)).flex_shrink_0())
+                .justify_center()
+                .pt(ui_rem(14.))
+                .pb(ui_rem(18.))
+                .child(
+                    img(if theme.is_dark {
+                        "brand/about-watercolor-dark.png"
+                    } else {
+                        "brand/about-watercolor-light.png"
+                    })
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+                )
+                .when(theme.id != "default" && theme.id != "claude", |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme.reading_surface().opacity(0.45)),
+                    )
+                })
                 .child(
                     div()
+                        .relative()
                         .flex()
                         .flex_col()
-                        .gap_0p5()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            img("brand/logo.png")
+                                .w(ui_rem(68.))
+                                .h(ui_rem(68.))
+                                .flex_shrink_0(),
+                        )
                         .child(
                             div()
-                                .text_base()
+                                .text_lg()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child("ZMark"),
@@ -2517,6 +2549,13 @@ fn render_about_tab(
                         .child(render_help_text(strings.about_tagline, theme)),
                 ),
         )
+        .child(
+            div()
+                .px_6()
+                .pb_6()
+                .flex()
+                .flex_col()
+                .gap(ui_rem(tk::SECTION_GAP))
         .child(render_setting_group(
             Some(strings.software_updates.into()),
             vec![
@@ -2594,7 +2633,8 @@ fn render_about_tab(
                 rows
             },
             theme,
-        ))
+        )),
+        )
 }
 
 #[derive(Clone, Copy)]

@@ -2753,7 +2753,7 @@ impl WorkspaceView {
         let current_tab = self.state.settings_tab;
 
         cx.defer(move |cx| {
-            let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
+            let bounds = Bounds::centered(None, size(px(680.), px(620.)), cx);
             let mut settings_view_weak: Option<WeakEntity<SettingsWindowView>> = None;
             let handle = cx.open_window(
                 WindowOptions {
