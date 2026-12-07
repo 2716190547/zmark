@@ -2492,6 +2492,26 @@ fn render_about_tab(
             .to_string(),
     };
 
+    let (badge_bg, badge_border, badge_shadows) = if theme.is_dark {
+        (
+            theme.reading_surface().blend(white().opacity(0.08)).opacity(0.84),
+            theme.text_primary.opacity(0.14),
+            vec![
+                BoxShadow::new(px(0.), px(6.), black().opacity(0.32)).blur_radius(px(16.)),
+                BoxShadow::new(px(0.), px(1.), black().opacity(0.20)).blur_radius(px(3.)),
+            ],
+        )
+    } else {
+        (
+            theme.reading_surface().blend(white().opacity(0.60)).opacity(0.88),
+            theme.paper_ink(0.11, 0.08),
+            vec![
+                BoxShadow::new(px(0.), px(4.), theme.paper_ink(0.08, 0.06)).blur_radius(px(12.)),
+                BoxShadow::new(px(0.), px(1.), theme.paper_ink(0.05, 0.04)).blur_radius(px(2.)),
+            ],
+        )
+    };
+
     div()
         .flex()
         .flex_col()
@@ -2505,7 +2525,7 @@ fn render_about_tab(
                 .flex_col()
                 .items_center()
                 .justify_start()
-                .pt(ui_rem(44.))
+                .pt(ui_rem(48.))
                 .child(
                     img(if theme.is_dark {
                         "brand/about-watercolor-dark.png"
@@ -2531,12 +2551,27 @@ fn render_about_tab(
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap_1p5()
+                        .gap_1()
                         .child(
-                            img("brand/logo.png")
-                                .w(ui_rem(80.))
-                                .h(ui_rem(80.))
-                                .flex_shrink_0(),
+                            div()
+                                .w(ui_rem(60.))
+                                .h(ui_rem(60.))
+                                .mb(ui_rem(8.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .rounded(ui_rem(14.))
+                                .bg(badge_bg)
+                                .border_1()
+                                .border_color(badge_border)
+                                .shadow(badge_shadows)
+                                .child(
+                                    img("brand/logo.png")
+                                        .w(ui_rem(30.))
+                                        .h(ui_rem(30.))
+                                        .flex_shrink_0(),
+                                ),
                         )
                         .child(
                             div()
