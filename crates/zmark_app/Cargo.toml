@@ -1,6 +1,6 @@
 [package]
 name = "zmark_app"
-version = "0.2.20-beta.3"
+version = "0.2.20-beta.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
