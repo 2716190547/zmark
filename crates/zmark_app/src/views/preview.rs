@@ -1998,14 +1998,6 @@ fn render_list_element(
         .into_any_element()
 }
 
-/// Determines whether a code block should soft-wrap (`whitespace_normal`)
-/// or retain horizontal scroll (`overflow_x_scroll().whitespace_nowrap()`).
-///
-/// Under ADR 0036 §3 specification:
-/// - `Some(l)` trimmed and lowercased: non-empty and `!= "text"` returns `true` (soft-wrap).
-/// - `None`, `""`, `"text"` (case and whitespace-insensitive) return `false` (retain horizontal scroll for ASCII trees).
-/// - Note: Mermaid diagrams do not enter this function as they are rendered
-///   as interactive diagram widgets with pan/zoom lightbox capabilities.
 /// Upper bound for a single inline image's displayed height, in points.
 pub const MAX_IMAGE_DISPLAY_HEIGHT: f32 = 400.0;
 /// Height reserved for an image that is still decoding.
@@ -2020,13 +2012,102 @@ fn image_display_box(width: u32, height: u32) -> (f32, f32) {
     (ratio, (MAX_IMAGE_DISPLAY_HEIGHT * ratio).min(width as f32))
 }
 
-pub fn should_wrap_code_block(lang: Option<&str>) -> bool {
-    match lang {
-        None => false,
-        Some(l) => {
-            let s = l.trim().to_lowercase();
-            !s.is_empty() && s != "text"
+/// Returns `true` when `code` looks like a fixed-layout diagram, directory tree,
+/// ASCII box, or pipe-framed table whose alignment would break on line wrapping.
+fn looks_like_fixed_layout_diagram(code: &str) -> bool {
+    let has_structural_box_drawing = code.chars().any(|ch| {
+        ('\u{2500}'..='\u{257F}').contains(&ch)
+            && !matches!(
+                ch,
+                '\u{2500}'
+                    | '\u{2501}'
+                    | '\u{2504}'
+                    | '\u{2505}'
+                    | '\u{2508}'
+                    | '\u{2509}'
+                    | '\u{254C}'
+                    | '\u{254D}'
+                    | '\u{2550}'
+                    | '\u{2574}'
+                    | '\u{2576}'
+                    | '\u{2578}'
+                    | '\u{257A}'
+                    | '\u{257C}'
+                    | '\u{257E}'
+            )
+    });
+    if has_structural_box_drawing {
+        return true;
+    }
+
+    let mut tree_lines = 0usize;
+    let mut pipe_prefix_lines = 0usize;
+    let mut border_lines = 0usize;
+    let mut pipe_framed_lines = 0usize;
+
+    for line in code.lines() {
+        let trimmed_start = line.trim_start();
+        let trimmed = trimmed_start.trim_end();
+        if trimmed.is_empty() {
+            continue;
         }
+
+        let starts_tree_branch = trimmed_start.starts_with("|--")
+            || trimmed_start.starts_with("+--")
+            || trimmed_start.starts_with("`--")
+            || trimmed_start.starts_with("\\--");
+        let nested_tree_branch = trimmed_start.starts_with('|')
+            && (trimmed_start.contains("|--")
+                || trimmed_start.contains("+--")
+                || trimmed_start.contains("`--")
+                || trimmed_start.contains("\\--"));
+        if starts_tree_branch || nested_tree_branch {
+            tree_lines += 1;
+        }
+
+        if trimmed_start.starts_with('|') {
+            pipe_prefix_lines += 1;
+        }
+
+        if trimmed.len() >= 4
+            && trimmed.starts_with('+')
+            && trimmed.ends_with('+')
+            && trimmed.bytes().all(|b| matches!(b, b'+' | b'-' | b'='))
+            && trimmed.bytes().filter(|b| matches!(b, b'-' | b'=')).count() >= 2
+        {
+            border_lines += 1;
+        }
+
+        if trimmed.len() >= 3 && trimmed.starts_with('|') && trimmed.ends_with('|') {
+            pipe_framed_lines += 1;
+        }
+    }
+
+    tree_lines >= 2
+        || (tree_lines >= 1 && pipe_prefix_lines >= 1)
+        || border_lines >= 2
+        || (border_lines >= 1 && pipe_framed_lines >= 1)
+        || pipe_framed_lines >= 2
+}
+
+/// Determines whether a code block should soft-wrap (`whitespace_normal`)
+/// or retain horizontal scroll (`overflow_x_scroll().whitespace_nowrap()`).
+///
+/// - Explicit diagram tags (`"ascii"`, `"tree"`) return `false` (horizontal scroll).
+/// - Untagged (`None`, `""`) and plain-text (`"text"`, `"txt"`, `"plain"`, `"plaintext"`)
+///   blocks soft-wrap by default, returning `false` only when `code` looks like a
+///   fixed-layout ASCII/Unicode tree, box diagram, or pipe-framed table whose alignment
+///   would break on wrap.
+/// - Programming language blocks return `true` (soft-wrap).
+/// - Mermaid diagrams are routed to the interactive diagram renderer and do not enter here.
+pub fn should_wrap_code_block(lang: Option<&str>, code: &str) -> bool {
+    let normalized = lang.map(|l| l.trim().to_ascii_lowercase());
+    match normalized.as_deref() {
+        Some("ascii" | "tree") => false,
+        None | Some("" | "text" | "txt" | "plain" | "plaintext") => {
+            !looks_like_fixed_layout_diagram(code)
+        }
+        Some(_) => true,
     }
 }
 
@@ -2059,7 +2140,7 @@ fn render_code_block(
     let key = zmark_core::syntax::CodeKey::new(canonical_lang, code.clone());
     let content_key = Some(key.clone());
 
-    let should_wrap = should_wrap_code_block(lang);
+    let should_wrap = should_wrap_code_block(lang, code.as_ref());
 
     let group_name: SharedString = format!("code_block_{}", hash).into();
 
