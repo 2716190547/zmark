@@ -2489,19 +2489,7 @@ fn render_about_tab(
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .w(ui_rem(64.))
-                        .h(ui_rem(64.))
-                        .flex_shrink_0()
-                        .rounded(ui_rem(16.))
-                        .overflow_hidden()
-                        .bg(theme.surface)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_sm()
-                        .child(img("brand/logo.png").size_full()),
-                )
+                .child(img("brand/logo.png").w(ui_rem(64.)).h(ui_rem(64.)).flex_shrink_0())
                 .child(
                     div()
                         .text_base()
