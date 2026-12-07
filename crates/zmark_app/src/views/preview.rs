@@ -982,7 +982,12 @@ fn render_block_element(
                         .child(
                             div()
                                 .bg(theme.table_header_bg())
-                                .when(!rows.is_empty(), |el| el.border_b_1().border_color(theme.table_border()))
+                                .when(rows.is_empty(), |el| el.rounded(px(5.)))
+                                .when(!rows.is_empty(), |el| {
+                                    el.rounded_t(px(5.))
+                                        .border_b_1()
+                                        .border_color(theme.table_border())
+                                })
                                 .flex()
                                 .children(header_cells),
                         )

@@ -703,6 +703,7 @@ impl Render for SettingsWindowView {
                         cx.notify();
                     });
                 }
+                crate::actions::sync_app_menus(locale, cx);
                 cx.notify();
             });
         });
@@ -971,6 +972,15 @@ impl Render for SettingsWindowView {
             }))
             .on_action(cx.listener(|this, _: &crate::actions::ResetZoom, _, cx| {
                 this.set_ui_zoom(Preferences::UI_ZOOM_DEFAULT, cx);
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::CloseActiveDoc, window, _cx| {
+                window.remove_window();
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _window, cx| {
                 if this.recording_shortcut.is_some() {

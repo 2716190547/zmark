@@ -182,6 +182,7 @@ pub struct WorkspaceView {
     pub drawer_closing: bool,
     drawer_close_task: Option<Task<()>>,
     pub settings_window: Option<WindowHandle<gpui_component::Root>>,
+    pub settings_view: Option<WeakEntity<crate::views::settings::SettingsWindowView>>,
     pub copied_code_hash: Option<(u64, std::time::Instant)>,
     pub last_scroll_origin: Option<(ScrollOrigin, std::time::Instant)>,
     pub lightbox: LightboxState,
@@ -390,6 +391,7 @@ impl WorkspaceView {
             drawer_closing: false,
             drawer_close_task: None,
             settings_window: None,
+            settings_view: None,
             copied_code_hash: None,
             last_scroll_origin: None,
             lightbox: LightboxState::new(),
@@ -2721,6 +2723,17 @@ impl WorkspaceView {
             || self.state.pending_remove_root.is_some()
     }
 
+    pub fn open_settings_tab(&mut self, tab: crate::state::SettingsTab, cx: &mut Context<Self>) {
+        self.state.settings_tab = tab;
+        if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
+            view.update(cx, |settings, cx| {
+                settings.current_tab = tab;
+                cx.notify();
+            });
+        }
+        self.open_settings_window(cx);
+    }
+
     pub fn open_settings_window(&mut self, cx: &mut Context<Self>) {
         if let Some(existing) = &self.settings_window {
             if existing
@@ -2740,7 +2753,8 @@ impl WorkspaceView {
         let current_tab = self.state.settings_tab;
 
         cx.defer(move |cx| {
-            let bounds = Bounds::centered(None, size(px(680.), px(640.)), cx);
+            let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
+            let mut settings_view_weak: Option<WeakEntity<SettingsWindowView>> = None;
             let handle = cx.open_window(
                 WindowOptions {
                     titlebar: crate::platform::auxiliary_titlebar_options(
@@ -2760,6 +2774,7 @@ impl WorkspaceView {
                     let view = cx.new(|cx| {
                         SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
                     });
+                    settings_view_weak = Some(view.downgrade());
                     let focus_handle = view.read(cx).focus_handle.clone();
                     window.focus(&focus_handle, cx);
                     cx.new(|cx| gpui_component::Root::new(view, window, cx))
@@ -2768,6 +2783,7 @@ impl WorkspaceView {
             if let Ok(h) = handle {
                 let _ = workspace.update(cx, |this, _cx| {
                     this.settings_window = Some(h);
+                    this.settings_view = settings_view_weak;
                 });
             }
         });
@@ -5109,6 +5125,41 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, _: &crate::actions::SourceNumberedList, window, cx| this.source_command(SourceCommand::NumberedList, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| this.source_command(SourceCommand::Indent, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| this.source_command(SourceCommand::Outdent, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::MenuCopy, window, cx| {
+                let preview = this.state.view_mode == ViewMode::Preview
+                    || (this.state.view_mode == ViewMode::Split && this.preview_focused);
+                if preview {
+                    this.copy_preview_selection(cx);
+                } else {
+                    this.source_command(SourceCommand::Copy, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::MenuSelectAll, window, cx| {
+                let preview = this.state.view_mode == ViewMode::Preview
+                    || (this.state.view_mode == ViewMode::Split && this.preview_focused);
+                if preview {
+                    let blocks = &this.state.doc().parsed.blocks;
+                    if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
+                        let end_offset = last_block.to_plain_text().chars().count();
+                        let start = crate::views::preview::PreviewCharPosition::new(0, 0);
+                        let end = crate::views::preview::PreviewCharPosition::new(last_ix, end_offset);
+                        this.preview_selection = Some(crate::views::preview::PreviewSelection::new(start, end));
+                        this.preview_focused = true;
+                        cx.notify();
+                    }
+                } else {
+                    this.source_command(SourceCommand::SelectAll, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::ToggleFullScreen, window, _cx| {
+                window.toggle_fullscreen();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.sidebar_busy { cx.stop_propagation(); return; }
                 if this.lightbox.is_open {
