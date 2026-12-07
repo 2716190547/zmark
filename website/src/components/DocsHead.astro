@@ -1,0 +1,69 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+---
+
+<Default {...Astro.props}><slot /></Default>
+
+<script is:inline>
+	if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		document.documentElement.classList.add('zm-docs-anim');
+	}
+</script>
+
+<script>
+	const initDocsMotion = () => {
+		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const targets = Array.from(
+			document.querySelectorAll('h1#_top, .sl-markdown-content > *, .pagination-links')
+		);
+
+		targets.forEach((el, idx) => {
+			el.classList.add('zm-doc-reveal');
+			const delay = Math.min(idx * 45, 220);
+			(el as HTMLElement).style.setProperty('--zm-delay', `${delay}ms`);
+		});
+
+		if (!reduced && 'IntersectionObserver' in window) {
+			const io = new IntersectionObserver(
+				(entries) => {
+					entries.forEach((entry) => {
+						if (entry.isIntersecting) {
+							entry.target.classList.add('is-in');
+						} else if (entry.boundingClientRect.top > window.innerHeight * 0.98) {
+							entry.target.classList.remove('is-in');
+						}
+					});
+				},
+				{ threshold: 0.04, rootMargin: '0px 0px 32px 0px' }
+			);
+			targets.forEach((el) => io.observe(el));
+		} else {
+			targets.forEach((el) => el.classList.add('is-in'));
+		}
+
+		if (!reduced && !window.matchMedia('(pointer: coarse)').matches) {
+			document.querySelectorAll('[data-docs-tilt]').forEach((wrap) => {
+				const inner = wrap.querySelector<HTMLElement>('.zm-dl-rec');
+				if (!inner) return;
+				wrap.addEventListener('pointermove', (e) => {
+					const ev = e as PointerEvent;
+					const r = wrap.getBoundingClientRect();
+					const nx = ((ev.clientX - r.left) / r.width - 0.5) * 2;
+					const ny = ((ev.clientY - r.top) / r.height - 0.5) * 2;
+					inner.style.setProperty('--dl-ry', `${(nx * 4.2).toFixed(2)}deg`);
+					inner.style.setProperty('--dl-rx', `${(-ny * 3.8).toFixed(2)}deg`);
+				});
+				wrap.addEventListener('pointerleave', () => {
+					inner.style.setProperty('--dl-ry', '0deg');
+					inner.style.setProperty('--dl-rx', '0deg');
+				});
+			});
+		}
+	};
+
+	if (document.readyState === 'loading') {
+		document.addEventListener('DOMContentLoaded', initDocsMotion, { once: true });
+	} else {
+		initDocsMotion();
+	}
+</script>

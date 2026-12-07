@@ -1,26 +1,27 @@
 ---
 title: 键盘快捷键
 description: 默认快捷键以及如何修改。
+tableOfContents: false
 ---
 
-在 **设置 → 快捷键** 修改：点击按键标签开始录制，`Backspace` 清除，`Esc` 取消。Windows 和 Linux 上用 `Ctrl` 代替 `Cmd`，用 `Alt` 代替 `Option`。
+在 **设置 → 快捷键** 修改：点击按键标签开始录制，<kbd>Backspace</kbd> 清除，<kbd>Esc</kbd> 取消。Windows 和 Linux 上用 <kbd>Ctrl</kbd> 代替 <kbd>Cmd</kbd>，用 <kbd>Alt</kbd> 代替 <kbd>Option</kbd>。
 
 | 操作 | macOS | Windows / Linux |
 | --- | --- | --- |
-| 打开文件 | `Cmd+O` | `Ctrl+O` |
-| 新建草稿 | `Cmd+N` | `Ctrl+N` |
-| 保存 | `Cmd+S` | `Ctrl+S` |
-| 关闭文档 | `Cmd+W` | `Ctrl+W` |
-| 导出 HTML | `Cmd+Shift+E` | `Ctrl+Shift+E` |
-| 源码 / 分栏 / 预览 | `Cmd+1` / `2` / `3` | `Ctrl+1` / `2` / `3` |
-| 切换侧边栏 | `Cmd+Shift+B` | `Ctrl+Shift+B` |
-| Files / Outline 切换 | `Cmd+Shift+O` | `Ctrl+Shift+O` |
-| 撤销侧边栏移除 | `Cmd+Option+Z` | `Ctrl+Alt+Z` |
-| 设置 | `Cmd+,` | `Ctrl+,` |
-| 查找 | `Cmd+F` | `Ctrl+F` |
-| 下一个 / 上一个匹配 | `Cmd+G` / `Cmd+Shift+G`（或 `F3` / `Shift+F3`） | `Ctrl+G` / `Ctrl+Shift+G`（或 `F3` / `Shift+F3`） |
-| 加粗 | `Cmd+B` | `Ctrl+B` |
-| 有序列表 | `Cmd+Shift+7` | `Ctrl+Shift+7` |
-| 退出多选、关闭查找或对话框 | `Esc` | `Esc` |
+| 打开文件 | <kbd>Cmd</kbd> + <kbd>O</kbd> | <kbd>Ctrl</kbd> + <kbd>O</kbd> |
+| 新建草稿 | <kbd>Cmd</kbd> + <kbd>N</kbd> | <kbd>Ctrl</kbd> + <kbd>N</kbd> |
+| 保存 | <kbd>Cmd</kbd> + <kbd>S</kbd> | <kbd>Ctrl</kbd> + <kbd>S</kbd> |
+| 关闭文档 | <kbd>Cmd</kbd> + <kbd>W</kbd> | <kbd>Ctrl</kbd> + <kbd>W</kbd> |
+| 导出 HTML | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> |
+| 源码 / 分栏 / 预览 | <kbd>Cmd</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> | <kbd>Ctrl</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> |
+| 切换侧边栏 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> |
+| Files / Outline 切换 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> |
+| 撤销侧边栏移除 | <kbd>Cmd</kbd> + <kbd>Option</kbd> + <kbd>Z</kbd> | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Z</kbd> |
+| 设置 | <kbd>Cmd</kbd> + <kbd>,</kbd> | <kbd>Ctrl</kbd> + <kbd>,</kbd> |
+| 查找 | <kbd>Cmd</kbd> + <kbd>F</kbd> | <kbd>Ctrl</kbd> + <kbd>F</kbd> |
+| 下一个 / 上一个匹配 | <kbd>Cmd</kbd> + <kbd>G</kbd> / <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>（<kbd>F3</kbd> / <kbd>Shift</kbd> + <kbd>F3</kbd>） | <kbd>Ctrl</kbd> + <kbd>G</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>（<kbd>F3</kbd> / <kbd>Shift</kbd> + <kbd>F3</kbd>） |
+| 加粗 | <kbd>Cmd</kbd> + <kbd>B</kbd> | <kbd>Ctrl</kbd> + <kbd>B</kbd> |
+| 有序列表 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>7</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>7</kbd> |
+| 退出多选、关闭查找或对话框 | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
-按 `Cmd` / `Ctrl` 加 `+`、`−`、`0` 缩放界面。
+按 <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> 加 <kbd>+</kbd>、<kbd>−</kbd>、<kbd>0</kbd> 缩放界面。

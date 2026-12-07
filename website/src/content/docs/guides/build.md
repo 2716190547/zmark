@@ -1,6 +1,7 @@
 ---
 title: Build from source
 description: Build and run ZMark with Cargo.
+tableOfContents: false
 ---
 
 `rust-toolchain.toml` pins Rust `1.100.0`, so `rustup` selects it automatically.

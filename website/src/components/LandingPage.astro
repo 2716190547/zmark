@@ -1,0 +1,485 @@
+---
+import { Image } from 'astro:assets';
+import logoImg from '../assets/logo.png';
+import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
+import WorkbenchDemo from './WorkbenchDemo.astro';
+import '../styles/landing.css';
+
+interface Props {
+	lang: 'en' | 'zh';
+}
+
+const { lang } = Astro.props;
+const zh = lang === 'zh';
+
+const rawBase = import.meta.env.BASE_URL || '/zmark/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+const prefix = zh ? `${base}zh-cn/` : base;
+const switchHref = zh ? base : `${base}zh-cn/`;
+const repoUrl = 'https://github.com/2716190547/zmark';
+const releasesUrl = `${repoUrl}/releases`;
+const giteeUrl = 'https://gitee.com/zeng_sc/zmark-releases/releases';
+
+const copy = zh
+	? {
+			htmlLang: 'zh-CN',
+			title: 'ZMark — 原生极速本地 Markdown 与 Mermaid 工作台',
+			description: '基于 Rust 与 GPUI 打造的原生 Markdown 编辑器、阅读工作台与本地 Mermaid 图表工作室。没有 Electron，没有云端绑定。',
+			navDownload: '下载',
+			navGuides: '使用指南',
+			navShortcuts: '快捷键',
+			navOtherLang: 'English',
+			toggleTheme: '切换浅色或深色主题',
+			heroTitle: '为本地 Markdown 而生的原生极速工作台',
+			heroSub: '基于 Rust 与 GPUI 构建。毫秒启动、按语法块对齐的分栏滚动、本机矢量 Mermaid 图表与高清灯箱——没有 Electron，没有云端绑定。',
+			heroPrimary: '下载 ZMark',
+			heroSecondary: '快速上手',
+			heroMeta: 'macOS (Apple Silicon) · Windows x64 · Linux x64 · MIT / Apache-2.0',
+			giteeLabel: 'Gitee 国内镜像',
+			bands: [
+				{
+					title: '源码、分栏、预览，按语法块精确对齐',
+					body: '在源码编辑、左右分屏与纯净阅读之间一键切换。分屏模式下双侧按 Markdown 语法块坐标平滑同步滚动，长篇技术文档也能指哪看哪。',
+					points: [
+						'拖入 .md 文件、文件夹或本地图片即可打开，支持失焦与定时自动保存',
+						'基于 pulldown-cmark SIMD 解析与 syntect 多语言高亮',
+						'可单独切换正文与代码字体、字号、行高与阅读栏宽',
+					],
+				},
+				{
+					title: '本机渲染 Mermaid 图表与高清矢量灯箱',
+					body: '无需外接浏览器内核，由 rusty-mermaid 在本机直接生成矢量 SVG，自动处理中文与 UTF-8 长标签换行。点击任意图表或本地图片，即可进入支持缩放与拖拽的高清灯箱。',
+					points: [
+						'支持切换「Mermaid 默认配色」或自动跟随当前工作区调色板',
+						'本地解码 PNG / JPEG / GIF / WebP / SVG，绝不静默请求远程图片',
+						'macOS 大图采用原生 ImageIO 缩略解码，切走文档及时释放纹理内存',
+					],
+				},
+				{
+					title: '文件始终留在你的磁盘上',
+					body: '一个侧栏同时管理多个工作区文件夹、外部单文件与未保存草稿。按文件名模糊过滤、秒切文档大纲，批量移除支持 5 秒内撤销，零云端账号绑定。',
+					points: [
+						'7 套精选调色板与浅/深色独立的 19 项颜色自定义编辑器',
+						'17 项快捷键可点击重录，支持导出排版完整的独立 HTML',
+						'完整支持简体中文、繁體中文、English、日本語等 10 种界面语言',
+					],
+				},
+			],
+			specs: [
+				{ label: '桌面引擎', val: 'Rust + GPUI', desc: 'GPU 硬件加速绘制，无 Chromium 与 Node 运行时开销' },
+				{ label: '支持平台', val: 'macOS · Win · Linux', desc: 'Apple Silicon 原生包、Windows Setup 与 Linux deb/tar.gz' },
+				{ label: '外观定制', val: '7 套主题 · 19 色槽', desc: '浅色/深色独立配色、自定义字体与可拖动的阅读栏宽' },
+				{ label: '开源离线', val: 'MIT / Apache-2.0', desc: '10 种界面语言，全本地存储与离线 HTML 导出' },
+			],
+			ctaTitle: '把写作与阅读交还给本地',
+			ctaSub: '几秒钟完成安装，打开任意文件夹即可开始使用。',
+			footerCopy: 'MIT 或 Apache-2.0 双许可证开源',
+		}
+	: {
+			htmlLang: 'en',
+			title: 'ZMark — Native, local-first Markdown & Mermaid workspace',
+			description: 'A fast, native Markdown editor, reader, and Mermaid diagram studio built with Rust and GPUI. No Electron, no cloud lock-in.',
+			navDownload: 'Download',
+			navGuides: 'Guides',
+			navShortcuts: 'Shortcuts',
+			navOtherLang: '简体中文',
+			toggleTheme: 'Toggle light or dark theme',
+			heroTitle: 'A fast, native home for local Markdown.',
+			heroSub: 'Built with Rust and GPUI. Instant startup, block-aligned split scrolling, on-device Mermaid SVG diagrams, and a HiDPI lightbox — without Electron or cloud accounts.',
+			heroPrimary: 'Download ZMark',
+			heroSecondary: 'Get started',
+			heroMeta: 'macOS (Apple Silicon) · Windows x64 · Linux x64 · MIT / Apache-2.0',
+			giteeLabel: '',
+			bands: [
+				{
+					title: 'Source, Split, Preview — synchronized by block',
+					body: 'Switch between source editing, side-by-side split view, and clean reading mode in one keystroke. Split mode aligns editor and preview by Markdown block coordinates so long technical docs stay locked together.',
+					points: [
+						'Drag in .md files, folders, or local images; auto-saves on idle and blur',
+						'Powered by SIMD pulldown-cmark parsing and syntect syntax highlighting',
+						'Independent UI, body, and monospace font selection with resizable reading width',
+					],
+				},
+				{
+					title: 'On-device Mermaid diagrams & HiDPI lightbox',
+					body: 'No headless browser required. rusty-mermaid renders flowcharts locally to crisp SVG with full UTF-8 and CJK wrapping. Click any diagram or local image to inspect and pan in the HiDPI lightbox.',
+					points: [
+						'Choose Mermaid native colors or follow your active workspace palette',
+						'Decodes local PNG, JPEG, GIF, WebP, and SVG with zero remote HTTP image fetches',
+						'Hardware-conscious texture budgets release off-screen media automatically',
+					],
+				},
+				{
+					title: 'Your files never leave your disk',
+					body: 'Manage multiple folder roots, external single files, and unsaved drafts in one quiet sidebar. Filter files live, jump to any heading outline, undo removals within 5 seconds, and export standalone HTML anytime.',
+					points: [
+						'7 curated themes plus a 19-slot custom color editor for light and dark modes',
+						'17 rebindable shortcuts and clean standalone HTML export',
+						'Full UI and welcome documentation in 10 languages',
+					],
+				},
+			],
+			specs: [
+				{ label: 'Engine', val: 'Rust + GPUI', desc: 'GPU-accelerated native windowing without Chromium overhead' },
+				{ label: 'Platforms', val: 'macOS · Win · Linux', desc: 'Apple Silicon native bundle, Windows Setup, and Linux deb/tar.gz' },
+				{ label: 'Personalization', val: '7 themes · 19 slots', desc: 'Separate light/dark overrides, system fonts, and draggable reading width' },
+				{ label: 'Open & Offline', val: 'MIT / Apache-2.0', desc: '10 UI languages, local-only storage, and offline HTML export' },
+			],
+			ctaTitle: 'Write and read at native speed',
+			ctaSub: 'Install in seconds and open any local folder to get started.',
+			footerCopy: 'Dual-licensed under MIT or Apache-2.0',
+		};
+---
+
+<!doctype html>
+<html lang={copy.htmlLang}>
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{copy.title}</title>
+		<meta name="description" content={copy.description} />
+		<link rel="icon" type="image/png" href={`${base}favicon.png`} />
+		<script is:inline>
+			(() => {
+				const stored = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
+				const theme = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+				document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+				if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+					document.documentElement.classList.add('zm-anim-ready');
+				}
+			})();
+		</script>
+	</head>
+	<body>
+		<div class="zm-nav-wrap">
+			<header class="zm-container zm-nav">
+				<a class="zm-brand" href={prefix}>
+					<Image src={logoImg} alt="ZMark" width={28} height={28} />
+					<span>ZMark</span>
+				</a>
+
+				<nav class="zm-nav-links" aria-label="Main">
+					<a href={`${prefix}download/`}>{copy.navDownload}</a>
+					<a href={`${prefix}guides/getting-started/`}>{copy.navGuides}</a>
+					<a href={`${prefix}guides/shortcuts/`}>{copy.navShortcuts}</a>
+				</nav>
+
+				<div class="zm-nav-tools">
+					<a class="zm-icon-btn" href={repoUrl} aria-label="GitHub" title="GitHub">
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+							<path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.287-.6-1.175-1.025-1.412-.35-.188-.85-.65-.013-.663.788-.012 1.35.725 1.538 1.025.9 1.512 2.337 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.687-.1-.25-.45-1.275.1-2.65 0 0 .837-.263 2.75 1.025a9.28 9.28 0 0 1 5 0c1.912-1.3 2.75-1.025 2.75-1.025.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z" />
+						</svg>
+					</a>
+					<button type="button" class="zm-icon-btn" id="zm-theme-toggle" aria-label={copy.toggleTheme} title={copy.toggleTheme}>
+						<svg class="zm-theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+							<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+						</svg>
+						<svg class="zm-theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+							<circle cx="12" cy="12" r="4" />
+							<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
+						</svg>
+					</button>
+					<a class="zm-lang-link" href={switchHref}>{copy.navOtherLang}</a>
+				</div>
+			</header>
+		</div>
+
+		<main class="zm-container">
+			<section class="zm-hero">
+				<div class="zm-hero-head">
+					<h1 class="zm-hero-title">{copy.heroTitle}</h1>
+					<p class="zm-hero-sub">{copy.heroSub}</p>
+					<div class="zm-hero-actions">
+						<a class="zm-btn-primary" id="zm-hero-dl" href={`${prefix}download/`}>
+							<span>{copy.heroPrimary}</span>
+						</a>
+						<a class="zm-btn-secondary" href={`${prefix}guides/getting-started/`}>
+							<span>{copy.heroSecondary}</span>
+						</a>
+					</div>
+					<p class="zm-hero-meta">
+						<span id="zm-hero-ver" hidden></span>
+						<span>{copy.heroMeta}</span>
+						{zh && <a href={giteeUrl} target="_blank" rel="noopener noreferrer">{copy.giteeLabel}</a>}
+					</p>
+				</div>
+
+				<WorkbenchDemo lang={lang} />
+			</section>
+
+			<section class="zm-bands">
+				<!-- Band 1 -->
+				<div class="zm-band">
+					<div class="zm-band-copy" data-reveal="up">
+						<h2>{copy.bands[0].title}</h2>
+						<p>{copy.bands[0].body}</p>
+						<ul class="zm-band-points">
+							{copy.bands[0].points.map((pt) => <li>{pt}</li>)}
+						</ul>
+					</div>
+					<div class="zm-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
+						<div class="zm-band-art-bg">
+							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="zm-band-card-3d">
+							<div class="zm-vis-modes">
+								<span>{zh ? '按语法块同步滚动' : 'Block-aligned scroll sync'}</span>
+								<div class="zm-vis-pills">
+									<span>{zh ? '源码' : 'Source'}</span>
+									<span class="is-on">{zh ? '分栏' : 'Split'}</span>
+									<span>{zh ? '预览' : 'Preview'}</span>
+								</div>
+							</div>
+							<div class="zm-vis-split">
+								<div class="zm-vis-col zm-vis-col-mono">
+									<div>## {zh ? '核心能力' : 'Core Flow'}</div>
+									<div class="zm-vis-anchor">{zh ? '> 锚点 #2 · 对齐中' : '> Anchor #2 · Locked'}</div>
+									<div>- [x] {zh ? '同步滚动' : 'Scroll sync'}</div>
+								</div>
+								<div class="zm-vis-col">
+									<strong style="display:block;margin-bottom:0.35rem;">{zh ? '核心能力' : 'Core Flow'}</strong>
+									<div class="zm-vis-anchor">{zh ? '锚点 #2 · 渲染位置' : 'Anchor #2 · Preview'}</div>
+									<div style="color:var(--zm-muted);font-size:0.8rem;">✓ {zh ? '同步滚动' : 'Scroll sync'}</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<!-- Band 2 -->
+				<div class="zm-band zm-band-reverse">
+					<div class="zm-band-copy" data-reveal="up">
+						<h2>{copy.bands[1].title}</h2>
+						<p>{copy.bands[1].body}</p>
+						<ul class="zm-band-points">
+							{copy.bands[1].points.map((pt) => <li>{pt}</li>)}
+						</ul>
+					</div>
+					<div class="zm-band-visual" data-flip-3d="right" data-draw-svg data-tilt-card aria-hidden="true">
+						<div class="zm-band-art-bg">
+							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="zm-band-card-3d">
+							<div class="zm-vis-lightbox">
+								<div class="zm-vis-lb-bar">
+									<span>{zh ? '矢量灯箱 · HiDPI 栅格化' : 'HiDPI Lightbox · SVG Raster'}</span>
+									<div class="zm-vis-lb-tools">
+										<span>−</span><span>150%</span><span>+</span>
+									</div>
+								</div>
+								<svg viewBox="0 0 360 92" style="width:100%;height:auto;display:block;">
+									<g fill="none" stroke="var(--zm-muted)" stroke-width="1.5">
+										<line class="zm-draw-line" x1="92" y1="46" x2="132" y2="46" />
+										<line class="zm-draw-line" x1="226" y1="46" x2="264" y2="46" />
+									</g>
+									<g stroke="var(--zm-accent)" fill="var(--zm-code-bg)" stroke-width="1.4">
+										<rect x="12" y="28" width="80" height="36" rx="4" />
+										<rect x="134" y="28" width="92" height="36" rx="4" />
+										<rect x="266" y="28" width="82" height="36" rx="4" />
+									</g>
+									<g fill="var(--zm-text)" font-size="11.5" text-anchor="middle" font-weight="500">
+										<text x="52" y="50">Markdown</text>
+										<text x="180" y="50">rusty-mermaid</text>
+										<text x="307" y="50">{zh ? '矢量 SVG' : 'Native SVG'}</text>
+									</g>
+								</svg>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<!-- Band 3 -->
+				<div class="zm-band">
+					<div class="zm-band-copy" data-reveal="up">
+						<h2>{copy.bands[2].title}</h2>
+						<p>{copy.bands[2].body}</p>
+						<ul class="zm-band-points">
+							{copy.bands[2].points.map((pt) => <li>{pt}</li>)}
+						</ul>
+					</div>
+					<div class="zm-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
+						<div class="zm-band-art-bg">
+							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+						</div>
+						<div class="zm-band-card-3d">
+							<div class="zm-vis-tree">
+								<div class="zm-vis-panel">
+									<div class="zm-vis-panel-head">{zh ? '文件夹与草稿' : 'Files & Drafts'}</div>
+									<div class="zm-vis-item">README.zh-CN.md</div>
+									<div class="zm-vis-item is-active">{zh ? '项目架构说明.md' : 'architecture-notes.md'}</div>
+									<div class="zm-vis-item">{zh ? '未保存草稿.md' : 'Untitled draft'}</div>
+								</div>
+								<div class="zm-vis-panel">
+									<div class="zm-vis-panel-head">{zh ? '文档大纲 (Outline)' : 'Document Outline'}</div>
+									<div class="zm-vis-item">H1 {zh ? '项目架构说明' : 'Architecture'}</div>
+									<div class="zm-vis-item is-active">H2 {zh ? '分屏对齐与检查清单' : 'Split & Checklist'}</div>
+									<div class="zm-vis-item">H2 {zh ? '导出独立 HTML' : 'Export HTML'}</div>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section class="zm-specs" aria-label="Specifications">
+				<div class="zm-spec-grid">
+					{copy.specs.map((item, idx) => (
+						<div class="zm-spec-cell" data-reveal="up" style={`--reveal-delay:${idx * 70}ms;`}>
+							<p class="zm-spec-label">{item.label}</p>
+							<p class="zm-spec-val">{item.val}</p>
+							<p class="zm-spec-desc">{item.desc}</p>
+						</div>
+					))}
+				</div>
+			</section>
+
+			<section class="zm-bottom-cta" data-reveal="up">
+				<div>
+					<h2>{copy.ctaTitle}</h2>
+					<p>{copy.ctaSub}</p>
+				</div>
+				<div class="zm-hero-actions" style="margin-top:0;">
+					<a class="zm-btn-primary" href={`${prefix}download/`}>{copy.heroPrimary}</a>
+					<a class="zm-btn-secondary" href={`${prefix}guides/build/`}>
+						{zh ? '从源码构建' : 'Build from source'}
+					</a>
+				</div>
+			</section>
+		</main>
+
+		<footer class="zm-footer">
+			<div class="zm-container zm-footer-inner">
+				<span>ZMark · {copy.footerCopy}</span>
+				<div class="zm-footer-links">
+					<a href={`${prefix}download/`}>{copy.navDownload}</a>
+					<a href={`${prefix}guides/getting-started/`}>{copy.navGuides}</a>
+					<a href={`${prefix}guides/shortcuts/`}>{copy.navShortcuts}</a>
+					<a href={releasesUrl} target="_blank" rel="noopener noreferrer">Releases</a>
+					<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
+				</div>
+			</div>
+		</footer>
+
+		<script define:vars={{ zh }}>
+			const toggleBtn = document.getElementById('zm-theme-toggle');
+			toggleBtn?.addEventListener('click', () => {
+				const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+				const next = current === 'dark' ? 'light' : 'dark';
+				document.documentElement.dataset.theme = next;
+				try {
+					localStorage.setItem('starlight-theme', next);
+				} catch {}
+			});
+
+			const ua = navigator.userAgent || '';
+			const plat = navigator.platform || '';
+			const heroDl = document.getElementById('zm-hero-dl');
+			let osLabel = zh ? '下载 macOS 版' : 'Download for macOS';
+			if (/Win/i.test(plat) || /Windows/i.test(ua)) {
+				osLabel = zh ? '下载 Windows 版' : 'Download for Windows';
+			} else if (/Linux/i.test(plat) && !/Android/i.test(ua)) {
+				osLabel = zh ? '下载 Linux 版' : 'Download for Linux';
+			}
+			if (heroDl) {
+				const span = heroDl.querySelector('span');
+				if (span) span.textContent = osLabel;
+			}
+
+			fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
+				.then((r) => (r.ok ? r.json() : Promise.reject()))
+				.then((rel) => {
+					const verEl = document.getElementById('zm-hero-ver');
+					if (verEl && rel.tag_name) {
+						verEl.textContent = `${rel.tag_name} ·`;
+						verEl.hidden = false;
+					}
+				})
+				.catch(() => {});
+
+			// Reversible scroll-triggered reveals & continuous 3D card flip
+			const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+			const revealTargets = document.querySelectorAll('[data-reveal]');
+			if (!reducedMotion && 'IntersectionObserver' in window) {
+				const io = new IntersectionObserver(
+					(entries) => {
+						entries.forEach((entry) => {
+							if (entry.isIntersecting) {
+								entry.target.classList.add('is-visible');
+							} else if (entry.boundingClientRect.top > window.innerHeight * 0.98) {
+								entry.target.classList.remove('is-visible');
+							}
+						});
+					},
+					{ threshold: 0.1, rootMargin: '0px 0px 36px 0px' }
+				);
+				revealTargets.forEach((el) => io.observe(el));
+			} else {
+				revealTargets.forEach((el) => el.classList.add('is-visible'));
+			}
+
+			// Continuous reversible 3D scroll flip for feature showcase cards
+			const flipWraps = Array.from(document.querySelectorAll('[data-flip-3d]'));
+			if (!reducedMotion && flipWraps.length) {
+				const updateFlips = () => {
+					const vh = window.innerHeight || 900;
+					flipWraps.forEach((wrap) => {
+						const card = wrap.querySelector('.zm-band-card-3d');
+						if (!card) return;
+						const rect = wrap.getBoundingClientRect();
+						const startY = vh * 0.96;
+						const endY = vh * 0.44;
+						const raw = Math.max(0, Math.min(1, (startY - rect.top) / (startY - endY)));
+						const eased = 1 - Math.pow(1 - raw, 3);
+						const dir = wrap.getAttribute('data-flip-3d') === 'right' ? -1 : 1;
+
+						const rx = (1 - eased) * 26;
+						const ry = (1 - eased) * (9 * dir);
+						const ty = (1 - eased) * 44;
+						const sc = 0.9 + eased * 0.1;
+						const op = 0.25 + eased * 0.75;
+
+						card.style.setProperty('--scroll-rx', `${rx.toFixed(2)}deg`);
+						card.style.setProperty('--scroll-ry', `${ry.toFixed(2)}deg`);
+						card.style.setProperty('--scroll-ty', `${ty.toFixed(1)}px`);
+						card.style.setProperty('--scroll-sc', sc.toFixed(4));
+						card.style.setProperty('--scroll-op', op.toFixed(3));
+
+						if (wrap.hasAttribute('data-draw-svg')) {
+							wrap.classList.toggle('is-visible', raw > 0.55);
+						}
+					});
+				};
+				let flipRaf = 0;
+				const scheduleFlips = () => {
+					if (!flipRaf) {
+						flipRaf = requestAnimationFrame(() => {
+							flipRaf = 0;
+							updateFlips();
+						});
+					}
+				};
+				updateFlips();
+				window.addEventListener('scroll', scheduleFlips, { passive: true });
+				window.addEventListener('resize', scheduleFlips, { passive: true });
+			}
+
+			if (!reducedMotion && !window.matchMedia('(pointer: coarse)').matches) {
+				document.querySelectorAll('[data-tilt-card]').forEach((wrap) => {
+					const inner = wrap.querySelector('.zm-band-card-3d');
+					if (!inner) return;
+					wrap.addEventListener('pointermove', (e) => {
+						const r = wrap.getBoundingClientRect();
+						const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+						const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+						inner.style.setProperty('--card-ry', `${(nx * 5.2).toFixed(2)}deg`);
+						inner.style.setProperty('--card-rx', `${(-ny * 4.5).toFixed(2)}deg`);
+					});
+					wrap.addEventListener('pointerleave', () => {
+						inner.style.setProperty('--card-ry', '0deg');
+						inner.style.setProperty('--card-rx', '0deg');
+					});
+				});
+			}
+		</script>
+	</body>
+</html>
