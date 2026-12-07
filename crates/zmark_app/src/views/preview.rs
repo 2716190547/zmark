@@ -709,7 +709,8 @@ fn render_block_element(
                 intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
             });
 
-            el = el.child(render_styled_inlines(content, theme, font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion));
+            let (inlines_el, text_layout) = render_styled_inlines(content, theme, font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+            el = el.child(inlines_el);
 
             with_text_probe(
                 el,
@@ -727,6 +728,7 @@ fn render_block_element(
                     fence_open_line: None,
                     links: content.link_char_ranges(),
                 },
+                text_layout,
                 regions,
             )
             .into_any_element()
@@ -738,13 +740,14 @@ fn render_block_element(
                 intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
             });
 
+            let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
             let el = div()
                 .w_full()
                 .min_w(ui_rem(0.))
                 .text_size(ui_rem(base_font_size))
                 .line_height(relative(crate::platform::preview_line_height()))
                 .text_color(theme.text_primary)
-                .child(render_styled_inlines(content, theme, base_font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion));
+                .child(inlines_el);
 
             with_text_probe(
                 el,
@@ -762,6 +765,7 @@ fn render_block_element(
                     fence_open_line: None,
                     links: content.link_char_ranges(),
                 },
+                text_layout,
                 regions,
             )
             .into_any_element()
@@ -888,6 +892,7 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
+                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
                 header_cells.push(
                     with_text_probe(
                         table_cell_box(div(), min_w, weight)
@@ -895,7 +900,7 @@ fn render_block_element(
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(ui_rem(base_font_size * 0.95))
                             .text_color(theme.text_primary)
-                            .child(render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
+                            .child(inlines_el),
                         TextRegionInfo {
                             block_ix,
                             text: text.clone(),
@@ -910,6 +915,7 @@ fn render_block_element(
                             fence_open_line: None,
                             links: h.link_char_ranges(),
                         },
+                        text_layout,
                         regions.clone(),
                     )
                 );
@@ -928,13 +934,14 @@ fn render_block_element(
                     let cell_start = cur_offset;
                     let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
+                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
                     cells.push(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
                                 .p_3()
                                 .text_size(ui_rem(base_font_size * 0.95))
                                 .text_color(theme.text_primary)
-                                .child(render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
+                                .child(inlines_el),
                             TextRegionInfo {
                                 block_ix,
                                 text: text.clone(),
@@ -949,6 +956,7 @@ fn render_block_element(
                                 fence_open_line: None,
                                 links: cell.link_char_ranges(),
                             },
+                            text_layout,
                             regions.clone(),
                         )
                     );
@@ -1018,12 +1026,14 @@ fn render_styled_inlines(
     on_image_recovery: Option<&OnImageRecoveryCallback>,
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
     reduce_motion: bool,
-) -> AnyElement {
+) -> (AnyElement, Option<TextLayout>) {
     if !group.0.iter().any(|item| matches!(item, InlineItem::Image { .. })) {
-        return render_styled_text_only(group, theme, font_size, selected_char_range).into_any_element();
+        let styled = render_styled_text_only(group, theme, font_size, selected_char_range);
+        let layout = styled.layout().clone();
+        return (styled.into_any_element(), Some(layout));
     }
     let mut offset = 0;
-    div().w_full().min_w(ui_rem(0.)).flex().flex_col().gap_2()
+    let el = div().w_full().min_w(ui_rem(0.)).flex().flex_col().gap_2()
         .children(group.0.iter().map(|item| {
             let single = InlineGroup(vec![item.clone()]);
             let len = single.plain_text().chars().count();
@@ -1134,7 +1144,8 @@ fn render_styled_inlines(
                 }
                 _ => render_styled_text_only(&single, theme, font_size, local_selection).into_any_element(),
             }
-        })).into_any_element()
+        })).into_any_element();
+    (el, None)
 }
 
 pub fn render_styled_text_only(
@@ -1841,6 +1852,7 @@ fn render_list_element(
             if ci == 0 {
                 if let zmark_core::ast::BlockElement::Paragraph(content) = child {
                     let content_text = content.plain_text();
+                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
                     first_child_el = Some(
                         with_text_probe(
                             div()
@@ -1849,7 +1861,7 @@ fn render_list_element(
                                 .text_size(ui_rem(base_font_size))
                                 .line_height(relative(crate::platform::preview_list_line_height()))
                                 .text_color(theme.text_primary)
-                                .child(render_styled_inlines(content, theme, base_font_size, child_range, images, on_image_recovery, on_open_lightbox, reduce_motion)),
+                                .child(inlines_el),
                             TextRegionInfo {
                                 block_ix,
                                 text: content_text,
@@ -1864,6 +1876,7 @@ fn render_list_element(
                                 fence_open_line: None,
                                 links: content.link_char_ranges(),
                             },
+                            text_layout,
                             regions.clone(),
                         )
                         .into_any_element(),
@@ -2090,6 +2103,7 @@ fn render_code_block(
     } else {
         StyledText::new(code_text).with_highlights(highlights)
     };
+    let text_layout = Some(styled_text.layout().clone());
 
     let code_font_size = base_font_size;
     // Short fence language shown in the block's lower-right corner, e.g. "rust".
@@ -2130,6 +2144,7 @@ fn render_code_block(
             fence_open_line: occurrence.map(|b| b.fence_open_line),
             links: Vec::new(),
         },
+        text_layout,
         regions,
     );
 
