@@ -628,7 +628,7 @@ fn normalize_label_syntax(line: &str, preserve_classes: bool) -> String {
         }
 
         if c == '"' {
-            if !escaped {
+            if !is_escaped {
                 in_quotes = !in_quotes;
             }
             out.push(c);

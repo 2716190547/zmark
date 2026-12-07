@@ -396,3 +396,34 @@ fn invalid_direction_keyword() {
     let result = parse("graph XY\n    A --> B");
     assert!(result.is_err(), "invalid direction 'XY' must fail");
 }
+
+#[test]
+fn parse_parallelograms_and_trapezoids_with_quotes_and_br() {
+    let d = parse(
+        r#"flowchart TD
+    A[/"Input<br/>path/to/file"/] --> B[\"Alt"\]
+    C[/"Trapezoid"\] --> D[\"Inv Trap"/]
+    E[/api/users] --> F"#,
+    )
+    .unwrap();
+
+    let a = d.vertex("A").unwrap();
+    assert_eq!(a.shape, Shape::Parallelogram);
+    assert_eq!(a.label, "Input<br/>path/to/file");
+
+    let b = d.vertex("B").unwrap();
+    assert_eq!(b.shape, Shape::ParallelogramAlt);
+    assert_eq!(b.label, "Alt");
+
+    let c = d.vertex("C").unwrap();
+    assert_eq!(c.shape, Shape::Trapezoid);
+    assert_eq!(c.label, "Trapezoid");
+
+    let e_node = d.vertex("E").unwrap();
+    assert_eq!(e_node.shape, Shape::Rect);
+    assert_eq!(e_node.label, "/api/users");
+
+    let d_node = d.vertex("D").unwrap();
+    assert_eq!(d_node.shape, Shape::TrapezoidAlt);
+    assert_eq!(d_node.label, "Inv Trap");
+}

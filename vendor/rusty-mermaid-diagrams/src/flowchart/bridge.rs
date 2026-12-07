@@ -433,6 +433,7 @@ fn build_flow_graph<'a>(
                 // intersection calculation uses the full visual boundary.
                 (text_w + 16.0, text_h)
             }
+            Shape::Parallelogram | Shape::ParallelogramAlt => (text_w + text_h * 0.5, text_h),
             _ => (text_w, text_h),
         };
 

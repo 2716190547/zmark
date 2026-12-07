@@ -1,7 +1,7 @@
 use rusty_mermaid_core::{Direction, Shape};
 use winnow::combinator::{alt, opt};
 use winnow::prelude::*;
-use winnow::token::{any, take_while};
+use winnow::token::take_while;
 
 use crate::common::error::{ParseError, ParseErrorKind};
 use crate::common::styling::{class_apply_body, class_def_body, style_properties, style_stmt_body};
@@ -287,16 +287,26 @@ fn parse_node_shape(input: &mut &str) -> ModalResult<(Shape, String)> {
                 let label = text_until(']', input)?;
                 "]]".parse_next(input)?;
                 Ok((Shape::Subroutine, label.to_string()))
-            } else if input.starts_with('/') {
-                // Trapezoid [/text\] or lean right [/text/]
-                *input = &input[input.chars().next().map_or(0, char::len_utf8)..];
-                let label = text_until_trap(input)?;
-                Ok((Shape::Trapezoid, label))
-            } else if input.starts_with('\\') {
-                // Inv trapezoid [\text/] or lean left [\text\]
-                *input = &input[input.chars().next().map_or(0, char::len_utf8)..];
-                let label = text_until_trap(input)?;
-                Ok((Shape::TrapezoidAlt, label))
+            } else if input.starts_with('/') || input.starts_with('\\') {
+                // Parallelogram [/text/] or [\text\], trapezoid [/text\] or [\text/],
+                // falling back to regular rect if the label just starts with '/' or '\'.
+                let checkpoint = *input;
+                let opener = input.chars().next().unwrap();
+                *input = &input[opener.len_utf8()..];
+                if let Ok((label, closing)) = text_until_trap(input) {
+                    let shape = match (opener, closing) {
+                        ('/', '/') => Shape::Parallelogram,
+                        ('/', '\\') => Shape::Trapezoid,
+                        ('\\', '\\') => Shape::ParallelogramAlt,
+                        _ => Shape::TrapezoidAlt,
+                    };
+                    Ok((shape, label))
+                } else {
+                    *input = checkpoint;
+                    let label = text_until(']', input)?;
+                    ']'.parse_next(input)?;
+                    Ok((Shape::Rect, label.to_string()))
+                }
             } else {
                 // Regular rect [text] or quoted ["text"]
                 let label = if input.starts_with('"') {
@@ -367,13 +377,48 @@ fn parse_node_shape(input: &mut &str) -> ModalResult<(Shape, String)> {
     }
 }
 
-/// Parse trapezoid label text until `\]` or `/]`.
-fn text_until_trap(input: &mut &str) -> ModalResult<String> {
-    let content = take_while(0.., |c: char| c != '\\' && c != '/' && c != ']').parse_next(input)?;
-    // Consume closing: `\]` or `/]`
-    any.parse_next(input)?; // `\` or `/`
-    ']'.parse_next(input)?;
-    Ok(content.to_string())
+/// Parse parallelogram/trapezoid label text until `/]` or `\]`, handling
+/// quoted content and internal `/` or `\` (such as `<br/>` or paths).
+/// Returns `(label, closing_slash)`.
+fn text_until_trap(input: &mut &str) -> ModalResult<(String, char)> {
+    let mut depth = 0usize;
+    let mut in_quotes = false;
+    let start = *input;
+
+    loop {
+        let Some(c) = input.chars().next() else {
+            return Err(winnow::error::ErrMode::Backtrack(
+                winnow::error::ContextError::new(),
+            ));
+        };
+        if c == '"' {
+            in_quotes = !in_quotes;
+            *input = &input[c.len_utf8()..];
+        } else if in_quotes {
+            *input = &input[c.len_utf8()..];
+        } else if depth == 0 && (input.starts_with("/]") || input.starts_with("\\]")) {
+            let consumed = &start[..start.len() - input.len()];
+            let closing = c;
+            *input = &input[2..];
+            let unquoted = consumed
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .filter(|inner| !inner.contains('"'))
+                .unwrap_or(consumed);
+            return Ok((unquoted.to_string(), closing));
+        } else if (c == ']' && depth == 0) || c == '\n' || c == '\r' {
+            return Err(winnow::error::ErrMode::Backtrack(
+                winnow::error::ContextError::new(),
+            ));
+        } else {
+            if c == '[' || c == '(' || c == '{' {
+                depth += 1;
+            } else if (c == ']' || c == ')' || c == '}') && depth > 0 {
+                depth -= 1;
+            }
+            *input = &input[c.len_utf8()..];
+        }
+    }
 }
 
 /// Parse an edge operator and optional label.

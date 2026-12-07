@@ -304,3 +304,43 @@ fn non_ascii_flowchart_node_ids_render_to_svg() {
         assert!(svg.contains(node), "missing node in SVG: {node}");
     }
 }
+
+#[test]
+fn parallelogram_with_quoted_br_and_classes_renders_to_svg() {
+    let diagram = r#"flowchart TD
+    START["处理 collect Step"]
+    FILL["尝试从聚焦对象补充目标 Slot"]
+    READ["从活动任务中读取目标 Slot"]
+    EMPTY{"Slot 是否为空"}
+    ASK["ResponseRenderer 渲染询问消息"]
+    VALIDATION{"是否配置 validation"}
+    EVALUATE["ConditionEvaluator 计算校验条件"]
+    VALID{"校验是否通过"}
+    REMOVE["删除无效 Slot"]
+    FAILURE["ResponseRenderer 渲染失败提示"]
+    ADVANCE["_advance() 进入下一个 Step"]
+    WAIT[/"返回本轮消息<br/>保持当前 step_id"/]
+    CONTINUE[/"继续主循环"/]
+
+    START --> FILL --> READ --> EMPTY
+    EMPTY -->|"是"| ASK --> WAIT
+    EMPTY -->|"否"| VALIDATION
+    VALIDATION -->|"否"| ADVANCE --> CONTINUE
+    VALIDATION -->|"是"| EVALUATE --> VALID
+    VALID -->|"是"| ADVANCE
+    VALID -->|"否"| REMOVE --> FAILURE --> WAIT
+
+    classDef process fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef decision fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class START,FILL,READ,ASK,EVALUATE,REMOVE,FAILURE,ADVANCE process
+    class EMPTY,VALIDATION,VALID decision
+    class WAIT,CONTINUE result
+"#;
+    let svg = render_to_svg(diagram).expect("parallelogram with <br/> should render");
+    assert!(svg.contains("<svg") && svg.contains("</svg>"));
+    assert!(svg.contains("返回本轮消息"));
+    assert!(svg.contains("保持当前 step_id"));
+    assert!(svg.contains("继续主循环"));
+    assert!(!svg.contains("\"继续主循环\""));
+}

@@ -3796,6 +3796,15 @@ impl WorkspaceView {
         } else {
             px(crate::platform::TRAILING_WINDOW_CONTROL_INSET)
         };
+        // Leading header padding (e.g. centered reading-column title offset) has no
+        // flex child, so Windows WM_NCHITTEST treats it as client area unless covered
+        // by an explicit WindowControlArea::Drag element. Keep 3px clear of the
+        // sidebar resize handle when the drawer is open, and never cover macOS's
+        // native traffic lights when the drawer is collapsed.
+        let leading_drag_x = if drawer_open { ui_px(3., window) } else { px(0.) };
+        let leading_drag_w = (header_pl - leading_drag_x).max(px(0.));
+        let show_leading_drag =
+            !(is_macos && !is_fullscreen && !drawer_open) && leading_drag_w > px(0.);
 
         let active_key = self.state.active.clone();
         let (title_text, tooltip_text) = if active_key.is_some() {
@@ -3818,6 +3827,7 @@ impl WorkspaceView {
 
         div()
             .id("canvas_integrated_header")
+            .relative()
             // 38px matches the drawer header so both icon rows share one vertical
             // center (19px), which is where the native traffic lights sit.
             .h(ui_px(38., window).max(px(38.)))
@@ -3828,6 +3838,18 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .gap_2()
+            .when(show_leading_drag, |el| {
+                el.child(attach_titlebar_drag(
+                    div()
+                        .id("canvas_header_leading_drag_area")
+                        .debug_selector(|| "canvas_header_leading_drag_area".into())
+                        .absolute()
+                        .top_0()
+                        .left(leading_drag_x)
+                        .w(leading_drag_w)
+                        .h_full(),
+                ))
+            })
             // Left Group: Expand sidebar button (when collapsed) + Document Title
             .child(
                 div()
