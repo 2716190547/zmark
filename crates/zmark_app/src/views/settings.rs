@@ -1077,23 +1077,24 @@ impl Render for SettingsWindowView {
                     .when(show_client_controls, |el| el.pt(px(36.)))
                     .bg(theme.reading_surface())
                     .overflow_y_scroll()
-                    // About keeps the title's space (so content starts at the same
-                    // height on every page) but hides the text.
-                    .child(
-                        div()
-                            .pb(ui_rem(tk::SECTION_GAP))
-                            .when(current_tab == SettingsTab::About, |el| el.invisible())
-                            .text_size(ui_rem(tk::TEXT_TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(match current_tab {
-                                SettingsTab::Appearance => strings.appearance,
-                                SettingsTab::EditorSave => strings.editor_and_save,
-                                SettingsTab::Language => strings.language,
-                                SettingsTab::Shortcuts => strings.shortcuts_label,
-                                SettingsTab::About => strings.about,
-                            }),
-                    )
+                    // About uses its product header as its heading, so it skips the empty
+                    // page-title spacer and keeps all three cards unclipped inside 540px.
+                    .when(current_tab != SettingsTab::About, |el| {
+                        el.child(
+                            div()
+                                .pb(ui_rem(tk::SECTION_GAP))
+                                .text_size(ui_rem(tk::TEXT_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(match current_tab {
+                                    SettingsTab::Appearance => strings.appearance,
+                                    SettingsTab::EditorSave => strings.editor_and_save,
+                                    SettingsTab::Language => strings.language,
+                                    SettingsTab::Shortcuts => strings.shortcuts_label,
+                                    SettingsTab::About => strings.about,
+                                }),
+                        )
+                    })
                     .child(match current_tab {
                         SettingsTab::Appearance => render_appearance_tab(
                             font_selects,
@@ -2489,25 +2490,32 @@ fn render_about_tab(
     div()
         .flex()
         .flex_col()
-        .gap(ui_rem(tk::SECTION_GAP))
-        // Product header: centered logo, name, tagline. The About page skips the
-        // page title, so this header is its heading.
+        .gap(ui_rem(14.))
+        // Compact product header: logo + title/tagline row so all three cards
+        // fit cleanly inside the 540px default settings window without clipping.
         .child(
             div()
                 .w_full()
+                .py_1()
                 .flex()
-                .flex_col()
+                .flex_row()
                 .items_center()
-                .gap_2()
-                .child(img("brand/logo.png").w(ui_rem(64.)).h(ui_rem(64.)).flex_shrink_0())
+                .gap_3()
+                .child(img("brand/logo.png").w(ui_rem(56.)).h(ui_rem(56.)).flex_shrink_0())
                 .child(
                     div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text_primary)
-                        .child("ZMark"),
-                )
-                .child(render_help_text(strings.about_tagline, theme)),
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child("ZMark"),
+                        )
+                        .child(render_help_text(strings.about_tagline, theme)),
+                ),
         )
         .child(render_setting_group(
             Some(strings.software_updates.into()),
