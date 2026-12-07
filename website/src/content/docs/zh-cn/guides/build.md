@@ -1,6 +1,7 @@
 ---
 title: 从源码构建
 description: 使用 Cargo 构建并运行 ZMark。
+tableOfContents: false
 ---
 
 `rust-toolchain.toml` 固定了 Rust `1.100.0`，`rustup` 会自动选用。

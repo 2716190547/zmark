@@ -1,0 +1,2251 @@
+---
+import { Image } from 'astro:assets';
+import heroWcLight from '../assets/art/hero-watercolor-light.jpg';
+import heroWcDark from '../assets/art/hero-watercolor-dark.jpg';
+
+interface Props {
+	lang: 'en' | 'zh';
+}
+
+const { lang } = Astro.props;
+const zh = lang === 'zh';
+
+const t = {
+	ariaWorkbench: zh ? 'ZMark 交互式 3D 工作台模拟器' : 'Interactive 3D ZMark workbench simulator',
+	sidebarToggle: zh ? '折叠/展开侧边栏' : 'Toggle sidebar',
+	tabFiles: zh ? '文件树' : 'Files',
+	tabOutline: zh ? '文档大纲' : 'Outline',
+	newDraft: zh ? '新建草稿' : 'New draft',
+	searchPlaceholder: zh ? '搜索文件...' : 'Search files...',
+	modeSource: zh ? '源码模式 (Cmd+1)' : 'Source (Cmd+1)',
+	modeSplit: zh ? '分栏模式 (Cmd+2)' : 'Split (Cmd+2)',
+	modePreview: zh ? '预览模式 (Cmd+3)' : 'Preview (Cmd+3)',
+	findBtn: zh ? '文档内查找 (Cmd+F)' : 'Find in document (Cmd+F)',
+	exportBtn: zh ? '导出独立 HTML (Cmd+Shift+E)' : 'Export HTML (Cmd+Shift+E)',
+	themeBtn: zh ? '切换主题调色板' : 'Switch theme palette',
+	findPlaceholder: zh ? '查找关键词...' : 'Find in document...',
+	exportToast: zh ? '已导出独立 HTML（内嵌排版样式表与 [toc] 导航）' : 'Exported standalone HTML with embedded stylesheet',
+	expandDiagram: zh ? '在 HiDPI 灯箱中查看图表' : 'Open diagram in HiDPI lightbox',
+	closeLightbox: zh ? '关闭灯箱' : 'Close lightbox',
+	zoomIn: zh ? '放大' : 'Zoom in',
+	zoomOut: zh ? '缩小' : 'Zoom out',
+	zoomReset: zh ? '重置' : 'Reset',
+	themeLabel: zh ? '点击窗口右上角图标或下方色板实时切换 ZMark 主题' : 'Try real ZMark palettes & views (Preview / Split / Source · Files / Outline)',
+	doc1Name: zh ? '项目架构说明.md' : 'architecture-notes.md',
+	doc2Name: zh ? '快速上手.md' : 'getting-started.md',
+	doc3Name: zh ? 'mermaid-示例.md' : 'mermaid-demo.md',
+	doc4Name: zh ? '未保存草稿.md' : 'untitled-draft.md',
+};
+
+const palettes = [
+	{
+		id: 'default-light',
+		label: zh ? '默认纸面' : 'Default Paper',
+		swatch: '#faf9f6',
+		accentSwatch: '#4c6950',
+		vars: {
+			'--wb-bg': '#f5f4f0',
+			'--wb-surface': '#faf9f6',
+			'--wb-paper': '#faf9f6',
+			'--wb-border': '#e6e4de',
+			'--wb-text': '#2c2c2c',
+			'--wb-muted': '#7a766e',
+			'--wb-accent': '#4c6950',
+			'--wb-code': '#f2f0e8',
+			'--wb-sel': '#eae7dc',
+			'--wb-pill': '#eae7dc',
+			'--wb-heading': '#5e3db3',
+			'--wb-keyword': '#a43f3f',
+			'--wb-string': '#4f6f52',
+			'--wb-link': '#326f69',
+			'--wb-diag-bg': '#f3f2ec',
+			'--wb-node-fill': '#f4f2ff',
+			'--wb-node-stroke': '#8a74d6',
+		},
+	},
+	{
+		id: 'default-dark',
+		label: zh ? '默认暗石' : 'Default Dark',
+		swatch: '#1d1c1a',
+		accentSwatch: '#82a186',
+		vars: {
+			'--wb-bg': '#181716',
+			'--wb-surface': '#1e1d1b',
+			'--wb-paper': '#1e1d1b',
+			'--wb-border': '#32302d',
+			'--wb-text': '#f3f1ed',
+			'--wb-muted': '#938e86',
+			'--wb-accent': '#82a186',
+			'--wb-code': '#282623',
+			'--wb-sel': '#2d2b27',
+			'--wb-pill': '#302e2a',
+			'--wb-heading': '#b69cf0',
+			'--wb-keyword': '#e28c8c',
+			'--wb-string': '#a8c79a',
+			'--wb-link': '#6fb3aa',
+			'--wb-diag-bg': '#252320',
+			'--wb-node-fill': '#2b2835',
+			'--wb-node-stroke': '#9a84db',
+		},
+	},
+	{
+		id: 'claude-warm',
+		label: zh ? '克劳德温润' : 'Claude Warm',
+		swatch: '#f3efea',
+		accentSwatch: '#d97706',
+		vars: {
+			'--wb-bg': '#f3efea',
+			'--wb-surface': '#faf9f6',
+			'--wb-paper': '#faf9f6',
+			'--wb-border': '#e6dfd5',
+			'--wb-text': '#2a2723',
+			'--wb-muted': '#797369',
+			'--wb-accent': '#d97706',
+			'--wb-code': '#f4f0e8',
+			'--wb-sel': '#ebe3d6',
+			'--wb-pill': '#ebe3d6',
+			'--wb-heading': '#7d56b3',
+			'--wb-keyword': '#b45309',
+			'--wb-string': '#4d7c0f',
+			'--wb-link': '#b45309',
+			'--wb-diag-bg': '#f4efe7',
+			'--wb-node-fill': '#fef7ec',
+			'--wb-node-stroke': '#d97706',
+		},
+	},
+	{
+		id: 'tokyo-night',
+		label: zh ? '东京之夜' : 'Tokyo Night',
+		swatch: '#1a1b26',
+		accentSwatch: '#7aa2f7',
+		vars: {
+			'--wb-bg': '#16161e',
+			'--wb-surface': '#1a1b26',
+			'--wb-paper': '#1a1b26',
+			'--wb-border': '#292e42',
+			'--wb-text': '#c0caf5',
+			'--wb-muted': '#787c99',
+			'--wb-accent': '#7aa2f7',
+			'--wb-code': '#24283b',
+			'--wb-sel': '#282e44',
+			'--wb-pill': '#2a3047',
+			'--wb-heading': '#bb9af7',
+			'--wb-keyword': '#f7768e',
+			'--wb-string': '#9ece6a',
+			'--wb-link': '#7dcfff',
+			'--wb-diag-bg': '#202333',
+			'--wb-node-fill': '#24283b',
+			'--wb-node-stroke': '#7aa2f7',
+		},
+	},
+	{
+		id: 'nord',
+		label: zh ? '北欧极简' : 'Nord',
+		swatch: '#2e3440',
+		accentSwatch: '#88c0d0',
+		vars: {
+			'--wb-bg': '#272c36',
+			'--wb-surface': '#2e3440',
+			'--wb-paper': '#2e3440',
+			'--wb-border': '#3b4252',
+			'--wb-text': '#eceff4',
+			'--wb-muted': '#9aa4b6',
+			'--wb-accent': '#88c0d0',
+			'--wb-code': '#3b4252',
+			'--wb-sel': '#3b4252',
+			'--wb-pill': '#434c5e',
+			'--wb-heading': '#88c0d0',
+			'--wb-keyword': '#81a1c1',
+			'--wb-string': '#a3be8c',
+			'--wb-link': '#8fbcbb',
+			'--wb-diag-bg': '#333947',
+			'--wb-node-fill': '#3b4252',
+			'--wb-node-stroke': '#88c0d0',
+		},
+	},
+];
+---
+
+<section class="zm-wb-section" aria-label={t.ariaWorkbench}>
+	<div class="zm-wc-stage" id="zm-wc-stage">
+		<!-- Painterly watercolor landscape backdrops (Light & Dark) -->
+		<div class="zm-wc-backdrop" aria-hidden="true">
+			<Image src={heroWcLight} alt="" class="zm-wc-img zm-wc-img-light" widths={[960, 1600]} sizes="(max-width: 1120px) 100vw, 1120px" />
+			<Image src={heroWcDark} alt="" class="zm-wc-img zm-wc-img-dark" widths={[960, 1600]} sizes="(max-width: 1120px) 100vw, 1120px" />
+			<div class="zm-wc-vignette"></div>
+		</div>
+
+		<!-- 3D Tilt Wrapper -->
+		<div class="zm-wb-3d" id="zm-wb-3d">
+			<div
+				class="zm-app-window"
+				id="zm-workbench"
+				data-mode="preview"
+				data-doc="doc1"
+				data-sidebar="open"
+				data-sb-tab="files"
+			>
+				<div class="zm-wb-sheen" aria-hidden="true"></div>
+
+				<!-- Left Sidebar (full-height warm stone #F5F4F0) -->
+				<aside class="zm-sb" id="zm-wb-sidebar">
+					<div class="zm-sb-header">
+						<div class="zm-sb-header-left">
+							<span class="zm-traffic" aria-hidden="true">
+								<i class="tl-r"></i><i class="tl-y"></i><i class="tl-g"></i>
+							</span>
+							<button
+								type="button"
+								class="zm-ico-btn"
+								id="zm-wb-sidebar-btn"
+								aria-label={t.sidebarToggle}
+								title={t.sidebarToggle}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+									<rect width="18" height="18" x="3" y="3" rx="2" />
+									<path d="M9 3v18" />
+								</svg>
+							</button>
+						</div>
+
+						<div class="zm-sb-header-right">
+							<div class="zm-sb-tabs" role="tablist" aria-label={t.tabFiles}>
+								<span class="zm-slide-thumb" id="zm-sb-thumb" aria-hidden="true"></span>
+								<button type="button" class="zm-ico-btn is-on" data-sb-tab="files" role="tab" aria-selected="true" title={t.tabFiles}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+									</svg>
+								</button>
+								<button type="button" class="zm-ico-btn" data-sb-tab="outline" role="tab" aria-selected="false" title={t.tabOutline}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M3 5h.01" /><path d="M3 12h.01" /><path d="M3 19h.01" />
+										<path d="M8 5h13" /><path d="M8 12h13" /><path d="M8 19h13" />
+									</svg>
+								</button>
+							</div>
+							<button type="button" class="zm-ico-btn" id="zm-new-draft-btn" title={t.newDraft} aria-label={t.newDraft}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M12 10v6" /><path d="M9 13h6" />
+									<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+								</svg>
+							</button>
+						</div>
+					</div>
+
+					<!-- Search pill -->
+					<div class="zm-sb-search-wrap" id="zm-sb-search-wrap">
+						<div class="zm-sb-search">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+								<circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+							</svg>
+							<input
+								type="text"
+								id="zm-file-filter"
+								placeholder={t.searchPlaceholder}
+								aria-label={t.searchPlaceholder}
+							/>
+						</div>
+					</div>
+
+					<!-- Files Tree Panel -->
+					<div class="zm-sb-list" id="zm-sb-files">
+						<button type="button" class="zm-tree-folder is-open" data-folder-toggle="root1">
+							<svg class="zm-ico-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+							</svg>
+							<span>ZMark</span>
+						</button>
+
+						<div class="zm-tree-children" data-folder-body="root1">
+							<div class="zm-tree-children-inner">
+							<button type="button" class="zm-tree-folder zm-indent-1 is-open" data-folder-toggle="docs">
+								<svg class="zm-ico-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+								</svg>
+								<span>docs</span>
+							</button>
+
+							<div class="zm-tree-children" data-folder-body="docs">
+								<div class="zm-tree-children-inner">
+								<button type="button" class="zm-tree-file zm-indent-2 is-active" data-set-doc="doc1" data-name={t.doc1Name}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" />
+									</svg>
+									<span class="zm-file-meta">
+										<span class="zm-file-name">{t.doc1Name}</span>
+										<span class="zm-file-time">2026/12/05 16:42</span>
+									</span>
+								</button>
+
+								<button type="button" class="zm-tree-file zm-indent-2" data-set-doc="doc2" data-name={t.doc2Name}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" />
+									</svg>
+									<span class="zm-file-meta">
+										<span class="zm-file-name">{t.doc2Name}</span>
+										<span class="zm-file-time">2026/11/28 14:56</span>
+									</span>
+								</button>
+
+								<button type="button" class="zm-tree-file zm-indent-2" data-set-doc="doc3" data-name={t.doc3Name}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" />
+									</svg>
+									<span class="zm-file-meta">
+										<span class="zm-file-name">{t.doc3Name}</span>
+										<span class="zm-file-time">2026/11/24 19:20</span>
+									</span>
+								</button>
+								</div>
+							</div>
+
+							<button type="button" class="zm-tree-folder zm-indent-1" data-folder-toggle="crates">
+								<svg class="zm-ico-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+								</svg>
+								<span>crates</span>
+							</button>
+							<div class="zm-tree-children is-collapsed" data-folder-body="crates">
+								<div class="zm-tree-children-inner">
+								<button type="button" class="zm-tree-file zm-indent-2" data-set-doc="doc2" data-name="zmark_core">
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" />
+									</svg>
+									<span class="zm-file-meta">
+										<span class="zm-file-name">README.md</span>
+										<span class="zm-file-time">2026/10/08 10:39</span>
+									</span>
+								</button>
+								</div>
+							</div>
+							</div>
+						</div>
+
+						<div class="zm-sb-divider"></div>
+
+						<button type="button" class="zm-tree-file" data-set-doc="doc4" data-name={t.doc4Name}>
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h6" />
+							</svg>
+							<span class="zm-file-meta">
+								<span class="zm-file-name">{t.doc4Name}</span>
+								<span class="zm-file-time">{zh ? '草稿 · 未保存' : 'Draft · Unsaved'}</span>
+							</span>
+						</button>
+					</div>
+
+					<!-- Outline Panel -->
+					<div class="zm-sb-list is-hidden" id="zm-sb-outline">
+						<div class="zm-outline-empty" data-outline-for="doc1">
+							<button type="button" class="zm-outline-item" data-jump="sec-1-top">
+								<span class="zm-ol-lvl">H1</span><span>{t.doc1Name}</span>
+							</button>
+							<button type="button" class="zm-outline-item is-sub" data-jump="sec-1-h2">
+								<span class="zm-ol-lvl">H2</span><span>{zh ? '一、为什么自研 GPUI 渲染管线' : '1. Native GPUI Rendering Pipeline'}</span>
+							</button>
+							<button type="button" class="zm-outline-item is-sub" data-jump="sec-1-h2b">
+								<span class="zm-ol-lvl">H2</span><span>{zh ? '二、分屏对齐与检查清单' : '2. Block-Aligned Split & Checklist'}</span>
+							</button>
+						</div>
+						<div class="zm-outline-empty is-hidden" data-outline-for="doc2">
+							<button type="button" class="zm-outline-item" data-jump="sec-2-top">
+								<span class="zm-ol-lvl">H1</span><span>{t.doc2Name}</span>
+							</button>
+							<button type="button" class="zm-outline-item is-sub" data-jump="sec-2-h2">
+								<span class="zm-ol-lvl">H2</span><span>{zh ? '核心模块职责' : 'Core Modules'}</span>
+							</button>
+						</div>
+						<div class="zm-outline-empty is-hidden" data-outline-for="doc3">
+							<button type="button" class="zm-outline-item" data-jump="sec-3-top">
+								<span class="zm-ol-lvl">H1</span><span>{t.doc3Name}</span>
+							</button>
+						</div>
+						<div class="zm-outline-empty is-hidden" data-outline-for="doc4">
+							<button type="button" class="zm-outline-item" data-jump="sec-4-top">
+								<span class="zm-ol-lvl">H1</span><span>{t.doc4Name}</span>
+							</button>
+						</div>
+					</div>
+				</aside>
+
+				<!-- Right Canvas (Seamless 38px Header + Content) -->
+				<div class="zm-main">
+					<header class="zm-canvas-header">
+						<div class="zm-ch-left">
+							<button
+								type="button"
+								class="zm-ico-btn zm-restore-sb"
+								id="zm-wb-restore-btn"
+								aria-label={t.sidebarToggle}
+								title={t.sidebarToggle}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+									<rect width="18" height="18" x="3" y="3" rx="2" />
+									<path d="M9 3v18" />
+								</svg>
+							</button>
+							<span class="zm-ch-title" id="zm-wb-filename">{t.doc1Name}</span>
+						</div>
+
+						<div class="zm-ch-tools">
+							<!-- Source / Split / Preview (exact Lucide icons from zmark_app with sliding thumb) -->
+							<div class="zm-mode-group" role="tablist" aria-label="View mode">
+								<span class="zm-slide-thumb" id="zm-mode-thumb" aria-hidden="true"></span>
+								<button type="button" class="zm-ico-btn" data-set-mode="source" title={t.modeSource} aria-label={t.modeSource}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+										<path d="m16 18 6-6-6-6" /><path d="m8 6-6 6 6 6" />
+									</svg>
+								</button>
+								<button type="button" class="zm-ico-btn" data-set-mode="split" title={t.modeSplit} aria-label={t.modeSplit}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+										<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M12 3v18" />
+									</svg>
+								</button>
+								<button type="button" class="zm-ico-btn is-on" data-set-mode="preview" title={t.modePreview} aria-label={t.modePreview}>
+									<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+										<path d="M12 5v16" />
+										<path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z" />
+									</svg>
+								</button>
+							</div>
+
+							<span class="zm-ch-sep" aria-hidden="true"></span>
+
+							<button type="button" class="zm-ico-btn" id="zm-find-toggle" title={t.findBtn} aria-label={t.findBtn}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+									<circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+								</svg>
+							</button>
+							<button type="button" class="zm-ico-btn" id="zm-export-btn" title={t.exportBtn} aria-label={t.exportBtn}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" />
+								</svg>
+							</button>
+							<button type="button" class="zm-ico-btn" id="zm-settings-btn" title={t.themeBtn} aria-label={t.themeBtn}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+									<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+									<circle cx="12" cy="12" r="3" />
+								</svg>
+							</button>
+						</div>
+					</header>
+
+					<!-- Floating Find bar -->
+					<div class="zm-find-bar" id="zm-find-bar" aria-hidden="true">
+						<input type="text" id="zm-find-input" placeholder={t.findPlaceholder} aria-label={t.findPlaceholder} />
+						<span class="zm-find-count" id="zm-find-count"></span>
+						<button type="button" id="zm-find-close" aria-label="Close">✕</button>
+					</div>
+
+					<!-- Export Toast -->
+					<div class="zm-toast" id="zm-toast" role="status" aria-hidden="true">{t.exportToast}</div>
+
+					<!-- Panes -->
+					<div class="zm-panes">
+						<!-- Source Pane -->
+						<div class="zm-pane zm-source">
+							<div class="zm-code-wrap" data-doc-panel="doc1">
+								<ol class="zm-lines">
+									<li><span class="tok-muted">{zh ? '完整文档管线全部运行在本机 GPU 上：' : 'Every stage runs natively on your machine:'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-kw">-</span> <span class="tok-b">{zh ? '**GPUI 比浏览器内核快在哪？**' : '**Why GPUI over Electron?**'}</span></li>
+									<li><span>  - {zh ? '冷启动毫秒级响应，长文档滚动无丢帧。' : 'Millisecond cold start and tear-free scrolling.'}</span></li>
+									<li><span>  - {zh ? '核心解析 `zmark_core/src/ast.rs` 与高亮全部零 IPC 通信。' : 'Zero IPC between `zmark_core/src/ast.rs` and UI.'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-muted">```mermaid</span></li>
+									<li><span class="tok-str">flowchart TB</span></li>
+									<li><span>  A["{zh ? 'ZMark 工作区' : 'ZMark Workspace'}"] --&gt; B["zmark_core"]</span></li>
+									<li><span>  A --&gt; C["{zh ? '本地图片' : 'Local Media'}"]</span></li>
+									<li><span>  B --&gt;|"SIMD AST → SVG"| D["{zh ? 'GPUI 原生画布' : 'GPUI Canvas'}"]</span></li>
+									<li><span class="tok-muted">```</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-h">{zh ? '## 二、分屏对齐与检查清单' : '## 2. Block-Aligned Split & Checklist'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-kw" id="src-task-1">- [x]</span> <span>{zh ? '按 Markdown 语法块精确同步滚动' : 'Block-aligned split scroll sync'}</span></li>
+									<li><span class="tok-kw" id="src-task-2">- [x]</span> <span>{zh ? '点击图表进入 HiDPI 矢量灯箱' : 'Click diagram for HiDPI lightbox'}</span></li>
+									<li><span class="tok-kw" id="src-task-3">- [ ]</span> <span>{zh ? '导出独立 HTML 交付文档' : 'Export standalone HTML'}</span></li>
+								</ol>
+								<div class="zm-status-pill">{zh ? '行 18 · 416 字' : 'Ln 18 · 268 words'}</div>
+							</div>
+
+							<div class="zm-code-wrap is-hidden" data-doc-panel="doc2">
+								<ol class="zm-lines">
+									<li><span class="tok-h">{zh ? '# 快速上手 ZMark' : '# Getting Started'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span>{zh ? '直接拖入 `.md` 文件、文件夹或本地图片即可打开。' : 'Drag any `.md` file, folder, or local image into the window.'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-h">{zh ? '## 核心模块职责' : '## Core Modules'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-muted">| Crate | {zh ? '职责' : 'Role'} |</span></li>
+									<li><span class="tok-muted">| --- | --- |</span></li>
+									<li><span>| `zmark_core` | {zh ? 'SIMD AST、Mermaid、syntect、i18n' : 'SIMD AST, Mermaid, syntect, i18n'} |</span></li>
+									<li><span>| `zmark_app` | {zh ? 'GPUI 桌面工作台、分栏与灯箱' : 'GPUI workspace, split sync, lightbox'} |</span></li>
+								</ol>
+								<div class="zm-status-pill">{zh ? '行 10 · 184 字' : 'Ln 10 · 142 words'}</div>
+							</div>
+
+							<div class="zm-code-wrap is-hidden" data-doc-panel="doc3">
+								<ol class="zm-lines">
+									<li><span class="tok-h">{zh ? '# 本地 Mermaid 图表' : '# Local Mermaid Diagrams'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span>{zh ? '无需无头浏览器，rusty-mermaid 原生输出矢量 SVG。' : 'No headless Chromium — rusty-mermaid compiles directly to SVG.'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span class="tok-muted">```mermaid</span></li>
+									<li><span class="tok-str">flowchart LR</span></li>
+									<li><span>  Draft["{zh ? '起草' : 'Draft'}"] --&gt; Review["{zh ? '校对' : 'Review'}"] --&gt; Ship["{zh ? '发布' : 'Ship'}"]</span></li>
+									<li><span class="tok-muted">```</span></li>
+								</ol>
+								<div class="zm-status-pill">{zh ? '行 8 · 96 字' : 'Ln 8 · 74 words'}</div>
+							</div>
+
+							<div class="zm-code-wrap is-hidden" data-doc-panel="doc4">
+								<ol class="zm-lines">
+									<li><span class="tok-h">{zh ? '# 未保存草稿' : '# Untitled Draft'}</span></li>
+									<li><span>&nbsp;</span></li>
+									<li><span>{zh ? '新建草稿静静躺在侧栏底部，首次按 `Cmd+S` 再决定保存到哪个文件夹。' : 'Drafts stay neatly at the bottom until your first `Cmd+S`.'}</span></li>
+								</ol>
+								<div class="zm-status-pill">{zh ? '行 3 · 42 字' : 'Ln 3 · 28 words'}</div>
+							</div>
+						</div>
+
+						<!-- Preview Pane -->
+						<div class="zm-pane zm-preview" id="zm-preview-scroll">
+							<!-- Doc 1 -->
+							<article class="zm-doc" data-doc-panel="doc1" id="sec-1-top">
+								<p class="zm-doc-lead">{zh ? '完整文档管线全部运行在本机 GPU 上：' : 'Every stage runs natively on your machine:'}</p>
+
+								<ul class="zm-doc-ul">
+									<li>
+										<strong id="sec-1-h2">{zh ? 'GPUI 比浏览器内核快在哪？' : 'Why GPUI over Electron?'}</strong>
+										<ul>
+											<li>{zh ? '冷启动毫秒级响应，万字长文档与多图表滚动跟手无卡顿。' : 'Millisecond cold start and tear-free scrolling across massive technical specs.'}</li>
+											<li>
+												{zh ? '前端解析 ' : 'Core parser '}
+												<code>zmark_core/src/ast.rs</code>
+												{zh ? ' 与语法高亮均在同进程内完成，零 IPC 序列化开销。' : ' and syntax highlighting run in-process with zero IPC overhead.'}
+											</li>
+										</ul>
+									</li>
+								</ul>
+
+								<p class="zm-doc-p">
+									{zh ? '当前工作区 ' : 'Current '}
+									<code>zmark/</code>
+									{zh ? ' 渲染管线如下：' : ' rendering pipeline:'}
+								</p>
+
+								<!-- Authentic ZMark Mermaid Card -->
+								<div class="zm-mermaid-box">
+									<button
+										type="button"
+										class="zm-mermaid-expand"
+										data-open-lightbox
+										aria-label={t.expandDiagram}
+										title={t.expandDiagram}
+									>
+										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+											<path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+											<path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+										</svg>
+									</button>
+
+									<svg class="zm-mermaid-svg" viewBox="0 0 540 218" role="img" aria-label={zh ? 'ZMark 架构流程图' : 'ZMark pipeline diagram'}>
+										<defs>
+											<marker id="zm-diag-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+												<path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" />
+											</marker>
+										</defs>
+										<g class="zm-diag-edges" fill="none" stroke-width="1.6">
+											<path d="M 290 38 C 228 48, 178 62, 165 82" marker-end="url(#zm-diag-arrow)" />
+											<path d="M 340 38 C 380 48, 412 62, 424 82" marker-end="url(#zm-diag-arrow)" />
+											<path d="M 318 38 C 350 96, 336 140, 294 166" marker-end="url(#zm-diag-arrow)" />
+											<path d="M 162 128 C 162 148, 175 162, 200 174" marker-end="url(#zm-diag-arrow)" />
+										</g>
+										<!-- Edge pill label -->
+										<g class="zm-diag-pill">
+											<rect x="108" y="133" width="128" height="24" rx="4" />
+											<text x="172" y="149" text-anchor="middle">SIMD AST → SVG</text>
+										</g>
+										<!-- Nodes -->
+										<g class="zm-diag-nodes">
+											<rect x="262" y="10" width="112" height="32" rx="4" />
+											<text x="318" y="30" text-anchor="middle">{zh ? 'ZMark 工作区' : 'Workspace'}</text>
+
+											<rect x="52" y="84" width="210" height="44" rx="4" />
+											<text x="157" y="103" text-anchor="middle">zmark_core</text>
+											<text x="157" y="119" class="zm-node-sub" text-anchor="middle">{zh ? 'pulldown-cmark · rusty-mermaid' : 'pulldown-cmark · rusty-mermaid'}</text>
+
+											<rect x="352" y="84" width="142" height="44" rx="4" />
+											<text x="423" y="103" text-anchor="middle">{zh ? '本地图片与大纲' : 'Media & Outline'}</text>
+											<text x="423" y="119" class="zm-node-sub" text-anchor="middle">{zh ? 'ImageIO 零远程请求' : 'Local-only decoding'}</text>
+
+											<rect x="166" y="168" width="216" height="42" rx="4" />
+											<text x="274" y="186" text-anchor="middle">{zh ? 'GPUI 原生画布' : 'GPUI Native Canvas'}</text>
+											<text x="274" y="202" class="zm-node-sub" text-anchor="middle">{zh ? '按语法块对齐 · 矢量灯箱' : 'Block-aligned · HiDPI Lightbox'}</text>
+										</g>
+									</svg>
+								</div>
+
+								<hr class="zm-doc-hr" />
+
+								<h2 id="sec-1-h2b">{zh ? '二、分屏对齐与交互清单' : '2. Block-Aligned Split & Interactive Checklist'}</h2>
+								<p class="zm-doc-p">
+									{zh
+										? '点击下方复选框，切换到分栏模式（右上角第 2 个图标）即可看到源码行同步变化；点击上方流程图右上角的放大图标可体验 HiDPI 灯箱。'
+										: 'Toggle any task below and switch to Split mode (second icon on top right) to watch the Markdown source update in sync.'}
+								</p>
+
+								<ul class="zm-tasks">
+									<li>
+										<label>
+											<input type="checkbox" checked data-sync-task="src-task-1" />
+											<span>{zh ? '按 Markdown 语法块精确同步滚动' : 'Block-aligned split scroll sync'}</span>
+										</label>
+									</li>
+									<li>
+										<label>
+											<input type="checkbox" checked data-sync-task="src-task-2" />
+											<span>{zh ? '点击图表进入 HiDPI 矢量灯箱' : 'Click diagram for HiDPI lightbox'}</span>
+										</label>
+									</li>
+									<li>
+										<label>
+											<input type="checkbox" data-sync-task="src-task-3" />
+											<span>{zh ? '导出独立 HTML 交付文档' : 'Export standalone HTML'}</span>
+										</label>
+									</li>
+								</ul>
+							</article>
+
+							<!-- Doc 2 -->
+							<article class="zm-doc is-hidden" data-doc-panel="doc2" id="sec-2-top">
+								<h1>{zh ? '快速上手 ZMark' : 'Getting Started with ZMark'}</h1>
+								<p class="zm-doc-p">
+									{zh
+										? '把任意 .md 文件、文件夹或本地图片直接拖入窗口，侧栏即可管理多工作区根目录与草稿。'
+										: 'Drop any .md file, folder, or local image into the window to manage multiple roots and drafts.'}
+								</p>
+								<h2 id="sec-2-h2">{zh ? '核心模块职责' : 'Core Modules'}</h2>
+								<table class="zm-doc-table">
+									<thead>
+										<tr>
+											<th>Crate</th>
+											<th>{zh ? '职责说明' : 'Responsibility'}</th>
+										</tr>
+									</thead>
+									<tbody>
+										<tr>
+											<td><code>zmark_core</code></td>
+											<td>{zh ? 'SIMD AST 行锚点、Mermaid、syntect、10 语种 i18n' : 'SIMD AST anchors, Mermaid, syntect, 10-language i18n'}</td>
+										</tr>
+										<tr>
+											<td><code>zmark_app</code></td>
+											<td>{zh ? 'GPUI 原生界面、分屏对齐、HiDPI 灯箱与主题编辑器' : 'GPUI desktop UI, split sync, HiDPI lightbox, theme editor'}</td>
+										</tr>
+									</tbody>
+								</table>
+							</article>
+
+							<!-- Doc 3 -->
+							<article class="zm-doc is-hidden" data-doc-panel="doc3" id="sec-3-top">
+								<h1>{zh ? '本地 Mermaid 图表' : 'Local Mermaid Diagrams'}</h1>
+								<p class="zm-doc-p">
+									{zh
+										? '基于 rusty-mermaid 本地渲染为矢量 SVG，无需启动浏览器内核，支持中文长标签自动换行。'
+										: 'Rendered locally via rusty-mermaid to crisp SVG with full UTF-8 wrapping and zero browser overhead.'}
+								</p>
+								<div class="zm-mermaid-box">
+									<button type="button" class="zm-mermaid-expand" data-open-lightbox aria-label={t.expandDiagram}>
+										<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+											<path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+											<path d="M3 16v3a2 2 0 0 0 2 2h3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+										</svg>
+									</button>
+									<svg class="zm-mermaid-svg" viewBox="0 0 420 90">
+										<g class="zm-diag-edges" fill="none" stroke-width="1.6">
+											<line x1="106" y1="45" x2="156" y2="45" marker-end="url(#zm-diag-arrow)" />
+											<line x1="254" y1="45" x2="304" y2="45" marker-end="url(#zm-diag-arrow)" />
+										</g>
+										<g class="zm-diag-nodes">
+											<rect x="20" y="25" width="86" height="40" rx="4" />
+											<text x="63" y="49" text-anchor="middle">{zh ? '起草' : 'Draft'}</text>
+											<rect x="158" y="25" width="96" height="40" rx="4" />
+											<text x="206" y="49" text-anchor="middle">{zh ? '校对' : 'Review'}</text>
+											<rect x="306" y="25" width="94" height="40" rx="4" />
+											<text x="353" y="49" text-anchor="middle">{zh ? '发布' : 'Ship'}</text>
+										</g>
+									</svg>
+								</div>
+							</article>
+
+							<!-- Doc 4 -->
+							<article class="zm-doc is-hidden" data-doc-panel="doc4" id="sec-4-top">
+								<h1>{zh ? '未保存草稿' : 'Untitled Draft'}</h1>
+								<p class="zm-doc-p">
+									{zh
+										? '新建草稿不会打扰任何目录，直到你首次手动保存时再选择位置。已有路径的文档在失焦或空闲时自动保存。'
+										: 'New drafts stay cleanly out of your folders until your first manual save. Saved files auto-save on idle and blur.'}
+								</p>
+							</article>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<!-- Bottom Controls: Hint + 5 ZMark Theme Swatches -->
+	<div class="zm-wb-bar" id="zm-theme-bar">
+		<span class="zm-wb-hint">{t.themeLabel}</span>
+		<div class="zm-wb-swatches" role="radiogroup" aria-label={t.themeLabel}>
+			{palettes.map((p) => (
+				<button
+					type="button"
+					class="zm-wb-swatch"
+					data-palette-id={p.id}
+					data-vars={JSON.stringify(p.vars)}
+					aria-checked="false"
+				>
+					<span class="zm-wb-swatch-dot" style={`background:${p.swatch};border-color:${p.accentSwatch};`}>
+						<i style={`background:${p.accentSwatch};`}></i>
+					</span>
+					<span>{p.label}</span>
+				</button>
+			))}
+		</div>
+	</div>
+
+	<!-- HiDPI Lightbox Modal -->
+	<div class="zm-lb" id="zm-lightbox" aria-hidden="true" role="dialog" aria-modal="true" aria-label={t.expandDiagram}>
+		<div class="zm-lb-card">
+			<div class="zm-lb-toolbar">
+				<span class="zm-lb-title">{zh ? 'Mermaid 矢量灯箱 · HiDPI' : 'Mermaid HiDPI Lightbox'}</span>
+				<div class="zm-lb-controls">
+					<button type="button" id="zm-lb-out" aria-label={t.zoomOut}>−</button>
+					<button type="button" id="zm-lb-reset" aria-label={t.zoomReset}>100%</button>
+					<button type="button" id="zm-lb-in" aria-label={t.zoomIn}>+</button>
+					<button type="button" id="zm-lb-close" aria-label={t.closeLightbox}>✕</button>
+				</div>
+			</div>
+			<div class="zm-lb-stage">
+				<svg id="zm-lb-svg" viewBox="0 0 540 218" role="img" aria-label={zh ? '放大后的架构图' : 'Zoomed architecture diagram'}>
+					<defs>
+						<marker id="zm-diag-arrow-lb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+							<path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="currentColor" />
+						</marker>
+					</defs>
+					<g class="zm-diag-edges" fill="none" stroke-width="1.6">
+						<path d="M 290 38 C 228 48, 178 62, 165 82" marker-end="url(#zm-diag-arrow-lb)" />
+						<path d="M 340 38 C 380 48, 412 62, 424 82" marker-end="url(#zm-diag-arrow-lb)" />
+						<path d="M 318 38 C 350 96, 336 140, 294 166" marker-end="url(#zm-diag-arrow-lb)" />
+						<path d="M 162 128 C 162 148, 175 162, 200 174" marker-end="url(#zm-diag-arrow-lb)" />
+					</g>
+					<g class="zm-diag-pill">
+						<rect x="108" y="133" width="128" height="24" rx="4" />
+						<text x="172" y="149" text-anchor="middle">SIMD AST → SVG</text>
+					</g>
+					<g class="zm-diag-nodes">
+						<rect x="262" y="10" width="112" height="32" rx="4" />
+						<text x="318" y="30" text-anchor="middle">{zh ? 'ZMark 工作区' : 'Workspace'}</text>
+
+						<rect x="52" y="84" width="210" height="44" rx="4" />
+						<text x="157" y="103" text-anchor="middle">zmark_core</text>
+						<text x="157" y="119" class="zm-node-sub" text-anchor="middle">pulldown-cmark · rusty-mermaid</text>
+
+						<rect x="352" y="84" width="142" height="44" rx="4" />
+						<text x="423" y="103" text-anchor="middle">{zh ? '本地图片与大纲' : 'Media & Outline'}</text>
+						<text x="423" y="119" class="zm-node-sub" text-anchor="middle">{zh ? 'ImageIO 零远程请求' : 'Local-only decoding'}</text>
+
+						<rect x="166" y="168" width="216" height="42" rx="4" />
+						<text x="274" y="186" text-anchor="middle">{zh ? 'GPUI 原生画布' : 'GPUI Native Canvas'}</text>
+						<text x="274" y="202" class="zm-node-sub" text-anchor="middle">{zh ? '按语法块对齐 · 矢量灯箱' : 'Block-aligned · HiDPI Lightbox'}</text>
+					</g>
+				</svg>
+			</div>
+		</div>
+	</div>
+</section>
+
+<style>
+	.zm-wb-section {
+		margin-top: 2.25rem;
+	}
+
+	/* Watercolor gallery stage (Image 2 mood) */
+	.zm-wc-stage {
+		position: relative;
+		border-radius: 22px;
+		padding: clamp(1.1rem, 3.2vw, 2.75rem);
+		overflow: hidden;
+		border: 1px solid var(--zm-border);
+		perspective: 1200px;
+	}
+
+	.zm-wc-backdrop {
+		position: absolute;
+		inset: -24px;
+		z-index: 0;
+		transform: translate3d(var(--bg-px, 0px), var(--bg-parallax, 0px), 0) scale(1.06);
+		will-change: transform;
+	}
+
+	.zm-wc-img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.zm-wc-img-dark {
+		display: none;
+	}
+
+	:root[data-theme='dark'] .zm-wc-img-light {
+		display: none;
+	}
+
+	:root[data-theme='dark'] .zm-wc-img-dark {
+		display: block;
+	}
+
+	.zm-wc-vignette {
+		position: absolute;
+		inset: 0;
+		background: radial-gradient(circle at 50% 45%, transparent 55%, rgba(28, 26, 22, 0.08) 100%);
+	}
+
+	.zm-wb-3d {
+		position: relative;
+		z-index: 1;
+		transform-style: preserve-3d;
+		transform-origin: 50% 72%;
+		transform:
+			translate3d(0, var(--scroll-ty, 0px), 0)
+			scale(var(--scroll-sc, 1))
+			rotateX(var(--tilt-x, 0deg))
+			rotateY(var(--tilt-y, 0deg));
+		will-change: transform;
+	}
+
+	/* 1:1 Authentic ZMark macOS Window */
+	.zm-app-window {
+		--wb-bg: #f5f4f0;
+		--wb-surface: #faf9f6;
+		--wb-paper: #faf9f6;
+		--wb-border: #e6e4de;
+		--wb-text: #2c2c2c;
+		--wb-muted: #7a766e;
+		--wb-accent: #4c6950;
+		--wb-code: #f2f0e8;
+		--wb-sel: #eae7dc;
+		--wb-pill: #eae7dc;
+		--wb-heading: #5e3db3;
+		--wb-keyword: #a43f3f;
+		--wb-string: #4f6f52;
+		--wb-link: #326f69;
+		--wb-diag-bg: #f3f2ec;
+		--wb-node-fill: #f4f2ff;
+		--wb-node-stroke: #8a74d6;
+
+		position: relative;
+		display: grid;
+		grid-template-columns: 232px minmax(0, 1fr);
+		min-height: 520px;
+		border-radius: 12px;
+		overflow: hidden;
+		background: var(--wb-surface);
+		color: var(--wb-text);
+		box-shadow:
+			0 var(--win-shadow-y, 30px) 74px -16px rgba(24, 22, 18, 0.3),
+			0 12px 28px -8px rgba(24, 22, 18, 0.16),
+			0 0 0 1px rgba(0, 0, 0, 0.08);
+		transition:
+			grid-template-columns 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+			background-color 0.26s ease,
+			color 0.26s ease;
+	}
+
+	.zm-app-window.is-pulsing {
+		animation: zmThemePulse 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	@keyframes zmThemePulse {
+		0% { transform: scale(1); }
+		40% { transform: scale(0.992); }
+		100% { transform: scale(1); }
+	}
+
+	.zm-app-window[data-sidebar='closed'] {
+		grid-template-columns: 0px minmax(0, 1fr);
+	}
+
+	.zm-app-window[data-sidebar='closed'] .zm-sb {
+		opacity: 0;
+		border-right-color: transparent;
+		pointer-events: none;
+	}
+
+	.zm-app-window[data-sidebar='open'] .zm-restore-sb {
+		width: 0;
+		opacity: 0;
+		margin-right: -8px;
+		pointer-events: none;
+		overflow: hidden;
+	}
+
+	.zm-wb-sheen {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		z-index: 12;
+		background: radial-gradient(
+			620px circle at var(--sheen-x, 50%) var(--sheen-y, 20%),
+			rgba(255, 255, 255, 0.13),
+			transparent 62%
+		);
+		mix-blend-mode: soft-light;
+	}
+
+	/* Left Sidebar */
+	.zm-sb {
+		background: var(--wb-bg);
+		border-right: 1px solid var(--wb-border);
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow: hidden;
+		transition: opacity 0.2s ease, background-color 0.26s ease, border-color 0.26s ease;
+	}
+
+	.zm-sb-header {
+		height: 38px;
+		padding: 0 8px 0 14px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		flex-shrink: 0;
+	}
+
+	.zm-sb-header-left,
+	.zm-sb-header-right,
+	.zm-sb-tabs,
+	.zm-mode-group {
+		display: flex;
+		align-items: center;
+		gap: 3px;
+	}
+
+	.zm-sb-tabs,
+	.zm-mode-group {
+		position: relative;
+	}
+
+	.zm-slide-thumb {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 26px;
+		height: 26px;
+		border-radius: 6px;
+		background: var(--wb-pill);
+		z-index: 0;
+		transition: none;
+		pointer-events: none;
+	}
+
+	.zm-slide-thumb.is-ready {
+		transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.26s ease;
+	}
+
+	.zm-traffic {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		margin-right: 6px;
+	}
+
+	.zm-traffic i {
+		display: block;
+		width: 11px;
+		height: 11px;
+		border-radius: 50%;
+	}
+
+	.tl-r { background: #ff5f57; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12); }
+	.tl-y { background: #febc2e; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12); }
+	.tl-g { background: #28c840; box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12); }
+
+	.zm-ico-btn {
+		position: relative;
+		z-index: 1;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--wb-muted);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		transition:
+			background-color 0.15s ease,
+			color 0.15s ease,
+			transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+			width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 0.2s ease;
+	}
+
+	.zm-ico-btn svg {
+		width: 15px;
+		height: 15px;
+	}
+
+	.zm-ico-btn:hover {
+		color: var(--wb-text);
+		background: color-mix(in srgb, var(--wb-text) 5%, transparent);
+	}
+
+	.zm-ico-btn:active {
+		transform: scale(0.9);
+	}
+
+	.zm-ico-btn.is-on {
+		color: var(--wb-text);
+	}
+
+	.zm-sb-tabs .zm-ico-btn.is-on:hover,
+	.zm-mode-group .zm-ico-btn.is-on:hover {
+		background: transparent;
+	}
+
+	.zm-sb-search-wrap {
+		padding: 4px 10px 8px;
+	}
+
+	.zm-sb-search {
+		height: 28px;
+		padding: 0 10px;
+		border-radius: 999px;
+		background: color-mix(in srgb, var(--wb-text) 4.5%, transparent);
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		color: var(--wb-muted);
+	}
+
+	.zm-sb-search svg {
+		width: 13px;
+		height: 13px;
+		flex-shrink: 0;
+	}
+
+	.zm-sb-search input {
+		width: 100%;
+		min-width: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: var(--wb-text);
+		font-size: 12.5px;
+		font-family: inherit;
+	}
+
+	.zm-sb-search input::placeholder {
+		color: var(--wb-muted);
+	}
+
+	.zm-sb-list {
+		padding: 2px 8px 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		overflow-y: auto;
+		flex: 1;
+	}
+
+	.zm-tree-folder,
+	.zm-tree-file {
+		width: 100%;
+		border: none;
+		background: transparent;
+		color: var(--wb-text);
+		text-align: left;
+		display: flex;
+		align-items: flex-start;
+		gap: 7px;
+		padding: 5px 8px;
+		border-radius: 7px;
+		cursor: pointer;
+		font-family: inherit;
+		font-size: 12.5px;
+		line-height: 1.35;
+		transition: background-color 0.15s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-tree-folder:active,
+	.zm-tree-file:active,
+	.zm-outline-item:active {
+		transform: scale(0.98);
+	}
+
+	.zm-tree-folder {
+		align-items: center;
+		font-weight: 500;
+	}
+
+	.zm-tree-folder svg,
+	.zm-tree-file svg {
+		width: 14px;
+		height: 14px;
+		color: var(--wb-muted);
+		flex-shrink: 0;
+		margin-top: 1px;
+		transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-tree-folder.is-open svg {
+		color: var(--wb-text);
+	}
+
+	.zm-tree-folder:hover,
+	.zm-tree-file:hover {
+		background: color-mix(in srgb, var(--wb-text) 4%, transparent);
+	}
+
+	.zm-tree-file.is-active {
+		background: var(--wb-sel);
+	}
+
+	.zm-tree-file.is-active .zm-file-name {
+		font-weight: 500;
+	}
+
+	.zm-indent-1 {
+		padding-left: 20px;
+	}
+
+	.zm-indent-2 {
+		padding-left: 32px;
+	}
+
+	.zm-tree-children {
+		display: grid;
+		grid-template-rows: 1fr;
+		opacity: 1;
+		transition:
+			grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+			opacity 0.2s ease;
+	}
+
+	.zm-tree-children-inner {
+		overflow: hidden;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.zm-tree-children.is-collapsed {
+		grid-template-rows: 0fr;
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	.zm-file-meta {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.zm-file-name {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: var(--wb-text);
+	}
+
+	.zm-file-time {
+		font-size: 10.5px;
+		color: var(--wb-muted);
+		margin-top: 1px;
+	}
+
+	.zm-sb-divider {
+		height: 1px;
+		background: var(--wb-border);
+		margin: 6px 8px;
+	}
+
+	.zm-outline-item {
+		width: 100%;
+		border: none;
+		background: transparent;
+		text-align: left;
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		padding: 6px 8px;
+		border-radius: 6px;
+		color: var(--wb-text);
+		font-size: 12.5px;
+		cursor: pointer;
+	}
+
+	.zm-outline-item.is-sub {
+		padding-left: 18px;
+		color: var(--wb-muted);
+	}
+
+	.zm-outline-item:hover {
+		background: var(--wb-sel);
+		color: var(--wb-text);
+	}
+
+	.zm-ol-lvl {
+		font-family: 'SF Mono', ui-monospace, monospace;
+		font-size: 10px;
+		color: var(--wb-accent);
+		flex-shrink: 0;
+	}
+
+	/* Right Canvas */
+	.zm-main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		background: var(--wb-surface);
+		position: relative;
+	}
+
+	.zm-canvas-header {
+		height: 38px;
+		padding: 0 14px 0 24px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		flex-shrink: 0;
+	}
+
+	.zm-ch-left {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.zm-ch-title {
+		font-size: 13.5px;
+		font-weight: 600;
+		color: var(--wb-text);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.zm-ch-tools {
+		display: flex;
+		align-items: center;
+		gap: 3px;
+		flex-shrink: 0;
+	}
+
+	.zm-ch-sep {
+		width: 1px;
+		height: 14px;
+		background: var(--wb-border);
+		margin-inline: 3px;
+	}
+
+	.zm-find-bar {
+		position: absolute;
+		top: 42px;
+		right: 16px;
+		z-index: 8;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 8px;
+		border-radius: 8px;
+		background: var(--wb-bg);
+		border: 1px solid var(--wb-border);
+		box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+		opacity: 0;
+		transform: translateY(-8px) scale(0.96);
+		pointer-events: none;
+		transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-find-bar.is-open {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+		pointer-events: auto;
+	}
+
+	.zm-find-bar input {
+		width: 150px;
+		border: none;
+		outline: none;
+		background: transparent;
+		color: var(--wb-text);
+		font-size: 12px;
+	}
+
+	.zm-find-count {
+		font-size: 11px;
+		color: var(--wb-muted);
+	}
+
+	.zm-find-bar button {
+		border: none;
+		background: transparent;
+		color: var(--wb-muted);
+		cursor: pointer;
+		font-size: 12px;
+	}
+
+	.zm-toast {
+		position: absolute;
+		bottom: 14px;
+		right: 16px;
+		z-index: 10;
+		padding: 6px 12px;
+		border-radius: 8px;
+		background: var(--wb-accent);
+		color: #fff;
+		font-size: 12px;
+		font-weight: 500;
+		opacity: 0;
+		transform: translateY(10px) scale(0.96);
+		pointer-events: none;
+		transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-toast.is-open {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+
+	.zm-pane-anim {
+		animation: zmPaneEnter 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	@keyframes zmPaneEnter {
+		0% { opacity: 0; transform: translateY(8px); }
+		100% { opacity: 1; transform: translateY(0); }
+	}
+
+	.zm-sync-flash {
+		animation: zmSyncFlash 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+		border-radius: 4px;
+		padding-inline: 3px;
+	}
+
+	@keyframes zmSyncFlash {
+		0% { background: color-mix(in srgb, var(--wb-accent) 28%, transparent); }
+		100% { background: transparent; }
+	}
+
+	/* Panes */
+	.zm-panes {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		flex: 1;
+		min-width: 0;
+	}
+
+	.zm-app-window[data-mode='preview'] .zm-source {
+		display: none;
+	}
+
+	.zm-app-window[data-mode='source'] .zm-preview {
+		display: none;
+	}
+
+	.zm-app-window[data-mode='split'] .zm-panes {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.zm-app-window[data-mode='split'] .zm-source {
+		border-right: 1px solid var(--wb-border);
+	}
+
+	.zm-pane {
+		min-width: 0;
+		padding: 6px 24px 22px;
+	}
+
+	.zm-app-window[data-mode='preview'] .zm-preview {
+		padding-inline: clamp(20px, 4vw, 44px);
+	}
+
+	/* Source editor */
+	.zm-code-wrap {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		height: 100%;
+		min-width: 0;
+		gap: 14px;
+	}
+
+	.zm-lines {
+		margin: 0;
+		padding-left: 2rem;
+		list-style: decimal;
+		font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+		font-size: 12.5px;
+		line-height: 1.7;
+		color: var(--wb-text);
+		overflow-x: auto;
+	}
+
+	.zm-lines li::marker {
+		color: var(--wb-muted);
+		font-size: 11px;
+	}
+
+	.tok-h { color: var(--wb-heading); font-weight: 600; }
+	.tok-b { font-weight: 600; }
+	.tok-kw { color: var(--wb-keyword); font-weight: 600; }
+	.tok-str { color: var(--wb-string); }
+	.tok-muted { color: var(--wb-muted); }
+
+	.zm-status-pill {
+		align-self: flex-end;
+		padding: 2px 10px;
+		border-radius: 999px;
+		background: var(--wb-code);
+		border: 1px solid var(--wb-border);
+		color: var(--wb-muted);
+		font-size: 11px;
+	}
+
+	/* Preview Document */
+	.zm-doc {
+		max-width: 680px;
+		font-size: 13.5px;
+		line-height: 1.68;
+		color: var(--wb-text);
+	}
+
+	.zm-doc-lead {
+		margin: 0 0 10px;
+	}
+
+	.zm-doc-p {
+		margin: 10px 0;
+	}
+
+	.zm-doc h1 {
+		margin: 0 0 12px;
+		font-size: 20px;
+		font-weight: 600;
+		padding-bottom: 6px;
+		border-bottom: 1px solid var(--wb-border);
+	}
+
+	.zm-doc h2 {
+		margin: 18px 0 8px;
+		font-size: 16.5px;
+		font-weight: 600;
+		letter-spacing: -0.015em;
+	}
+
+	.zm-doc-ul {
+		margin: 0 0 12px;
+		padding-left: 18px;
+	}
+
+	.zm-doc-ul > li {
+		margin-bottom: 6px;
+	}
+
+	.zm-doc-ul ul {
+		margin-top: 6px;
+		padding-left: 18px;
+		list-style-type: circle;
+		display: grid;
+		gap: 5px;
+	}
+
+	.zm-doc code {
+		font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+		font-size: 0.88em;
+		padding: 1px 6px;
+		border-radius: 5px;
+		background: var(--wb-code);
+		border: 1px solid var(--wb-border);
+	}
+
+	.zm-doc-hr {
+		border: none;
+		border-top: 1px solid var(--wb-border);
+		margin: 18px 0 14px;
+	}
+
+	.zm-doc-table {
+		width: 100%;
+		border-collapse: collapse;
+		border: 1px solid var(--wb-border);
+		font-size: 13px;
+		margin-top: 10px;
+	}
+
+	.zm-doc-table th {
+		background: var(--wb-code);
+		text-align: left;
+		padding: 7px 10px;
+		border-bottom: 1px solid var(--wb-border);
+	}
+
+	.zm-doc-table td {
+		padding: 7px 10px;
+		border-bottom: 1px solid var(--wb-border);
+	}
+
+	.zm-doc-table tr:last-child td {
+		border-bottom: none;
+	}
+
+	/* Authentic Mermaid Container */
+	.zm-mermaid-box {
+		position: relative;
+		margin: 12px 0;
+		padding: 16px 14px 12px;
+		background: var(--wb-diag-bg);
+		border: 1px solid var(--wb-border);
+		border-radius: 10px;
+	}
+
+	.zm-mermaid-expand {
+		position: absolute;
+		top: 10px;
+		right: 10px;
+		width: 28px;
+		height: 28px;
+		border-radius: 7px;
+		border: 1px solid var(--wb-border);
+		background: var(--wb-sel);
+		color: var(--wb-muted);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		cursor: pointer;
+		transition: border-color 0.14s ease, color 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-mermaid-expand svg {
+		width: 14px;
+		height: 14px;
+	}
+
+	.zm-mermaid-expand:hover {
+		color: var(--wb-text);
+		border-color: var(--wb-accent);
+		transform: scale(1.06);
+	}
+
+	.zm-mermaid-expand:active {
+		transform: scale(0.92);
+	}
+
+	.zm-mermaid-svg {
+		width: 100%;
+		max-width: 540px;
+		height: auto;
+		display: block;
+		margin-inline: auto;
+		color: var(--wb-text);
+	}
+
+	.zm-diag-edges {
+		stroke: var(--wb-text);
+		color: var(--wb-text);
+		opacity: 0.78;
+	}
+
+	.zm-diag-pill rect {
+		fill: var(--wb-surface);
+		stroke: var(--wb-border);
+		stroke-width: 1;
+	}
+
+	.zm-diag-pill text {
+		fill: var(--wb-muted);
+		font-size: 10.5px;
+		font-family: 'SF Mono', ui-monospace, monospace;
+	}
+
+	.zm-diag-nodes rect {
+		fill: var(--wb-node-fill);
+		stroke: var(--wb-node-stroke);
+		stroke-width: 1.4;
+	}
+
+	.zm-diag-nodes text {
+		fill: var(--wb-text);
+		font-size: 12.5px;
+		font-weight: 500;
+	}
+
+	.zm-diag-nodes .zm-node-sub {
+		fill: var(--wb-muted);
+		font-size: 10px;
+		font-weight: 400;
+	}
+
+	.zm-tasks {
+		margin: 10px 0 0;
+		padding: 0;
+		list-style: none;
+		display: grid;
+		gap: 6px;
+	}
+
+	.zm-tasks label {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		cursor: pointer;
+	}
+
+	.zm-tasks input[type='checkbox'] {
+		accent-color: var(--wb-accent);
+		width: 14px;
+		height: 14px;
+		transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+
+	.zm-tasks input[type='checkbox']:checked {
+		transform: scale(1.06);
+	}
+
+	.zm-tasks input[type='checkbox']:active {
+		transform: scale(0.86);
+	}
+
+	.zm-doc-flash {
+		animation: zmFlash 0.9s ease;
+	}
+
+	@keyframes zmFlash {
+		0% { background: color-mix(in srgb, var(--wb-accent) 22%, transparent); border-radius: 4px; }
+		100% { background: transparent; }
+	}
+
+	:global(.zm-find-hl) {
+		background: rgba(235, 185, 65, 0.42);
+		border-radius: 3px;
+		padding-inline: 1px;
+	}
+
+	.is-hidden {
+		display: none !important;
+	}
+
+	/* Theme Swatch Bar */
+	.zm-wb-bar {
+		margin-top: 1rem;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 1rem;
+	}
+
+	.zm-wb-hint {
+		font-size: 0.8125rem;
+		color: var(--zm-muted);
+	}
+
+	.zm-wb-swatches {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	.zm-wb-swatch {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.32rem 0.7rem;
+		border-radius: 999px;
+		border: 1px solid var(--zm-border);
+		background: var(--zm-surface);
+		color: var(--zm-muted);
+		font-size: 0.8rem;
+		cursor: pointer;
+		transition:
+			border-color 0.14s ease,
+			color 0.14s ease,
+			transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-wb-swatch:active {
+		transform: scale(0.95);
+	}
+
+	.zm-wb-swatch:hover,
+	.zm-wb-swatch[aria-checked='true'] {
+		border-color: var(--zm-accent);
+		color: var(--zm-text);
+		font-weight: 600;
+	}
+
+	.zm-wb-swatch-dot {
+		width: 14px;
+		height: 14px;
+		border-radius: 50%;
+		border: 1px solid;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.zm-wb-swatch-dot i {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		display: block;
+	}
+
+	/* Lightbox Modal */
+	.zm-lb {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+		background: var(--zm-overlay);
+		backdrop-filter: blur(4px);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 1.5rem;
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transition: opacity 0.22s ease, visibility 0.22s ease;
+	}
+
+	.zm-lb.is-open {
+		opacity: 1;
+		visibility: visible;
+		pointer-events: auto;
+	}
+
+	.zm-lb-card {
+		width: min(820px, 100%);
+		background: var(--zm-surface);
+		border: 1px solid var(--zm-border);
+		border-radius: 12px;
+		overflow: hidden;
+		transform: scale(0.93) translateY(14px);
+		transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.zm-lb.is-open .zm-lb-card {
+		transform: scale(1) translateY(0);
+	}
+
+	.zm-lb-toolbar {
+		padding: 0.65rem 0.9rem;
+		background: var(--zm-chrome);
+		border-bottom: 1px solid var(--zm-border);
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.zm-lb-title {
+		font-size: 0.84rem;
+		font-weight: 600;
+		color: var(--zm-text);
+	}
+
+	.zm-lb-controls {
+		display: inline-flex;
+		gap: 0.35rem;
+	}
+
+	.zm-lb-controls button {
+		min-width: 28px;
+		height: 28px;
+		padding-inline: 0.45rem;
+		border-radius: 6px;
+		border: 1px solid var(--zm-border);
+		background: var(--zm-surface);
+		color: var(--zm-text);
+		font-size: 0.8rem;
+		cursor: pointer;
+	}
+
+	.zm-lb-stage {
+		padding: 2rem 1.5rem;
+		overflow: auto;
+		display: flex;
+		justify-content: center;
+		background: var(--zm-canvas);
+		--wb-text: var(--zm-text);
+		--wb-muted: var(--zm-muted);
+		--wb-surface: var(--zm-surface);
+		--wb-border: var(--zm-border);
+		--wb-node-fill: var(--zm-code-bg);
+		--wb-node-stroke: var(--zm-accent);
+	}
+
+	.zm-lb-stage svg {
+		width: 560px;
+		max-width: none;
+		transition: transform 0.14s ease;
+	}
+
+	@media (max-width: 860px) {
+		.zm-wc-stage {
+			border-radius: 16px;
+			padding: 0.85rem;
+		}
+		.zm-app-window {
+			grid-template-columns: minmax(0, 1fr);
+			min-height: 440px;
+		}
+		.zm-app-window[data-sidebar='open'] .zm-sb {
+			display: none;
+		}
+		.zm-app-window[data-sidebar='open'] .zm-restore-sb {
+			display: none;
+		}
+		.zm-app-window[data-mode='split'] .zm-panes {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.zm-app-window[data-mode='split'] .zm-source {
+			border-right: none;
+			border-bottom: 1px solid var(--wb-border);
+		}
+		.zm-canvas-header {
+			padding-inline: 12px;
+		}
+		.zm-pane {
+			padding: 6px 14px 18px;
+		}
+	}
+</style>
+
+<script define:vars={{ docNames: { doc1: t.doc1Name, doc2: t.doc2Name, doc3: t.doc3Name, doc4: t.doc4Name } }}>
+	const wb = document.getElementById('zm-workbench');
+	const stage = document.getElementById('zm-wc-stage');
+	const card3d = document.getElementById('zm-wb-3d');
+	const fnEl = document.getElementById('zm-wb-filename');
+	let userPickedTheme = false;
+
+	const moveThumb = (thumb, btn) => {
+		if (!thumb || !btn) return;
+		thumb.style.transform = `translateX(${btn.offsetLeft}px)`;
+	};
+
+	const replayPaneAnim = () => {
+		const activePanes = document.querySelectorAll('.zm-code-wrap:not(.is-hidden), .zm-doc:not(.is-hidden)');
+		activePanes.forEach((el) => {
+			el.classList.remove('zm-pane-anim');
+			void el.offsetWidth;
+			el.classList.add('zm-pane-anim');
+		});
+	};
+
+	// Sidebar toggle
+	const toggleSidebar = () => {
+		if (!wb) return;
+		wb.dataset.sidebar = wb.dataset.sidebar === 'open' ? 'closed' : 'open';
+	};
+	document.getElementById('zm-wb-sidebar-btn')?.addEventListener('click', toggleSidebar);
+	document.getElementById('zm-wb-restore-btn')?.addEventListener('click', toggleSidebar);
+
+	// Sidebar Files vs Outline tab (with sliding thumb + enter anim)
+	const sbThumb = document.getElementById('zm-sb-thumb');
+	const sbTabBtns = Array.from(document.querySelectorAll('[data-sb-tab]'));
+	sbTabBtns.forEach((btn) => {
+		btn.addEventListener('click', () => {
+			if (!wb) return;
+			const tab = btn.getAttribute('data-sb-tab');
+			wb.dataset.sbTab = tab;
+			sbTabBtns.forEach((b) => {
+				const on = b === btn;
+				b.classList.toggle('is-on', on);
+				b.setAttribute('aria-selected', String(on));
+			});
+			moveThumb(sbThumb, btn);
+			const filesEl = document.getElementById('zm-sb-files');
+			const searchEl = document.getElementById('zm-sb-search-wrap');
+			const outlineEl = document.getElementById('zm-sb-outline');
+			filesEl?.classList.toggle('is-hidden', tab !== 'files');
+			searchEl?.classList.toggle('is-hidden', tab !== 'files');
+			outlineEl?.classList.toggle('is-hidden', tab !== 'outline');
+			const activeList = tab === 'files' ? filesEl : outlineEl;
+			if (activeList) {
+				activeList.classList.remove('zm-pane-anim');
+				void activeList.offsetWidth;
+				activeList.classList.add('zm-pane-anim');
+			}
+		});
+	});
+	moveThumb(sbThumb, document.querySelector('[data-sb-tab].is-on'));
+	requestAnimationFrame(() => sbThumb?.classList.add('is-ready'));
+
+	// Collapsible folders
+	document.querySelectorAll('[data-folder-toggle]').forEach((btn) => {
+		btn.addEventListener('click', () => {
+			const id = btn.getAttribute('data-folder-toggle');
+			const body = id ? document.querySelector(`[data-folder-body="${id}"]`) : null;
+			if (!body) return;
+			const collapsed = body.classList.toggle('is-collapsed');
+			btn.classList.toggle('is-open', !collapsed);
+		});
+	});
+
+	// File filter search
+	const filterInput = document.getElementById('zm-file-filter');
+	filterInput?.addEventListener('input', () => {
+		const q = filterInput.value.trim().toLowerCase();
+		document.querySelectorAll('.zm-tree-file').forEach((row) => {
+			const name = (row.getAttribute('data-name') || row.textContent || '').toLowerCase();
+			row.classList.toggle('is-hidden', Boolean(q) && !name.includes(q));
+		});
+		if (q) {
+			document.querySelectorAll('.zm-tree-children').forEach((c) => c.classList.remove('is-collapsed'));
+		}
+	});
+
+	// Switch document
+	const selectDoc = (doc) => {
+		if (!wb || !doc) return;
+		wb.dataset.doc = doc;
+		if (fnEl && docNames[doc]) fnEl.textContent = docNames[doc];
+		document.querySelectorAll('.zm-tree-file').forEach((b) => {
+			b.classList.toggle('is-active', b.getAttribute('data-set-doc') === doc);
+		});
+		document.querySelectorAll('[data-doc-panel]').forEach((panel) => {
+			panel.classList.toggle('is-hidden', panel.getAttribute('data-doc-panel') !== doc);
+		});
+		document.querySelectorAll('[data-outline-for]').forEach((ol) => {
+			ol.classList.toggle('is-hidden', ol.getAttribute('data-outline-for') !== doc);
+		});
+		replayPaneAnim();
+	};
+
+	document.querySelectorAll('[data-set-doc]').forEach((btn) => {
+		btn.addEventListener('click', () => selectDoc(btn.getAttribute('data-set-doc')));
+	});
+	document.getElementById('zm-new-draft-btn')?.addEventListener('click', () => selectDoc('doc4'));
+
+	// Outline click -> scroll & highlight heading
+	document.querySelectorAll('[data-jump]').forEach((btn) => {
+		btn.addEventListener('click', () => {
+			const id = btn.getAttribute('data-jump');
+			const target = id ? document.getElementById(id) : null;
+			if (target) {
+				target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+				target.classList.remove('zm-doc-flash');
+				void target.offsetWidth;
+				target.classList.add('zm-doc-flash');
+			}
+		});
+	});
+
+	// Source / Split / Preview toggle (with sliding thumb + enter anim)
+	const modeThumb = document.getElementById('zm-mode-thumb');
+	const modeBtns = Array.from(document.querySelectorAll('[data-set-mode]'));
+	modeBtns.forEach((btn) => {
+		btn.addEventListener('click', () => {
+			if (!wb) return;
+			const mode = btn.getAttribute('data-set-mode');
+			wb.dataset.mode = mode;
+			modeBtns.forEach((b) => b.classList.toggle('is-on', b === btn));
+			moveThumb(modeThumb, btn);
+			replayPaneAnim();
+		});
+	});
+	moveThumb(modeThumb, document.querySelector('[data-set-mode].is-on'));
+	requestAnimationFrame(() => modeThumb?.classList.add('is-ready'));
+
+	// Sync interactive checkboxes to source pane with highlight pulse
+	document.querySelectorAll('[data-sync-task]').forEach((cb) => {
+		cb.addEventListener('change', () => {
+			const targetId = cb.getAttribute('data-sync-task');
+			const target = targetId ? document.getElementById(targetId) : null;
+			if (target) {
+				target.textContent = cb.checked ? '- [x]' : '- [ ]';
+				target.classList.remove('zm-sync-flash');
+				void target.offsetWidth;
+				target.classList.add('zm-sync-flash');
+			}
+		});
+	});
+
+	// Find bar
+	const findBar = document.getElementById('zm-find-bar');
+	const findInput = document.getElementById('zm-find-input');
+	const findCount = document.getElementById('zm-find-count');
+	const clearHighlights = () => {
+		document.querySelectorAll('.zm-find-hl').forEach((mark) => {
+			const parent = mark.parentNode;
+			if (parent) {
+				parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+				parent.normalize();
+			}
+		});
+	};
+	const runFind = (term) => {
+		clearHighlights();
+		const q = term.trim();
+		if (!q) {
+			if (findCount) findCount.textContent = '';
+			return;
+		}
+		const activeDoc = document.querySelector(`.zm-doc[data-doc-panel="${wb?.dataset.doc}"]`);
+		if (!activeDoc) return;
+		const walker = document.createTreeWalker(activeDoc, NodeFilter.SHOW_TEXT);
+		const nodes = [];
+		let n;
+		while ((n = walker.nextNode())) {
+			if (n.parentElement && !['SCRIPT', 'STYLE', 'SVG', 'text'].includes(n.parentElement.tagName)) {
+				nodes.push(n);
+			}
+		}
+		let count = 0;
+		const lowQ = q.toLowerCase();
+		nodes.forEach((node) => {
+			const val = node.nodeValue || '';
+			const idx = val.toLowerCase().indexOf(lowQ);
+			if (idx !== -1) {
+				const frag = document.createDocumentFragment();
+				frag.appendChild(document.createTextNode(val.slice(0, idx)));
+				const span = document.createElement('mark');
+				span.className = 'zm-find-hl';
+				span.textContent = val.slice(idx, idx + q.length);
+				frag.appendChild(span);
+				frag.appendChild(document.createTextNode(val.slice(idx + q.length)));
+				node.parentNode?.replaceChild(frag, node);
+				count++;
+			}
+		});
+		if (findCount) findCount.textContent = `${count}`;
+	};
+	document.getElementById('zm-find-toggle')?.addEventListener('click', () => {
+		const isOpen = findBar?.classList.toggle('is-open');
+		findBar?.setAttribute('aria-hidden', String(!isOpen));
+		if (isOpen) findInput?.focus();
+		else clearHighlights();
+	});
+	document.getElementById('zm-find-close')?.addEventListener('click', () => {
+		findBar?.classList.remove('is-open');
+		findBar?.setAttribute('aria-hidden', 'true');
+		clearHighlights();
+	});
+	findInput?.addEventListener('input', () => runFind(findInput.value));
+
+	// Export toast & settings jump
+	let toastTimer;
+	document.getElementById('zm-export-btn')?.addEventListener('click', () => {
+		const toast = document.getElementById('zm-toast');
+		if (!toast) return;
+		toast.classList.add('is-open');
+		toast.setAttribute('aria-hidden', 'false');
+		clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => {
+			toast.classList.remove('is-open');
+			toast.setAttribute('aria-hidden', 'true');
+		}, 2600);
+	});
+	document.getElementById('zm-settings-btn')?.addEventListener('click', () => {
+		document.getElementById('zm-theme-bar')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+	});
+
+	// Theme swatches with subtle tactile pulse
+	const applySwatch = (btn, withPulse = false) => {
+		if (!wb || !btn) return;
+		const raw = btn.getAttribute('data-vars');
+		if (!raw) return;
+		const vars = JSON.parse(raw);
+		Object.entries(vars).forEach(([k, v]) => wb.style.setProperty(k, v));
+		document.querySelectorAll('.zm-wb-swatch').forEach((s) => {
+			s.setAttribute('aria-checked', String(s === btn));
+		});
+		if (withPulse) {
+			wb.classList.remove('is-pulsing');
+			void wb.offsetWidth;
+			wb.classList.add('is-pulsing');
+		}
+	};
+	const syncWorkbenchWithPageTheme = () => {
+		if (userPickedTheme) return;
+		const theme = document.documentElement.dataset.theme === 'dark' ? 'default-dark' : 'default-light';
+		const match = document.querySelector(`.zm-wb-swatch[data-palette-id="${theme}"]`);
+		if (match) applySwatch(match, false);
+	};
+	document.querySelectorAll('.zm-wb-swatch').forEach((btn) => {
+		btn.addEventListener('click', () => {
+			userPickedTheme = true;
+			applySwatch(btn, true);
+		});
+	});
+	syncWorkbenchWithPageTheme();
+	new MutationObserver(syncWorkbenchWithPageTheme).observe(document.documentElement, {
+		attributes: true,
+		attributeFilter: ['data-theme'],
+	});
+
+	// Animated HiDPI Lightbox
+	const lb = document.getElementById('zm-lightbox');
+	const lbSvg = document.getElementById('zm-lb-svg');
+	let zoom = 1;
+	const setZoom = (z) => {
+		zoom = Math.min(2.2, Math.max(0.6, z));
+		if (lbSvg) lbSvg.style.transform = `scale(${zoom})`;
+		const resetBtn = document.getElementById('zm-lb-reset');
+		if (resetBtn) resetBtn.textContent = `${Math.round(zoom * 100)}%`;
+	};
+	const openLb = () => {
+		if (!lb) return;
+		setZoom(1);
+		lb.classList.add('is-open');
+		lb.setAttribute('aria-hidden', 'false');
+	};
+	const closeLb = () => {
+		if (!lb) return;
+		lb.classList.remove('is-open');
+		lb.setAttribute('aria-hidden', 'true');
+	};
+	document.querySelectorAll('[data-open-lightbox]').forEach((b) => b.addEventListener('click', openLb));
+	document.getElementById('zm-lb-close')?.addEventListener('click', closeLb);
+	document.getElementById('zm-lb-in')?.addEventListener('click', () => setZoom(zoom + 0.2));
+	document.getElementById('zm-lb-out')?.addEventListener('click', () => setZoom(zoom - 0.2));
+	document.getElementById('zm-lb-reset')?.addEventListener('click', () => setZoom(1));
+	lb?.addEventListener('click', (e) => {
+		if (e.target === lb) closeLb();
+	});
+	window.addEventListener('keydown', (e) => {
+		if (e.key === 'Escape' && lb && lb.classList.contains('is-open')) closeLb();
+	});
+
+	// Reversible Scroll 3D Flip + Stronger Pointer 3D Tilt + Watercolor Parallax
+	const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+	const coarse = window.matchMedia('(pointer: coarse)').matches;
+	if (!reduced && stage && card3d) {
+		let curX = 0, curY = 0, tgtX = 0, tgtY = 0;
+		let curBgX = 0, tgtBgX = 0;
+		let curScrollRx = 0, tgtScrollRx = 0;
+		let curScrollTy = 0, tgtScrollTy = 0;
+		let curScrollSc = 1, tgtScrollSc = 1;
+		let insideWindow = false;
+		let rafId = 0;
+
+		const updateScrollTargets = () => {
+			const rect = stage.getBoundingClientRect();
+			const vh = window.innerHeight || 900;
+
+			// Backdrop vertical parallax (-18px to +18px)
+			const progress = Math.max(-1, Math.min(1, (rect.top + rect.height / 2 - vh / 2) / vh));
+			stage.style.setProperty('--bg-parallax', `${(progress * -18).toFixed(2)}px`);
+
+			// Reversible 3D flip:
+			// When stage top sits low in viewport (e.g. initial hero load ~48% vh), pitched back +22deg, scaled 0.925.
+			// Scrolling down flips it smoothly upright to 0deg / scale 1.0 as stage reaches ~16% vh.
+			// Scrolling further past flips subtly -8deg; scrolling back up reverses the entire flip cleanly.
+			const enterStart = vh * 0.46;
+			const enterEnd = vh * 0.14;
+			if (rect.top > enterEnd) {
+				const raw = Math.max(0, Math.min(1, (rect.top - enterEnd) / (enterStart - enterEnd)));
+				const eased = raw * raw * (3 - 2 * raw);
+				tgtScrollRx = eased * 22;
+				tgtScrollTy = eased * 24;
+				tgtScrollSc = 1 - eased * 0.075;
+			} else {
+				const leaveRaw = Math.max(0, Math.min(1, (enterEnd - rect.top) / (vh * 0.55)));
+				tgtScrollRx = -leaveRaw * 8;
+				tgtScrollTy = 0;
+				tgtScrollSc = 1 - leaveRaw * 0.03;
+			}
+			const shadowY = 30 + Math.abs(tgtScrollRx) * 0.9;
+			wb?.style.setProperty('--win-shadow-y', `${shadowY.toFixed(1)}px`);
+		};
+
+		const tick = () => {
+			curX += (tgtX - curX) * 0.12;
+			curY += (tgtY - curY) * 0.12;
+			curBgX += (tgtBgX - curBgX) * 0.1;
+			curScrollRx += (tgtScrollRx - curScrollRx) * 0.16;
+			curScrollTy += (tgtScrollTy - curScrollTy) * 0.16;
+			curScrollSc += (tgtScrollSc - curScrollSc) * 0.16;
+
+			card3d.style.setProperty('--tilt-x', `${(curX + curScrollRx).toFixed(3)}deg`);
+			card3d.style.setProperty('--tilt-y', `${curY.toFixed(3)}deg`);
+			card3d.style.setProperty('--scroll-ty', `${curScrollTy.toFixed(2)}px`);
+			card3d.style.setProperty('--scroll-sc', curScrollSc.toFixed(4));
+			stage.style.setProperty('--bg-px', `${curBgX.toFixed(2)}px`);
+
+			const settled =
+				Math.abs(tgtX - curX) < 0.01 &&
+				Math.abs(tgtY - curY) < 0.01 &&
+				Math.abs(tgtBgX - curBgX) < 0.05 &&
+				Math.abs(tgtScrollRx - curScrollRx) < 0.01 &&
+				Math.abs(tgtScrollTy - curScrollTy) < 0.05 &&
+				Math.abs(tgtScrollSc - curScrollSc) < 0.0005;
+
+			if (!settled) {
+				rafId = requestAnimationFrame(tick);
+			} else {
+				rafId = 0;
+			}
+		};
+		const kick = () => {
+			if (!rafId) rafId = requestAnimationFrame(tick);
+		};
+
+		updateScrollTargets();
+		// Snap initial scroll values immediately on page load so hero starts cleanly in its 3D pose
+		curScrollRx = tgtScrollRx;
+		curScrollTy = tgtScrollTy;
+		curScrollSc = tgtScrollSc;
+		kick();
+
+		window.addEventListener('scroll', () => {
+			updateScrollTargets();
+			kick();
+		}, { passive: true });
+		window.addEventListener('resize', () => {
+			updateScrollTargets();
+			kick();
+		}, { passive: true });
+
+		if (!coarse) {
+			wb?.addEventListener('mouseenter', () => { insideWindow = true; });
+			wb?.addEventListener('mouseleave', () => { insideWindow = false; });
+
+			stage.addEventListener('pointermove', (e) => {
+				if (lb && lb.classList.contains('is-open')) {
+					tgtX = 0; tgtY = 0; tgtBgX = 0; kick(); return;
+				}
+				const rect = stage.getBoundingClientRect();
+				const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+				const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+				const maxTilt = insideWindow ? 2.4 : 8.0;
+				tgtY = nx * maxTilt;
+				tgtX = -ny * (maxTilt * 0.82);
+				tgtBgX = -nx * 10;
+				wb?.style.setProperty('--sheen-x', `${((e.clientX - rect.left) / rect.width * 100).toFixed(1)}%`);
+				wb?.style.setProperty('--sheen-y', `${((e.clientY - rect.top) / rect.height * 100).toFixed(1)}%`);
+				kick();
+			});
+
+			stage.addEventListener('pointerleave', () => {
+				tgtX = 0;
+				tgtY = 0;
+				tgtBgX = 0;
+				insideWindow = false;
+				kick();
+			});
+		}
+	}
+</script>
