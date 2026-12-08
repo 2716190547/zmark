@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-4B5563?style=flat-square)](#download-and-install)
 [![Languages](https://img.shields.io/badge/i18n-10%20Locales-10B981?style=flat-square)](#highlights)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Download Installers](https://github.com/2716190547/zmark/releases/latest) · [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub Repo](https://github.com/2716190547/zmark)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Website](https://2716190547.github.io/zmark/) · [Download Installers](https://github.com/2716190547/zmark/releases/latest) · [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub Repo](https://github.com/2716190547/zmark)
 
 </div>
 
@@ -39,7 +39,7 @@
 | **Markdown & Code Engine** | GitHub-style adaptive tables, clickable inline `[toc]` outline cards, `<br>` / `<br/>` line breaks, interactive task lists (`- [ ]` / `- [x]`), nested lists, blockquotes, horizontal rules, multi-language fenced code syntax highlighting with one-click copy, and source mode editing for Rust, Python, TypeScript/JS, C/C++, Java, Go, JSON, YAML, TOML, HTML/CSS, shell scripts, and plain text. |
 | **Mermaid & Local Media** | Native local `rusty-mermaid` SVG rendering with UTF-8/CJK labels and automatic wrapping for long flowchart node labels; local PNG/JPEG/GIF/WebP/SVG previews (relative to document, absolute path, or built-in `zmark-asset://` vector illustrations); click any diagram or image to zoom and pan in the HiDPI Lightbox. |
 | **Workspace & Navigation** | Multi-root folder tree, loose external files, and scratch drafts; fast filename filtering (`Files`) and one-click toggle to document heading tree (`Outline`); Shift / Cmd / Ctrl multi-select, batch hide with 5-second undo, Move to Trash, inline double-click rename, pinning files and folders to the top of their folder, a drag-resizable sidebar edge, and in-document highlighted Find (`Cmd+F` / `Ctrl+F`). |
-| **Themes & Typography** | Light, Dark, and System appearance modes; **7 curated palettes** (*Claude Warm*, *macOS Native*, *Tokyo Night*, *Nord*, *GitHub Light*, *Solarized*, *One Dark*) plus a **Custom Theme Editor** with separate light/dark color pickers for UI and syntax tokens; separate body and code fonts picked from installed families, font size, a reading column width you can drag from its edges in Preview, line height, Tab size, line numbers, and Reduced Motion. |
+| **Themes & Typography** | Light, Dark, and System appearance modes; **8 curated palettes** (*Default*, *Claude Warm*, *macOS Native*, *Tokyo Night*, *Nord*, *GitHub Light*, *Solarized*, *One Dark*) plus a **Custom Theme Editor** with separate light/dark color pickers for UI and syntax tokens; separate body and code fonts picked from installed families, font size, a reading column width you can drag from its edges in Preview, line height, Tab size, line numbers, and Reduced Motion. |
 | **Rebindable Shortcuts & Welcome** | **17 customizable shortcuts** with live keystroke recording, `Backspace` unbinding, and conflict detection/replacement in **Settings → Shortcuts**; a named welcome showcase document (`Welcome to ZMark.md`) with interactive `[toc]` navigation and vector SVG illustrations, shown until you close it and restorable from **Settings → About**. |
 | **i18n & Export** | **10 UI languages** (`Auto`, English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español, Русский, Português) and standalone HTML export (`Cmd+Shift+E` / `Ctrl+Shift+E`). |
 
@@ -96,9 +96,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.19`** bounds SVG preview and lightbox raster sizes during zoom and pan, refines the light paper palette and table/diagram harmony, and improves Mermaid label placement and authored colors. [Release Notes](docs/releases/v0.2.19.md)
-
-**Beta `v0.2.20-beta.4`** improves preview text selection and link hit-testing against GPUI layout, persists view mode and sidebar folder expansion across restarts, upgrades the Settings → About logo to a theme-adaptive flat badge, and fixes Mermaid parallelogram parsing and the Windows leading titlebar drag area. [Beta release notes](docs/releases/v0.2.20-beta.4.md)
+**Stable release `v0.2.20`** adds Mermaid `%%{init}%%` theme variables, sequence `rect` regions, spanning `Note over`, HTML `<table>` rendering, `StyledText`-accurate preview selection/link hit-testing, persistent view mode & sidebar folder expansion, a native macOS menu bar, adaptive Linux CSD/SSD window chrome, and an updated auto-versioned website. [Release Notes](docs/releases/v0.2.20.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

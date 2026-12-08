@@ -1,6 +1,6 @@
 # 版本与发布
 
-当前稳定版为 **0.2.19**，见 [v0.2.19 发布说明](v0.2.19.md)。当前预发行版改进了预览选区与链接命中测试、持久化视图模式与侧边栏目录展开状态、优化了「关于」页水彩与自适应 Logo 徽章，并修复了 Mermaid 平行四边形语法与 Windows 标题栏拖拽区域，见 [v0.2.20-beta.4 发布说明](v0.2.20-beta.4.md)。
+当前稳定版为 **0.2.20**，见 [v0.2.20 发布说明](v0.2.20.md)。本版整合了 Mermaid `%%{init}%%` 主题与时序图 `rect`、常见 HTML 表格、GPUI `StyledText` 选区与链接命中、工作区状态持久化、macOS 原生菜单栏以及 Linux CSD/SSD 窗口控制自适应。历史预发行说明见 [v0.2.20-beta.4 发布说明](v0.2.20-beta.4.md)。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 
@@ -9,6 +9,7 @@
 - `crates/zmark_app/Cargo.toml`、`crates/zmark_core/Cargo.toml`、`crates/release_tool/Cargo.toml` 和对应的 `Cargo.lock` 项使用同一版本。
 - About 从 app 的 `CARGO_PKG_VERSION` 读取；macOS `Info.plist`、CI 安装包名和 Windows NSIS `VERSION` 从 app manifest 生成，无需另改常量。
 - 同步中英文 README 的当前版本和说明链接；新增 `docs/releases/v<version>.md`。历史计划、历史测量和第三方依赖版本不随应用版本替换。
+- **官网（GitHub Pages）**：`website/src/lib/release.ts` 在 Astro 构建期自动读取 `crates/zmark_app/Cargo.toml` 的版本号生成默认标签与各平台安装包直链，客户端再通过 GitHub Latest API 渐进增强；`website/` 仅在合并推送到 `master` 时部署。
 - `rust-toolchain.toml` 与 CI 固定 Rust 1.100.0；使用 rustup 的 Cargo，避免 PATH 中旧 Cargo 覆盖工具链选择。
 
 ## 验证与推送
@@ -47,3 +48,11 @@ DMG 与 Linux 包由 GitHub 提供。发布记录须分别写明 source commit�
 4. **核对并记录耗时。** 以 Gitee 最新版 API 返回正式版标签和四项资产齐全为同步完成。记录从 GitHub 公开到镜像齐全的总耗时、两个安装包各自的上传耗时和重试原因。排查慢上传时同时记录上传字节数、平均上传速率和首字节响应时间，以区分传输停滞与等待响应。GitHub 发布结果与 Gitee 同步结果分别记录。
 
 `v0.2.17` 从 GitHub 正式版公开到确认 Gitee 四项资产齐全约 21 分钟。Actions 从开始下载到开始上传约 3 秒，Windows 安装包上传耗时 4 分 40 秒，macOS ZIP 首次上传在 15 分钟后超时。取消远端任务后，本机补传同一份 ZIP 耗时 15 秒，两份清单各约 1 秒。下一次稳定版会记录两个安装包的本机耗时和整条链路耗时。[Actions 日志](https://github.com/2716190547/zmark/actions/runs/46365723768) · [Gitee 正式版](https://gitee.com/zeng_sc/zmark-releases/releases/tag/v0.2.17)
+
+### 官网（GitHub Pages）同步规范
+
+官网源代码位于 `website/`，由 `.github/workflows/website.yml` 在推送到 `master` 分支且命中 `website/**`、`crates/zmark_app/Cargo.toml` 或 `.github/workflows/website.yml` 时自动构建并部署到 [`https://2716190547.github.io/zmark/`](https://2716190547.github.io/zmark/)。
+
+1. **构建期自动同步版本号**：`website/src/lib/release.ts` 直接读取 `crates/zmark_app/Cargo.toml` 的 `version` 写入首页版本徽章、更新日志链接和下载页各平台直链，客户端再用 GitHub Latest API 渐进刷新，无需手工修改官网中的版本号常量。
+2. **发布前文案与本地构建检查**：正式版发布前，若本版新增或调整了用户可见功能，先核对 `website/src/components/LandingPage.astro` 与 `website/src/content/docs/` 中的中英文介绍及指南文案，并运行 `cd website && npm run build` 确认静态构建成功且输出中的版本号与目标版本一致。
+3. **正式版发布后合并 `dev` 到 `master`**：GitHub 正式版与 Gitee 镜像核验完成后，将 `dev` 合入 `master` 并推送 `origin/master`，自动触发 `Deploy website` 工作流；等待工作流通过后，核对线上首页与下载页已展示新版本号（`v<version>`）及对应下载链接。

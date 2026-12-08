@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-4B5563?style=flat-square)](#下载与安装)
 [![Languages](https://img.shields.io/badge/i18n-10%20%E7%A7%8D%E8%AF%AD%E8%A8%80-10B981?style=flat-square)](#核心特性)
 
-[简体中文](README.zh-CN.md) · [English](README.md) · [下载安装包](https://github.com/2716190547/zmark/releases/latest) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
+[简体中文](README.zh-CN.md) · [English](README.md) · [官方网站](https://2716190547.github.io/zmark/) · [下载安装包](https://github.com/2716190547/zmark/releases/latest) · [Gitee 国内镜像](https://gitee.com/zeng_sc/zmark-releases/releases) · [GitHub 源码仓库](https://github.com/2716190547/zmark)
 
 </div>
 
@@ -39,7 +39,7 @@
 | **Markdown 与源码支持** | 完整支持标题、粗体/斜体/删除线、引用块、多层有序与无序列表、交互式任务清单（`[ ]` / `[x]`）、自适应列宽表格、`[toc]` 内嵌可点击目录、`<br>` / `<br/>` 换行与多语言代码块高亮（右上角一键复制）；非 Markdown 文件自动进入带行号的源码编辑模式。 |
 | **Mermaid 与本地媒体** | 基于 `rusty-mermaid` 本机渲染流程图，支持 UTF-8 节点标签和长标签自动换行；支持 PNG / JPEG / GIF / WebP / SVG 本地图片及内置 `zmark-asset://` 矢量插图（macOS 大图使用原生 ImageIO 缩略解码）；点击任意图表或图片进入 HiDPI 灯箱放大检视。 |
 | **工作区侧栏与大纲检索** | 侧栏分工作区文件夹、外部文件与草稿三组展示；支持按文件名实时模糊过滤，并可通过快捷键在**文件夹树**与**文档标题大纲**间快速互切；支持 Shift / Cmd / Ctrl 多选、批量移除（5 秒内可撤销）、移入废纸篓、双击标题原地重命名、将文件或文件夹置顶到所在文件夹最前、拖动边缘调整侧栏宽度以及文档内高亮查找。 |
-| **主题调色板与字体排印** | 支持浅色 / 深色 / 跟随系统；内置 **7 套精选主题**（克劳德温润、macOS 原生、东京之夜、北欧极简、GitHub 浅色、柔和浅黄、暗色极客）并提供浅色/深色独立的 **19 项完整颜色自定义编辑器**；可从已安装字体中分别选择正文与代码字体，可调节字号、阅读栏宽（预览中可拖动正文栏边缘）、行高、Tab 缩进、行号显示与减少动态效果。 |
+| **主题调色板与字体排印** | 支持浅色 / 深色 / 跟随系统；内置 **8 套精选主题**（默认纸面、克劳德温润、macOS 原生、东京之夜、北欧极简、GitHub 浅色、柔和浅黄、暗色极客）并提供浅色/深色独立的 **19 项完整颜色自定义编辑器**；可从已安装字体中分别选择正文与代码字体，可调节字号、阅读栏宽（预览中可拖动正文栏边缘）、行高、Tab 缩进、行号显示与减少动态效果。 |
 | **快捷键自定义与欢迎示例** | 内置 **17 项可点击重录快捷键**，支持 `Backspace` 清空、`Esc` 取消以及冲突检测一键覆盖；首次启动打开具名欢迎示范文档（`欢迎使用 ZMark.md`），内含交互式 `[toc]` 目录与内置矢量 SVG 插画；关闭后不再自动出现，可在「设置 > 关于」中重新打开。 |
 | **多语言与 HTML 导出** | 界面与欢迎文档全面覆盖 **10 种语言**（跟随系统、简体中文、繁體中文、English、日本語、한국어、Français、Deutsch、Español、Русский、Português），并支持一键导出排版美观的独立 HTML。 |
 
@@ -96,9 +96,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.19`** 限制 SVG 预览与灯箱缩放平移时的纹理尺寸，柔和亮色阅读纸张与表格/设置控件视觉对比度，并改进 Mermaid 节点与连线标签排版及原色保留。[版本更新说明](docs/releases/v0.2.19.md)
-
-**Beta `v0.2.20-beta.4`** 改进了预览选区与链接命中精度、重启持久化视图模式与侧边栏文件夹展开状态、将「设置 → 关于」Logo 升级为随主题自适应的轻量圆角徽章，并修复了 Mermaid 平行四边形语法与 Windows 标题栏拖拽区域。[Beta 更新说明](docs/releases/v0.2.20-beta.4.md)
+**稳定版 `v0.2.20`** 新增 Mermaid `%%{init}%%` 主题变量与时序图 `rect`/跨参与者 `Note`、常见 HTML `<table>` 原生渲染、基于 GPUI `StyledText` 的精准预览选区与链接命中、视图模式与侧边栏目录展开状态持久化、macOS 原生菜单栏与 Linux CSD/SSD 窗口控制自适应，并同步更新支持自动读取版本号的官网。[版本更新说明](docs/releases/v0.2.20.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 

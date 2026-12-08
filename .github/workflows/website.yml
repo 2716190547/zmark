@@ -3,7 +3,7 @@ name: Deploy website
 on:
   push:
     branches: [master]
-    paths: ['website/**', '.github/workflows/website.yml']
+    paths: ['website/**', 'crates/zmark_app/Cargo.toml', '.github/workflows/website.yml']
   workflow_dispatch:
 
 permissions:

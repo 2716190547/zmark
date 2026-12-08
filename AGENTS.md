@@ -24,7 +24,7 @@
 
 ## 分支与提交
 
-- 功能开发在 `dev` 分支进行；未经明确要求不 push、不建 PR、不改写 git 历史。
+- 功能开发在 `dev` 分支进行；未经明确要求不 push、不建 PR、不改写 git 历史。正式版发布完成后，按发布规范将 `dev` 合入 `master` 并推送以同步部署官网。
 - 本轮用户已于 2026-11-04 明确要求任务完成后上传 PR：由协调端在任务完成并通过自行审查和用户验收后推送交付分支、创建或更新对应 PR，附改动与验证结果并回传链接；保持 PR 打开供审阅，不自动关闭或合并。执行端继续按阶段交付回调，不提前发布未验收代码。
 - 按可独立验证的阶段提交，记录实际构建、验证与未跑范围。
 - 已派发任务若明确要求更严格的验证门槛，按该任务要求完成，不用新规则回溯减免。保留共享链路的有效历史回归保护。测试精简只删除有证据的重复、失效或已被更强检查替代的用例，不通过 ignore、放宽断言或缩小输入降低保护；详见 `docs/plans/test-suite-maintenance.md`。
@@ -63,6 +63,7 @@ GPUI 0.2 的窗口装饰、拖拽与灯箱变换限制已记录在 `docs/adr/002
 - 稳定版发布时，由发布机优先同步 Gitee，Actions 补传缺失资产。以 Gitee 最新版 API 确认两个安装包和两份签名更新清单齐全为同步完成。按 [发布指南](docs/releases/README.md#gitee-镜像发布规范) 交接上传任务并记录耗时。
 
 - 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
+- 正式版发布前须检查 `website/` 文案并本地运行 `cd website && npm run build` 验证构建与自动读取的版本号；GitHub 正式版与 Gitee 镜像核验完成后，将 `dev` 合入 `master` 并推送，以触发 `.github/workflows/website.yml` 自动部署官网并确认工作流成功。
 - 构建失败不要报告完成。
 - 报告改动文件、实际执行的检查和结果。已提交时附 commit hash，已运行 `cargo test --workspace` 时列出 passed/failed 数量。
 - 逐条对照需求说明：已完成 / 替代实现 / 未完成。

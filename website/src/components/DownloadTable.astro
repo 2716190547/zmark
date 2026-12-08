@@ -1,9 +1,10 @@
 ---
 import { Image } from 'astro:assets';
 import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
+import { GITEE_RELEASES_URL, RELEASE_ASSETS, RELEASE_TAG, RELEASE_TAG_URL, RELEASES_URL } from '../lib/release';
 
-const repo = 'https://github.com/2716190547/zmark/releases';
-const giteeRepo = 'https://gitee.com/zeng_sc/zmark-releases/releases';
+const repo = RELEASES_URL;
+const giteeRepo = GITEE_RELEASES_URL;
 const { zh = false } = Astro.props;
 
 const rows = [
@@ -24,12 +25,12 @@ const rows = [
 			<div class="zm-dl-rec-meta">
 				<div class="zm-dl-rec-top">
 					<span class="zm-dl-rec-kicker">{zh ? '推荐版本' : 'Recommended for your system'}</span>
-					<span class="zm-dl-ver" id="zm-version">{zh ? '最新发布' : 'Latest release'}</span>
+					<a class="zm-dl-ver" id="zm-version" href={RELEASE_TAG_URL} target="_blank" rel="noopener noreferrer">{RELEASE_TAG}</a>
 				</div>
 				<p class="zm-dl-rec-os" id="zm-rec-os">macOS (Apple Silicon) · .dmg</p>
 			</div>
 			<div class="zm-dl-rec-actions">
-				<a class="zm-dl-primary" id="zm-rec-btn" href={`${repo}/latest`}>
+				<a class="zm-dl-primary" id="zm-rec-btn" href={RELEASE_ASSETS['macos-dmg']}>
 					{zh ? '下载安装包' : 'Download'}
 				</a>
 				{zh && (
@@ -59,7 +60,7 @@ const rows = [
 							class="zm-dl-link"
 							data-key={row.key}
 							data-re={row.re.source}
-							href={`${repo}/latest`}
+							href={RELEASE_ASSETS[row.key as keyof typeof RELEASE_ASSETS]}
 						>
 							{row.label}
 						</a>
@@ -142,6 +143,12 @@ const rows = [
 		color: var(--sl-color-accent-high);
 		background: var(--sl-color-accent-low);
 		border-radius: 999px;
+		text-decoration: none;
+		transition: opacity 0.14s ease;
+	}
+
+	.zm-dl-ver:hover {
+		opacity: 0.85;
 	}
 
 	.zm-dl-rec-os {
@@ -260,7 +267,7 @@ const rows = [
 	}
 </style>
 
-<script define:vars={{ zh }}>
+<script define:vars={{ zh, defaultAssets: RELEASE_ASSETS, releasesUrl: RELEASES_URL }}>
 	const detectKey = () => {
 		const ua = navigator.userAgent || '';
 		const plat = navigator.platform || '';
@@ -277,7 +284,12 @@ const rows = [
 	const osEl = document.getElementById('zm-rec-os');
 	const btnEl = document.getElementById('zm-rec-btn');
 	if (osEl) osEl.textContent = rec.label;
-	if (btnEl) btnEl.textContent = rec.btn;
+	if (btnEl) {
+		btnEl.textContent = rec.btn;
+		if (btnEl instanceof HTMLAnchorElement && defaultAssets[rec.key]) {
+			btnEl.href = defaultAssets[rec.key];
+		}
+	}
 
 	fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
 		.then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -293,7 +305,12 @@ const rows = [
 				}
 			});
 			const v = document.getElementById('zm-version');
-			if (v && rel.tag_name) v.textContent = rel.tag_name;
+			if (v && rel.tag_name) {
+				v.textContent = rel.tag_name;
+				if (v instanceof HTMLAnchorElement) {
+					v.href = `${releasesUrl}/tag/${rel.tag_name}`;
+				}
+			}
 		})
 		.catch(() => {});
 </script>
