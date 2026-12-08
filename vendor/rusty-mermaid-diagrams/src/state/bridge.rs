@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, Point, Shape, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, Point, Shape, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_polygon, intersect_rect,
 };
 use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, NodeLabel};
@@ -70,7 +70,7 @@ pub struct DividerLine {
 
 /// Layout with the default text measurer.
 pub fn layout(diagram: &StateDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 /// Layout with a custom text measurer.

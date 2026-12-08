@@ -520,12 +520,22 @@ fn compute_table_column_layout(
         .max(1);
     let mut max_units = vec![0.0_f32; cols];
     for (idx, h) in headers.iter().enumerate() {
-        max_units[idx] = max_units[idx].max(visual_text_units(&h.plain_text()));
+        let w = h
+            .plain_text()
+            .lines()
+            .map(visual_text_units)
+            .fold(0.0_f32, f32::max);
+        max_units[idx] = max_units[idx].max(w);
     }
     for row in rows {
         for (idx, cell) in row.iter().enumerate() {
             if idx < cols {
-                max_units[idx] = max_units[idx].max(visual_text_units(&cell.plain_text()));
+                let w = cell
+                    .plain_text()
+                    .lines()
+                    .map(visual_text_units)
+                    .fold(0.0_f32, f32::max);
+                max_units[idx] = max_units[idx].max(w);
             }
         }
     }
@@ -970,7 +980,7 @@ fn render_block_element(
             }
 
             div()
-                .id("preview_table_scroll")
+                .id(SharedString::from(format!("preview_table_scroll_{block_ix}_{path}")))
                 .w_full()
                 .min_w(ui_rem(0.))
                 .overflow_x_scroll().restrict_scroll_to_axis()
@@ -987,18 +997,20 @@ fn render_block_element(
                         .overflow_hidden()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .bg(theme.table_header_bg())
-                                .when(rows.is_empty(), |el| el.rounded(px(5.)))
-                                .when(!rows.is_empty(), |el| {
-                                    el.rounded_t(px(5.))
-                                        .border_b_1()
-                                        .border_color(theme.table_border())
-                                })
-                                .flex()
-                                .children(header_cells),
-                        )
+                        .when(!header_cells.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .bg(theme.table_header_bg())
+                                    .when(rows.is_empty(), |el| el.rounded(px(5.)))
+                                    .when(!rows.is_empty(), |el| {
+                                        el.rounded_t(px(5.))
+                                            .border_b_1()
+                                            .border_color(theme.table_border())
+                                    })
+                                    .flex()
+                                    .children(header_cells),
+                            )
+                        })
                         .children(row_cells),
                 )
                 .into_any_element()
@@ -1999,14 +2011,17 @@ fn render_list_element(
 }
 
 /// Upper bound for a single inline image's displayed height, in points.
-pub const MAX_IMAGE_DISPLAY_HEIGHT: f32 = 400.0;
+/// Set to match `DEFAULT_COLUMN_WIDTH` (760pt) so landscape and square
+/// screenshots fill the reading column while tall portrait images are still
+/// capped instead of spanning multiple viewports.
+pub const MAX_IMAGE_DISPLAY_HEIGHT: f32 = 760.0;
 /// Height reserved for an image that is still decoding.
 const LOADING_IMAGE_HEIGHT: f32 = 120.0;
 
 /// Aspect ratio and maximum display width of an image of `width`×`height` pixels.
 /// The displayed height is capped by shrinking the width instead of
-/// letterboxing: a tall image must not own a whole viewport (it made the
-/// preview blocks huge and left big empty gaps).
+/// letterboxing: tall portrait images stay within `MAX_IMAGE_DISPLAY_HEIGHT`
+/// while landscape/square screenshots can fill the 760pt reading column.
 fn image_display_box(width: u32, height: u32) -> (f32, f32) {
     let ratio = width as f32 / height.max(1) as f32;
     (ratio, (MAX_IMAGE_DISPLAY_HEIGHT * ratio).min(width as f32))
@@ -2348,7 +2363,7 @@ mod copy_feedback_tests {
 
 #[cfg(test)]
 mod typography_tests {
-    use super::{compute_table_column_layout, heading_spacing};
+    use super::{compute_table_column_layout, heading_spacing, image_display_box, MAX_IMAGE_DISPLAY_HEIGHT};
     use zmark_core::ast::{InlineGroup, InlineItem};
 
     #[test]
@@ -2375,5 +2390,30 @@ mod typography_tests {
         assert!(layout[3].1 > layout[1].1 * 4.0, "meaning column should receive much wider share");
         assert!(layout[1].0 < layout[3].0, "narrow column min width should stay compact");
         assert!(total_min < 350.0, "4-column table should fit split pane without unnecessary x-scroll");
+    }
+
+    #[test]
+    fn image_display_box_fills_column_for_landscape_and_caps_tall_images() {
+        let (_, landscape_w) = image_display_box(1600, 975);
+        assert!(
+            landscape_w >= 760.0,
+            "16:10 screenshot must be allowed to fill the 760pt reading column, got {landscape_w}"
+        );
+
+        let (_, square_w) = image_display_box(1000, 1000);
+        assert!(
+            square_w >= 760.0,
+            "1:1 screenshot must fill the 760pt reading column, got {square_w}"
+        );
+
+        let (tall_ratio, tall_w) = image_display_box(400, 1600);
+        let tall_h = tall_w / tall_ratio;
+        assert!(
+            tall_h <= MAX_IMAGE_DISPLAY_HEIGHT + 0.01,
+            "tall portrait image must stay capped at {MAX_IMAGE_DISPLAY_HEIGHT}pt, got {tall_h}"
+        );
+
+        let (_, icon_w) = image_display_box(24, 16);
+        assert_eq!(icon_w, 24.0, "small icon must not be upscaled");
     }
 }

@@ -191,12 +191,22 @@ pub fn detect(input: &str) -> Option<DiagramKind> {
 /// - `%%` comment lines before the diagram keyword
 fn diagram_lines(input: &str) -> impl Iterator<Item = &str> {
     let mut in_acc_block = false;
+    let mut in_directive_block = false;
 
     input.lines().filter(move |line| {
         let trimmed = line.trim();
 
-        // Skip %%{...}%% directives
-        if trimmed.starts_with("%%{") && trimmed.ends_with("}%%") {
+        // Skip %%{...}%% directives (single-line or multi-line)
+        if in_directive_block {
+            if trimmed.contains("}%%") {
+                in_directive_block = false;
+            }
+            return false;
+        }
+        if trimmed.starts_with("%%{") {
+            if !trimmed.contains("}%%") {
+                in_directive_block = true;
+            }
             return false;
         }
 
@@ -268,7 +278,7 @@ pub fn render_to_scene(
         #[cfg(feature = "flowchart")]
         DiagramKind::Flowchart => {
             let diagram = flowchart::parser::parse(input)?;
-            let layout = flowchart::bridge::layout_with_theme(&diagram, &rusty_mermaid_core::SimpleTextMeasure::default(), theme);
+            let layout = flowchart::bridge::layout_with_theme(&diagram, &common::layout::SafeTextMeasure, theme);
             Ok(flowchart::to_scene(&layout, theme))
         }
         #[cfg(feature = "state")]
@@ -282,7 +292,7 @@ pub fn render_to_scene(
             let diagram = sequence::parser::parse(input)?;
             let layout = sequence::layout::layout(
                 &diagram,
-                &rusty_mermaid_core::SimpleTextMeasure::default(),
+                &common::layout::SafeTextMeasure,
             );
             Ok(sequence::to_scene(&layout, theme))
         }

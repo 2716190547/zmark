@@ -175,8 +175,24 @@ pub fn strip_html_tags(s: &str) -> String {
         let before_tag = &rest[..start];
         // Decode entities in the text before the <
         result.push_str(&decode_html_entities(before_tag));
-        if let Some(end) = rest[start..].find('>') {
-            let tag = &rest[start..start + end + 1];
+        let after_lt = &rest[start + 1..];
+        let looks_like_tag_start = {
+            let mut chars = after_lt.chars();
+            match chars.next() {
+                Some(c) if c.is_ascii_alphabetic() => true,
+                Some('/') => chars.next().is_some_and(|c| c.is_ascii_alphabetic()),
+                _ => false,
+            }
+        };
+        let closing = if looks_like_tag_start {
+            after_lt
+                .find('>')
+                .filter(|&end| !after_lt[..end].contains(['<', '\n']))
+        } else {
+            None
+        };
+        if let Some(end_after_lt) = closing {
+            let tag = &rest[start..start + 1 + end_after_lt + 1];
             // Convert line-break tags to newlines for multi-line rendering
             if tag.eq_ignore_ascii_case("<br>")
                 || tag.eq_ignore_ascii_case("<br/>")
@@ -184,11 +200,11 @@ pub fn strip_html_tags(s: &str) -> String {
             {
                 result.push('\n');
             }
-            rest = &rest[start + end + 1..];
+            rest = &after_lt[end_after_lt + 1..];
         } else {
-            // No closing '>' — treat rest as plain text
-            result.push_str(&decode_html_entities(&rest[start..]));
-            rest = "";
+            // Bare '<' (e.g. comparison operator) — keep literally
+            result.push('<');
+            rest = after_lt;
         }
     }
     result.push_str(&decode_html_entities(rest));

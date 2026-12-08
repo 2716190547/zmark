@@ -43,7 +43,7 @@ pub struct ReqEdgeLayout {
 }
 
 pub fn layout(diagram: &RequirementDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 pub fn layout_with_measurer(

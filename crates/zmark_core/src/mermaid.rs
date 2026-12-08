@@ -467,6 +467,186 @@ stateDiagram-v2
         assert!(res_none.contains(r#"width="1200.00""#));
         assert!(res_none.contains(r#"height="800.00""#));
     }
+
+    fn parse_viewbox_and_translate(svg: &str) -> (f64, f64, f64, f64) {
+        let (_, _, root) = find_root_svg_tag(svg).expect("root svg tag");
+        let vb = get_tag_attr(root, "viewBox").expect("viewBox attr");
+        let vb_nums = parse_svg_numbers(vb);
+        assert_eq!(vb_nums.len(), 4, "viewBox={vb}");
+        let g_pos = svg.find("<g transform=\"translate(").expect("outer g");
+        let g_end = g_pos + svg[g_pos..].find('>').unwrap() + 1;
+        let g_tag = &svg[g_pos..g_end];
+        let tr = get_tag_attr(g_tag, "transform").expect("transform attr");
+        let tr_nums = parse_svg_numbers(tr);
+        assert_eq!(tr_nums.len(), 2, "transform={tr}");
+        (vb_nums[2], vb_nums[3], tr_nums[0], tr_nums[1])
+    }
+
+    #[test]
+    fn start_circle_is_not_clipped_by_viewbox() {
+        let svg = render_to_svg("flowchart TD\nSTART((START)) --> A[step]\n").expect("should render");
+        let (vw, vh, tx, ty) = parse_viewbox_and_translate(&svg);
+        let c_start = svg.find("<circle ").expect("circle element");
+        let c_end = c_start + svg[c_start..].find('>').unwrap() + 1;
+        let c_tag = &svg[c_start..c_end];
+        let cx: f64 = get_tag_attr(c_tag, "cx").unwrap().parse().unwrap();
+        let cy: f64 = get_tag_attr(c_tag, "cy").unwrap().parse().unwrap();
+        let r: f64 = get_tag_attr(c_tag, "r").unwrap().parse().unwrap();
+        assert!(cy - r + ty >= 19.0, "top clipped: cy={cy}, r={r}, ty={ty}");
+        assert!(cy + r + ty <= vh - 19.0, "bottom clipped: cy={cy}, r={r}, ty={ty}, vh={vh}");
+        assert!(cx - r + tx >= 19.0, "left clipped: cx={cx}, r={r}, tx={tx}");
+        assert!(cx + r + tx <= vw - 19.0, "right clipped: cx={cx}, r={r}, tx={tx}, vw={vw}");
+    }
+
+    #[test]
+    fn edge_labels_with_less_than_keep_full_width_and_stay_in_viewbox() {
+        let code = "flowchart TD\nA -->|score < 0.60 (无匹配主体)| B\nA -->|0.60 <= score <= 0.80 (多选一)| C\n";
+        let svg = render_to_svg(code).expect("should render");
+        let (vw, vh, tx, ty) = parse_viewbox_and_translate(&svg);
+
+        let mut bg_widths = Vec::new();
+        for part in svg.split("<rect ").skip(1) {
+            let tag = &part[..part.find('>').unwrap()];
+            if get_tag_attr(tag, "rx") == Some("2") {
+                let x: f64 = get_tag_attr(tag, "x").unwrap().parse().unwrap();
+                let y: f64 = get_tag_attr(tag, "y").unwrap().parse().unwrap();
+                let w: f64 = get_tag_attr(tag, "width").unwrap().parse().unwrap();
+                let h: f64 = get_tag_attr(tag, "height").unwrap().parse().unwrap();
+                bg_widths.push(w);
+                assert!(x + tx >= 0.0 && x + w + tx <= vw, "rect x out of viewBox: {x}..{} vs vw={vw}", x + w);
+                assert!(y + ty >= 0.0 && y + h + ty <= vh, "rect y out of viewBox: {y}..{} vs vh={vh}", y + h);
+            }
+        }
+        assert_eq!(bg_widths.len(), 2, "expected 2 edge label background rects");
+        assert!(bg_widths.iter().all(|&w| w > 140.0), "edge label bg width truncated: {bg_widths:?}");
+    }
+
+    fn parse_svg_numbers(s: &str) -> Vec<f64> {
+        let mut nums = Vec::new();
+        let bytes = s.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b.is_ascii_digit() || b == b'-' || b == b'+' || b == b'.' {
+                let start = i;
+                i += 1;
+                let mut has_dot = b == b'.';
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    if c.is_ascii_digit() {
+                        i += 1;
+                    } else if c == b'.' && !has_dot {
+                        has_dot = true;
+                        i += 1;
+                    } else if (c == b'e' || c == b'E') && i + 1 < bytes.len() {
+                        i += 1;
+                        if bytes[i] == b'+' || bytes[i] == b'-' {
+                            i += 1;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if let Ok(v) = s[start..i].parse::<f64>() {
+                    if v.is_finite() {
+                        nums.push(v);
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+        nums
+    }
+
+    #[test]
+    fn diamond_cylinder_and_pie_shapes_stay_inside_viewbox() {
+        let cases = [
+            "flowchart TD\nA{Decision} --> B[Done]\n",
+            "flowchart TD\nDB[(Primary DB)] --> A[API]\n",
+            "pie title Pets\n    \"Dogs\" : 60\n    \"Cats\" : 40\n",
+        ];
+        let theme = diagram_theme(false);
+        for code in cases {
+            let sanitized = sanitize_mermaid(code);
+            let scene = rusty_mermaid::render(&sanitized, &theme).expect("scene");
+            let (s_min_x, s_min_y, s_max_x, s_max_y) =
+                scene_content_bounds(&scene, &theme).expect("scene bounds");
+
+            let svg = render_to_svg(code).expect("should render");
+            let (vw, vh, tx, ty) = parse_viewbox_and_translate(&svg);
+            assert!(s_min_x + tx >= 0.0, "left clipped in {code}: min_x={s_min_x}, tx={tx}");
+            assert!(s_min_y + ty >= 0.0, "top clipped in {code}: min_y={s_min_y}, ty={ty}");
+            assert!(s_max_x + tx <= vw, "right clipped in {code}: max_x={s_max_x}, tx={tx}, vw={vw}");
+            assert!(s_max_y + ty <= vh, "bottom clipped in {code}: max_y={s_max_y}, ty={ty}, vh={vh}");
+
+            let g_pos = svg.find("<g transform=\"translate(").unwrap();
+            let g_end = g_pos + svg[g_pos..].find('>').unwrap() + 1;
+            let g_close = svg.rfind("</g>").unwrap();
+            let inner = &svg[g_end..g_close];
+            let mut poly_bounds = Bounds::new();
+            for part in inner.split("<polygon ").skip(1) {
+                let tag = &part[..part.find('>').unwrap()];
+                if let Some(pts) = get_tag_attr(tag, "points") {
+                    for pair in parse_svg_numbers(pts).chunks_exact(2) {
+                        poly_bounds.include_point(rusty_mermaid_core::Point::new(pair[0], pair[1]));
+                    }
+                }
+            }
+            if let Some((min_x, min_y, max_x, max_y)) = poly_bounds.finish() {
+                assert!(min_x + tx >= 0.0, "polygon left clipped in {code}: min_x={min_x}, tx={tx}");
+                assert!(min_y + ty >= 0.0, "polygon top clipped in {code}: min_y={min_y}, ty={ty}");
+                assert!(max_x + tx <= vw, "polygon right clipped in {code}: max_x={max_x}, tx={tx}, vw={vw}");
+                assert!(max_y + ty <= vh, "polygon bottom clipped in {code}: max_y={max_y}, ty={ty}, vh={vh}");
+            }
+        }
+    }
+
+    #[test]
+    fn lenient_init_json_parses_single_quotes_unquoted_keys_trailing_commas_and_named_colors() {
+        let code = r#"%%{init: {'theme': 'forest', themeVariables: {primaryColor: 'lightblue', 'custom-key': 'a "quoted" \'val\'',}}}%%
+flowchart TD
+A[Node] --> B[End]
+"#;
+        let init = parse_init_directive(code).expect("lenient init should parse");
+        assert_eq!(init.theme.as_deref(), Some("forest"));
+        assert_eq!(
+            init.theme_variables.get("primaryColor").and_then(|v| v.as_str()),
+            Some("lightblue")
+        );
+        assert_eq!(
+            init.theme_variables.get("custom-key").and_then(|v| v.as_str()),
+            Some("a \"quoted\" 'val'")
+        );
+
+        let svg = render_to_svg(code).expect("should render with named primaryColor");
+        // lightblue = rgb(173, 216, 230) -> #add8e6
+        assert!(svg.contains("#add8e6"), "expected lightblue fill in SVG: {svg}");
+    }
+
+    #[test]
+    fn dark_mode_forest_and_neutral_init_themes_reset_subgraph_label_to_dark() {
+        for theme_name in ["forest", "neutral"] {
+            let code = format!(
+                "%%{{init: {{\"theme\": \"{theme_name}\"}}}}%%\nflowchart TD\nsubgraph SG[\"Group\"]\nA[One] --> B[Two]\nend\n"
+            );
+            let mut theme = mermaid_theme(true);
+            let init = parse_init_directive(&code).unwrap();
+            apply_init_theme(&mut theme, &init, Some(rusty_mermaid::DiagramKind::Flowchart));
+            assert!(
+                theme.subgraph_label.r < 0x80
+                    && theme.subgraph_label.g < 0x80
+                    && theme.subgraph_label.b < 0x80,
+                "theme {theme_name} in dark mode must reset subgraph_label to dark, got {:?}",
+                theme.subgraph_label
+            );
+
+            let svg = DiagramStyle::Mermaid { dark: true }
+                .render_svg(&code)
+                .expect("should render");
+            assert!(svg.contains("<svg"));
+        }
+    }
 }
 
 struct EdgeMatch {
@@ -1063,7 +1243,18 @@ fn desugar_edges(line: &str) -> Vec<String> {
 /// 3. Label escaping, preserving flowchart class annotations for the parser.
 /// 4. Edge extraction, arrow normalization, and Cartesian product expansion for `&`.
 pub fn sanitize_mermaid(code: &str) -> String {
-    let flowchart = matches!(rusty_mermaid::detect(code), Some(rusty_mermaid::DiagramKind::Flowchart));
+    let kind = rusty_mermaid::detect(code);
+    if matches!(kind, Some(rusty_mermaid::DiagramKind::Sequence)) {
+        let mut out = String::with_capacity(code.len());
+        for line in code.lines() {
+            let line = strip_statement_terminator(line);
+            out.push_str(&line);
+            out.push('\n');
+        }
+        return out;
+    }
+
+    let flowchart = matches!(kind, Some(rusty_mermaid::DiagramKind::Flowchart));
     let stitched = stitch_lines(code);
     let mut out = String::with_capacity(code.len());
 
@@ -1163,8 +1354,31 @@ fn replace_br_tags(s: &str) -> String {
     out
 }
 
+const CJK_FALLBACK_STACK: &str =
+    "'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC'";
+
+fn merge_cjk_font_family(custom: &str) -> String {
+    let mut parts: Vec<&str> = custom
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let generic_idx = parts.iter().position(|part| {
+        let lower = part.to_ascii_lowercase();
+        matches!(lower.as_str(), "sans-serif" | "serif" | "monospace" | "system-ui")
+    });
+    match generic_idx {
+        Some(idx) => {
+            parts.insert(idx, CJK_FALLBACK_STACK);
+            parts.join(", ")
+        }
+        None if parts.is_empty() => CJK_FONT_FAMILY.to_string(),
+        None => format!("{}, {}", parts.join(", "), CJK_FALLBACK_STACK),
+    }
+}
+
 /// Rebuilds a scene with `<br>` resolved and a Chinese-capable font on text that needs one.
-fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
+fn fix_scene_text(scene: &rusty_mermaid::Scene, custom_font_family: Option<&str>) -> rusty_mermaid::Scene {
     let mut fixed = rusty_mermaid::Scene::new(scene.width, scene.height);
     for element in scene.elements() {
         let mut primitive = element.primitive.clone();
@@ -1173,7 +1387,12 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene) -> rusty_mermaid::Scene {
                 *content = replace_br_tags(content);
             }
             if contains_cjk(content) {
-                style.font_family = CJK_FONT_FAMILY.to_string();
+                style.font_family = match custom_font_family {
+                    Some(custom) => merge_cjk_font_family(custom),
+                    None => CJK_FONT_FAMILY.to_string(),
+                };
+            } else if let Some(custom) = custom_font_family {
+                style.font_family = custom.to_string();
             }
         }
         match &element.id {
@@ -1273,32 +1492,437 @@ impl DiagramPalette {
     }
 }
 
+#[derive(Debug, Default)]
+struct MermaidInit {
+    theme: Option<String>,
+    theme_variables: std::collections::HashMap<String, serde_json::Value>,
+}
+
+fn find_balanced_braces(s: &str) -> Option<&str> {
+    let start = s.find('{')?;
+    let mut depth = 0usize;
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    for (idx, ch) in s[start..].char_indices() {
+        if let Some(q) = in_quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => in_quote = Some(ch),
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(&s[start..start + idx + 1]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn normalize_lenient_json(raw: &str) -> String {
+    // Pass 1: convert single-quoted strings to double-quoted JSON strings.
+    let mut quoted = String::with_capacity(raw.len());
+    let chars: Vec<char> = raw.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '"' {
+            quoted.push(ch);
+            i += 1;
+            let mut esc = false;
+            while i < chars.len() {
+                let c = chars[i];
+                quoted.push(c);
+                i += 1;
+                if esc {
+                    esc = false;
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == '"' {
+                    break;
+                }
+            }
+        } else if ch == '\'' {
+            quoted.push('"');
+            i += 1;
+            let mut esc = false;
+            while i < chars.len() {
+                let c = chars[i];
+                i += 1;
+                if esc {
+                    if c == '\'' {
+                        quoted.push('\'');
+                    } else {
+                        quoted.push('\\');
+                        quoted.push(c);
+                    }
+                    esc = false;
+                } else if c == '\\' {
+                    esc = true;
+                } else if c == '\'' {
+                    break;
+                } else if c == '"' {
+                    quoted.push_str("\\\"");
+                } else {
+                    quoted.push(c);
+                }
+            }
+            quoted.push('"');
+        } else {
+            quoted.push(ch);
+            i += 1;
+        }
+    }
+
+    // Pass 2: quote unquoted identifier keys before `:` and strip trailing commas.
+    let qchars: Vec<char> = quoted.chars().collect();
+    let mut out = String::with_capacity(quoted.len());
+    let mut j = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    while j < qchars.len() {
+        let c = qchars[j];
+        if in_str {
+            out.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            j += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            j += 1;
+            continue;
+        }
+        if c == ',' {
+            let mut k = j + 1;
+            while k < qchars.len() && qchars[k].is_whitespace() {
+                k += 1;
+            }
+            if k < qchars.len() && (qchars[k] == '}' || qchars[k] == ']') {
+                j += 1;
+                continue;
+            }
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let prev = out.trim_end().chars().last();
+            if matches!(prev, Some('{') | Some(',')) {
+                let start = j;
+                while j < qchars.len()
+                    && (qchars[j].is_ascii_alphanumeric() || qchars[j] == '_' || qchars[j] == '-')
+                {
+                    j += 1;
+                }
+                let mut k = j;
+                while k < qchars.len() && qchars[k].is_whitespace() {
+                    k += 1;
+                }
+                if k < qchars.len() && qchars[k] == ':' {
+                    out.push('"');
+                    for &kc in &qchars[start..j] {
+                        out.push(kc);
+                    }
+                    out.push('"');
+                    continue;
+                }
+                for &kc in &qchars[start..j] {
+                    out.push(kc);
+                }
+                continue;
+            }
+        }
+        out.push(c);
+        j += 1;
+    }
+    out
+}
+
+fn parse_lenient_json_object(raw: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .or_else(|| {
+            let normalized = normalize_lenient_json(raw);
+            serde_json::from_str::<serde_json::Value>(&normalized).ok()
+        })
+}
+
+fn parse_init_directive(code: &str) -> Option<MermaidInit> {
+    let mut rest = code;
+    while let Some(start) = rest.find("%%{") {
+        let after_open = &rest[start + 3..];
+        let Some(end_rel) = after_open.find("}%%") else {
+            break;
+        };
+        let body = after_open[..end_rel].trim();
+        let after_key = body
+            .strip_prefix("init")
+            .or_else(|| body.strip_prefix("\"init\""))
+            .or_else(|| body.strip_prefix("'init'"));
+        if let Some(after_kw) = after_key {
+            let after_ws = after_kw.trim_start();
+            if let Some(after_colon) = after_ws.strip_prefix(':') {
+                if let Some(obj_str) = find_balanced_braces(after_colon.trim_start()) {
+                    if let Some(serde_json::Value::Object(map)) = parse_lenient_json_object(obj_str) {
+                        let theme = map
+                            .get("theme")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim().to_string());
+                        let theme_variables = map
+                            .get("themeVariables")
+                            .and_then(|v| v.as_object())
+                            .map(|vars| {
+                                vars.iter()
+                                    .map(|(k, v)| (k.clone(), v.clone()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        return Some(MermaidInit {
+                            theme,
+                            theme_variables,
+                        });
+                    }
+                }
+            }
+        }
+        rest = &after_open[end_rel + 3..];
+    }
+    None
+}
+
+fn blend_color(base: DiagramColor, target: DiagramColor, ratio: f64) -> DiagramColor {
+    let t = ratio.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| -> u8 {
+        ((f64::from(a) * (1.0 - t)) + (f64::from(b) * t))
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    DiagramColor::rgba(
+        mix(base.r, target.r),
+        mix(base.g, target.g),
+        mix(base.b, target.b),
+        mix(base.a, target.a),
+    )
+}
+
+fn apply_init_theme(
+    theme: &mut rusty_mermaid::Theme,
+    init: &MermaidInit,
+    kind: Option<rusty_mermaid::DiagramKind>,
+) -> Option<String> {
+    if let Some(theme_name) = init.theme.as_deref() {
+        match theme_name.to_ascii_lowercase().as_str() {
+            "dark" => *theme = mermaid_theme(true),
+            "default" => *theme = diagram_theme(false),
+            "forest" => {
+                *theme = diagram_theme(false);
+                theme.node_fill = DiagramColor::rgb(0xcd, 0xe4, 0x98);
+                theme.node_stroke = DiagramColor::rgb(0x13, 0x54, 0x0c);
+                theme.node_text = DiagramColor::rgb(0x1f, 0x29, 0x37);
+                theme.edge_stroke = DiagramColor::rgb(0x13, 0x54, 0x0c);
+                theme.subgraph_fill = DiagramColor::rgb(0xe8, 0xf5, 0xe9);
+                theme.subgraph_stroke = DiagramColor::rgb(0x6e, 0xaa, 0x5e);
+            }
+            "neutral" => {
+                *theme = diagram_theme(false);
+                theme.node_fill = DiagramColor::rgb(0xee, 0xee, 0xee);
+                theme.node_stroke = DiagramColor::rgb(0x99, 0x99, 0x99);
+                theme.node_text = DiagramColor::rgb(0x33, 0x33, 0x33);
+                theme.edge_stroke = DiagramColor::rgb(0x66, 0x66, 0x66);
+                theme.subgraph_fill = DiagramColor::rgb(0xf4, 0xf4, 0xf4);
+                theme.subgraph_stroke = DiagramColor::rgb(0xbb, 0xbb, 0xbb);
+            }
+            _ => {}
+        }
+    }
+
+    let var_color = |key: &str| -> Option<DiagramColor> {
+        init.theme_variables
+            .get(key)
+            .and_then(|v| v.as_str())
+            .and_then(rusty_mermaid_diagrams::common::styling::parse_css_color)
+    };
+
+    if let Some(c) = var_color("primaryColor") {
+        theme.node_fill = c;
+        theme.activation_fill = c;
+    }
+    if let Some(c) = var_color("mainBkg") {
+        theme.node_fill = c;
+    }
+    if let Some(c) = var_color("primaryTextColor") {
+        theme.node_text = c;
+        theme.edge_label_text = c;
+        theme.subgraph_label = c;
+        theme.composite_label = c;
+    } else if let Some(c) = var_color("textColor") {
+        theme.node_text = c;
+        theme.edge_label_text = c;
+        theme.muted_text = c;
+    }
+    if let Some(c) = var_color("primaryBorderColor") {
+        theme.node_stroke = c;
+        theme.composite_stroke = c;
+        theme.activation_stroke = c;
+        theme.lifeline_stroke = c;
+    }
+    if let Some(c) = var_color("lineColor") {
+        theme.edge_stroke = c;
+        theme.divider_stroke = c;
+        theme.region_stroke = c;
+        theme.start_fill = c;
+    }
+    if let Some(c) = var_color("secondaryColor") {
+        theme.subgraph_fill = c;
+        theme.composite_fill = c;
+    } else if let Some(c) = var_color("tertiaryColor") {
+        theme.subgraph_fill = c;
+        theme.composite_fill = c;
+    }
+    if let Some(c) = var_color("clusterBkg") {
+        theme.subgraph_fill = c;
+        theme.composite_fill = c;
+    }
+    if let Some(c) = var_color("clusterBorder") {
+        theme.subgraph_stroke = c;
+        theme.composite_stroke = c;
+    }
+    if let Some(c) = var_color("edgeLabelBackground") {
+        theme.edge_label_bg = DiagramColor { a: 255, ..c };
+    }
+
+    let note_bg_set = var_color("noteBkgColor");
+    if let Some(c) = note_bg_set {
+        theme.note_fill = c;
+    }
+    if let Some(c) = var_color("noteTextColor") {
+        theme.note_text = c;
+    }
+    let note_border_set = var_color("noteBorderColor");
+    if let Some(c) = note_border_set {
+        theme.note_stroke = c;
+    } else if note_bg_set.is_some() {
+        theme.note_stroke = blend_color(theme.note_fill, theme.note_text, 0.3);
+    }
+
+    if matches!(kind, Some(rusty_mermaid::DiagramKind::Sequence)) {
+        if let Some(c) = var_color("actorBkg") {
+            theme.node_fill = c;
+        }
+        let actor_line_set = var_color("actorLineColor");
+        if let Some(c) = var_color("actorBorder") {
+            theme.node_stroke = c;
+            if actor_line_set.is_none() {
+                theme.lifeline_stroke = c;
+            }
+        }
+        if let Some(c) = var_color("actorTextColor") {
+            theme.node_text = c;
+        }
+        if let Some(c) = actor_line_set {
+            theme.lifeline_stroke = c;
+        }
+        if let Some(c) = var_color("signalColor") {
+            theme.edge_stroke = c;
+        }
+        if let Some(c) = var_color("signalTextColor") {
+            theme.edge_label_text = c;
+        }
+        if let Some(c) = var_color("activationBkgColor") {
+            theme.activation_fill = c;
+        }
+        if let Some(c) = var_color("activationBorderColor") {
+            theme.activation_stroke = c;
+        }
+        if let Some(c) = var_color("labelBoxBkgColor") {
+            theme.subgraph_fill = c;
+        }
+        if let Some(c) = var_color("labelBoxBorderColor") {
+            theme.subgraph_stroke = c;
+        }
+        if let Some(c) = var_color("labelTextColor") {
+            theme.subgraph_label = c;
+        }
+        if let Some(c) = var_color("loopTextColor") {
+            theme.subgraph_label = c;
+        }
+    }
+
+    if let Some(raw_fs) = init.theme_variables.get("fontSize").and_then(|v| {
+        v.as_f64().or_else(|| {
+            v.as_str()
+                .and_then(|s| s.trim().trim_end_matches("px").trim().parse::<f64>().ok())
+        })
+    }) {
+        if raw_fs.is_finite() && raw_fs > 0.0 {
+            let fs = raw_fs.clamp(9.0, 28.0);
+            theme.font_size_node = fs;
+            theme.font_size_label = (fs - 1.0).max(10.0);
+            theme.font_size_edge_label = (fs - 1.0).max(10.0);
+            theme.font_size_small = (fs - 3.0).max(9.0);
+            theme.font_size_title = fs + 2.0;
+        }
+    }
+
+    init.theme_variables
+        .get("fontFamily")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Option<(DiagramColor, DiagramColor)>) -> Result<String, String> {
+    let init = parse_init_directive(code);
     let sanitized = sanitize_mermaid(code);
+    let kind = rusty_mermaid::detect(&sanitized);
     use rusty_mermaid::DiagramKind::{Flowchart, State};
     if let Some((background, text)) = caption {
-        if matches!(rusty_mermaid::detect(&sanitized), Some(Flowchart | State)) {
+        if matches!(kind, Some(Flowchart | State)) {
             theme.edge_label_bg = DiagramColor { a: 255, ..background };
             theme.edge_label_text = text;
         }
     }
+    let custom_font_family = init
+        .as_ref()
+        .and_then(|cfg| apply_init_theme(&mut theme, cfg, kind));
 
     let render_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         rusty_mermaid::render(&sanitized, &theme).map(|scene| {
-            let scene = fix_scene_text(&scene);
-            rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme)
+            let scene = fix_scene_text(&scene, custom_font_family.as_deref());
+            let bounds = scene_content_bounds(&scene, &theme);
+            let svg = rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme);
+            (svg, bounds)
         })
     }));
 
-    let raw_svg = match render_result {
-        Ok(Ok(svg)) => svg,
+    let (raw_svg, bounds) = match render_result {
+        Ok(Ok(res)) => res,
         Ok(Err(e)) => return Err(format!("Mermaid render error: {:?}", e)),
         Err(_) => {
             return Err("Mermaid render error: diagram parsing panicked or is unsupported".to_string());
         }
     };
 
-    let normalized = normalize_svg_bounds(&raw_svg);
+    let normalized = match bounds {
+        Some(b) => apply_svg_bounds(&raw_svg, b, theme.padding.max(20.0)),
+        None => raw_svg,
+    };
     Ok(apply_texture_budget(&normalized, 1000.0))
 }
 
@@ -1362,7 +1986,509 @@ fn replace_attr(header: &str, attr_prefix: &str, new_value: &str) -> String {
     header.to_string()
 }
 
-pub fn normalize_svg_bounds(svg: &str) -> String {
+#[derive(Debug, Clone, Copy)]
+struct Affine2D {
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+    e: f64,
+    f: f64,
+}
+
+impl Affine2D {
+    fn identity() -> Self {
+        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+    }
+
+    fn mul(self, rhs: Self) -> Self {
+        Self {
+            a: self.a * rhs.a + self.c * rhs.b,
+            b: self.b * rhs.a + self.d * rhs.b,
+            c: self.a * rhs.c + self.c * rhs.d,
+            d: self.b * rhs.c + self.d * rhs.d,
+            e: self.a * rhs.e + self.c * rhs.f + self.e,
+            f: self.b * rhs.e + self.d * rhs.f + self.f,
+        }
+    }
+
+    fn translate(tx: f64, ty: f64) -> Self {
+        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+    }
+
+    fn scale(sx: f64, sy: f64) -> Self {
+        Self { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+    }
+
+    fn rotate(degrees: f64, cx: f64, cy: f64) -> Self {
+        let rad = degrees.to_radians();
+        let (sin, cos) = rad.sin_cos();
+        let rot = Self { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 };
+        Self::translate(cx, cy).mul(rot).mul(Self::translate(-cx, -cy))
+    }
+
+    fn compose(self, t: rusty_mermaid_core::Transform) -> Self {
+        match t {
+            rusty_mermaid_core::Transform::Identity => self,
+            rusty_mermaid_core::Transform::Translate(tx, ty) => self.mul(Self::translate(tx, ty)),
+            rusty_mermaid_core::Transform::Scale(sx, sy) => self.mul(Self::scale(sx, sy)),
+            rusty_mermaid_core::Transform::Rotate { degrees, cx, cy } => {
+                self.mul(Self::rotate(degrees, cx, cy))
+            }
+        }
+    }
+
+    fn apply(self, p: rusty_mermaid_core::Point) -> rusty_mermaid_core::Point {
+        rusty_mermaid_core::Point::new(
+            self.a * p.x + self.c * p.y + self.e,
+            self.b * p.x + self.d * p.y + self.f,
+        )
+    }
+
+    fn max_scale(self) -> f64 {
+        self.a.hypot(self.b).max(self.c.hypot(self.d))
+    }
+}
+
+struct Bounds {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+}
+
+impl Bounds {
+    fn new() -> Self {
+        Self {
+            min_x: f64::INFINITY,
+            min_y: f64::INFINITY,
+            max_x: f64::NEG_INFINITY,
+            max_y: f64::NEG_INFINITY,
+        }
+    }
+
+    fn include_point(&mut self, p: rusty_mermaid_core::Point) {
+        if p.x.is_finite() && p.y.is_finite() {
+            self.min_x = self.min_x.min(p.x);
+            self.min_y = self.min_y.min(p.y);
+            self.max_x = self.max_x.max(p.x);
+            self.max_y = self.max_y.max(p.y);
+        }
+    }
+
+    fn include_point_margin(&mut self, p: rusty_mermaid_core::Point, margin: f64) {
+        if p.x.is_finite() && p.y.is_finite() {
+            let m = if margin.is_finite() && margin > 0.0 { margin } else { 0.0 };
+            self.min_x = self.min_x.min(p.x - m);
+            self.min_y = self.min_y.min(p.y - m);
+            self.max_x = self.max_x.max(p.x + m);
+            self.max_y = self.max_y.max(p.y + m);
+        }
+    }
+
+    fn include_rect_xf(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, xf: Affine2D) {
+        use rusty_mermaid_core::Point;
+        for pt in [
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x0, y1),
+            Point::new(x1, y1),
+        ] {
+            self.include_point(xf.apply(pt));
+        }
+    }
+
+    fn finish(self) -> Option<(f64, f64, f64, f64)> {
+        if self.min_x.is_finite()
+            && self.min_y.is_finite()
+            && self.max_x.is_finite()
+            && self.max_y.is_finite()
+            && self.max_x >= self.min_x
+            && self.max_y >= self.min_y
+        {
+            Some((self.min_x, self.min_y, self.max_x, self.max_y))
+        } else {
+            None
+        }
+    }
+}
+
+fn include_quad_bezier_xf(
+    bounds: &mut Bounds,
+    p0: rusty_mermaid_core::Point,
+    cp: rusty_mermaid_core::Point,
+    to: rusty_mermaid_core::Point,
+    xf: Affine2D,
+    margin: f64,
+) {
+    let q0 = xf.apply(p0);
+    let q1 = xf.apply(cp);
+    let q2 = xf.apply(to);
+    bounds.include_point_margin(q0, margin);
+    bounds.include_point_margin(q2, margin);
+
+    let eval = |t: f64| {
+        let u = 1.0 - t;
+        rusty_mermaid_core::Point::new(
+            u * u * q0.x + 2.0 * u * t * q1.x + t * t * q2.x,
+            u * u * q0.y + 2.0 * u * t * q1.y + t * t * q2.y,
+        )
+    };
+    for (c0, c1, c2) in [(q0.x, q1.x, q2.x), (q0.y, q1.y, q2.y)] {
+        let denom = c0 - 2.0 * c1 + c2;
+        if denom.abs() > 1e-12 {
+            let t = (c0 - c1) / denom;
+            if t > 0.0 && t < 1.0 {
+                bounds.include_point_margin(eval(t), margin);
+            }
+        }
+    }
+}
+
+fn include_cubic_bezier_xf(
+    bounds: &mut Bounds,
+    p0: rusty_mermaid_core::Point,
+    cp1: rusty_mermaid_core::Point,
+    cp2: rusty_mermaid_core::Point,
+    to: rusty_mermaid_core::Point,
+    xf: Affine2D,
+    margin: f64,
+) {
+    let q0 = xf.apply(p0);
+    let q1 = xf.apply(cp1);
+    let q2 = xf.apply(cp2);
+    let q3 = xf.apply(to);
+    bounds.include_point_margin(q0, margin);
+    bounds.include_point_margin(q3, margin);
+
+    let eval = |t: f64| {
+        let u = 1.0 - t;
+        let u2 = u * u;
+        let t2 = t * t;
+        rusty_mermaid_core::Point::new(
+            u2 * u * q0.x + 3.0 * u2 * t * q1.x + 3.0 * u * t2 * q2.x + t2 * t * q3.x,
+            u2 * u * q0.y + 3.0 * u2 * t * q1.y + 3.0 * u * t2 * q2.y + t2 * t * q3.y,
+        )
+    };
+    for (c0, c1, c2, c3) in [(q0.x, q1.x, q2.x, q3.x), (q0.y, q1.y, q2.y, q3.y)] {
+        let a = -c0 + 3.0 * c1 - 3.0 * c2 + c3;
+        let b = c0 - 2.0 * c1 + c2;
+        let c = c1 - c0;
+        if a.abs() < 1e-12 {
+            if b.abs() > 1e-12 {
+                let t = -c / (2.0 * b);
+                if t > 0.0 && t < 1.0 {
+                    bounds.include_point_margin(eval(t), margin);
+                }
+            }
+        } else {
+            let disc = b * b - a * c;
+            if disc >= 0.0 {
+                let s = disc.sqrt();
+                for t in [(-b - s) / a, (-b + s) / a] {
+                    if t > 0.0 && t < 1.0 {
+                        bounds.include_point_margin(eval(t), margin);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn include_svg_arc_xf(
+    bounds: &mut Bounds,
+    from: rusty_mermaid_core::Point,
+    rx_in: f64,
+    ry_in: f64,
+    rotation_deg: f64,
+    large_arc: bool,
+    sweep: bool,
+    to: rusty_mermaid_core::Point,
+    xf: Affine2D,
+    margin: f64,
+) {
+    bounds.include_point_margin(xf.apply(from), margin);
+    bounds.include_point_margin(xf.apply(to), margin);
+
+    let mut rx = rx_in.abs();
+    let mut ry = ry_in.abs();
+    if rx <= 1e-9 || ry <= 1e-9 || ((from.x - to.x).abs() <= 1e-9 && (from.y - to.y).abs() <= 1e-9) {
+        return;
+    }
+
+    let phi = rotation_deg.to_radians();
+    let (sin_phi, cos_phi) = phi.sin_cos();
+    let dx2 = (from.x - to.x) * 0.5;
+    let dy2 = (from.y - to.y) * 0.5;
+    let x1p = cos_phi * dx2 + sin_phi * dy2;
+    let y1p = -sin_phi * dx2 + cos_phi * dy2;
+
+    let mut rx_sq = rx * rx;
+    let mut ry_sq = ry * ry;
+    let x1p_sq = x1p * x1p;
+    let y1p_sq = y1p * y1p;
+    let lambda = x1p_sq / rx_sq + y1p_sq / ry_sq;
+    if lambda > 1.0 {
+        let scale = lambda.sqrt();
+        rx *= scale;
+        ry *= scale;
+        rx_sq = rx * rx;
+        ry_sq = ry * ry;
+    }
+
+    let sign = if large_arc == sweep { -1.0 } else { 1.0 };
+    let num = (rx_sq * ry_sq - rx_sq * y1p_sq - ry_sq * x1p_sq).max(0.0);
+    let den = rx_sq * y1p_sq + ry_sq * x1p_sq;
+    let coef = if den > 1e-12 { sign * (num / den).sqrt() } else { 0.0 };
+    let cxp = coef * (rx * y1p / ry);
+    let cyp = coef * -(ry * x1p / rx);
+    let cx = cos_phi * cxp - sin_phi * cyp + (from.x + to.x) * 0.5;
+    let cy = sin_phi * cxp + cos_phi * cyp + (from.y + to.y) * 0.5;
+
+    let vec_angle = |ux: f64, uy: f64, vx: f64, vy: f64| -> f64 {
+        (ux * vy - uy * vx).atan2(ux * vx + uy * vy)
+    };
+    let ux = (x1p - cxp) / rx;
+    let uy = (y1p - cyp) / ry;
+    let vx = (-x1p - cxp) / rx;
+    let vy = (-y1p - cyp) / ry;
+
+    let theta1 = vec_angle(1.0, 0.0, ux, uy);
+    let mut dtheta = vec_angle(ux, uy, vx, vy);
+    let tau = std::f64::consts::TAU;
+    if !sweep && dtheta > 0.0 {
+        dtheta -= tau;
+    } else if sweep && dtheta < 0.0 {
+        dtheta += tau;
+    }
+
+    let tx = (-ry * sin_phi).atan2(rx * cos_phi);
+    let ty = (ry * cos_phi).atan2(rx * sin_phi);
+    let pi = std::f64::consts::PI;
+    for cand in [tx, tx + pi, ty, ty + pi] {
+        let on_arc = if dtheta >= 0.0 {
+            let off = (cand - theta1).rem_euclid(tau);
+            off <= dtheta + 1e-9 || off >= tau - 1e-9
+        } else {
+            let off = (theta1 - cand).rem_euclid(tau);
+            off <= (-dtheta) + 1e-9 || off >= tau - 1e-9
+        };
+        if on_arc {
+            let (sin_t, cos_t) = cand.sin_cos();
+            let px = cx + cos_phi * rx * cos_t - sin_phi * ry * sin_t;
+            let py = cy + sin_phi * rx * cos_t + cos_phi * ry * sin_t;
+            bounds.include_point_margin(xf.apply(rusty_mermaid_core::Point::new(px, py)), margin);
+        }
+    }
+}
+
+fn text_visible_width(line: &str, style: &rusty_mermaid_core::TextStyle) -> f64 {
+    if let Some(spans) = rusty_mermaid_core::parse_inline_markdown(line) {
+        let mut visible = String::with_capacity(line.len());
+        for span in spans {
+            visible.push_str(&span.text);
+        }
+        rusty_mermaid_core::SimpleTextMeasure::measure_raw(&visible, style).width
+    } else {
+        rusty_mermaid_core::SimpleTextMeasure::measure_raw(line, style).width
+    }
+}
+
+fn accumulate_primitive(
+    prim: &rusty_mermaid_core::Primitive,
+    xf: Affine2D,
+    theme: &rusty_mermaid::Theme,
+    bounds: &mut Bounds,
+) {
+    use rusty_mermaid_core::{PathSegment, Point, Primitive, TextAnchor};
+
+    match prim {
+        Primitive::Rect { bbox, style, .. } => {
+            let half_sw = if style.has_explicit_stroke() {
+                style.resolved_stroke_width(theme) * 0.5
+            } else {
+                0.0
+            };
+            bounds.include_rect_xf(
+                bbox.left() - half_sw,
+                bbox.top() - half_sw,
+                bbox.right() + half_sw,
+                bbox.bottom() + half_sw,
+                xf,
+            );
+        }
+        Primitive::Circle { center, radius, style } => {
+            let half_sw = if style.has_explicit_stroke() {
+                style.resolved_stroke_width(theme) * 0.5
+            } else {
+                0.0
+            };
+            let r = radius.abs() + half_sw;
+            bounds.include_rect_xf(center.x - r, center.y - r, center.x + r, center.y + r, xf);
+        }
+        Primitive::Ellipse { center, rx, ry, style } => {
+            let half_sw = if style.has_explicit_stroke() {
+                style.resolved_stroke_width(theme) * 0.5
+            } else {
+                0.0
+            };
+            let erx = rx.abs() + half_sw;
+            let ery = ry.abs() + half_sw;
+            bounds.include_rect_xf(
+                center.x - erx,
+                center.y - ery,
+                center.x + erx,
+                center.y + ery,
+                xf,
+            );
+        }
+        Primitive::Polygon { points, style } => {
+            let margin = if style.has_explicit_stroke() {
+                style.resolved_stroke_width(theme)
+            } else {
+                0.0
+            } * xf.max_scale();
+            for p in points {
+                bounds.include_point_margin(xf.apply(*p), margin);
+            }
+        }
+        Primitive::Path { segments, style, marker_start, marker_end } => {
+            let sw = if style.stroke.is_some() || style.stroke_width.is_some() {
+                style.resolved_stroke_width(theme)
+            } else {
+                theme.default_stroke_width
+            };
+            let half_sw = (sw * 0.5) * xf.max_scale();
+            let mut cur = Point::new(0.0, 0.0);
+            let mut subpath_start = cur;
+            for seg in segments {
+                match *seg {
+                    PathSegment::MoveTo(p) => {
+                        bounds.include_point_margin(xf.apply(p), half_sw);
+                        cur = p;
+                        subpath_start = p;
+                    }
+                    PathSegment::LineTo(p) => {
+                        bounds.include_point_margin(xf.apply(cur), half_sw);
+                        bounds.include_point_margin(xf.apply(p), half_sw);
+                        cur = p;
+                    }
+                    PathSegment::QuadTo { cp, to } => {
+                        include_quad_bezier_xf(bounds, cur, cp, to, xf, half_sw);
+                        cur = to;
+                    }
+                    PathSegment::CubicTo { cp1, cp2, to } => {
+                        include_cubic_bezier_xf(bounds, cur, cp1, cp2, to, xf, half_sw);
+                        cur = to;
+                    }
+                    PathSegment::ArcTo { rx, ry, rotation, large_arc, sweep, to } => {
+                        include_svg_arc_xf(bounds, cur, rx, ry, rotation, large_arc, sweep, to, xf, half_sw);
+                        cur = to;
+                    }
+                    PathSegment::Close => {
+                        cur = subpath_start;
+                    }
+                }
+            }
+            let marker_pad = (sw * 6.0).max(8.0) * xf.max_scale();
+            if marker_start.is_some() {
+                if let Some(PathSegment::MoveTo(p)) = segments.first() {
+                    bounds.include_point_margin(xf.apply(*p), marker_pad);
+                }
+            }
+            if marker_end.is_some() {
+                if let Some(p) = segments.iter().rev().find_map(|s| s.endpoint()) {
+                    bounds.include_point_margin(xf.apply(p), marker_pad);
+                }
+            }
+        }
+        Primitive::Arc { center, inner_r, outer_r, start_angle, end_angle, style } => {
+            let sw = style.stroke_width.unwrap_or(theme.default_stroke_width);
+            let half_sw = (sw * 0.5) * xf.max_scale();
+            let lo = start_angle.min(*end_angle);
+            let hi = start_angle.max(*end_angle);
+            let k_start = (lo / std::f64::consts::FRAC_PI_2).ceil() as i64;
+            let k_end = (hi / std::f64::consts::FRAC_PI_2).floor() as i64;
+            for r in [*outer_r, *inner_r] {
+                if r <= 0.0 {
+                    continue;
+                }
+                for angle in [*start_angle, *end_angle] {
+                    let pt = Point::new(center.x + r * angle.cos(), center.y + r * angle.sin());
+                    bounds.include_point_margin(xf.apply(pt), half_sw);
+                }
+                for k in k_start..=k_end {
+                    let angle = (k as f64) * std::f64::consts::FRAC_PI_2;
+                    if angle > lo && angle < hi {
+                        let pt = Point::new(center.x + r * angle.cos(), center.y + r * angle.sin());
+                        bounds.include_point_margin(xf.apply(pt), half_sw);
+                    }
+                }
+            }
+        }
+        Primitive::Text { position, content, anchor, style } => {
+            let normalized = if content.contains('<') {
+                std::borrow::Cow::Owned(replace_br_tags(content))
+            } else {
+                std::borrow::Cow::Borrowed(content.as_str())
+            };
+            let lines: Vec<&str> = normalized.split('\n').collect();
+            let max_w = lines
+                .iter()
+                .map(|line| text_visible_width(line, style))
+                .fold(0.0_f64, f64::max);
+            let factor = if matches!(style.font_weight, rusty_mermaid_core::FontWeight::Bold) {
+                1.12
+            } else {
+                1.06
+            };
+            let text_w = max_w * factor + 4.0;
+            let (x0, x1) = match anchor {
+                TextAnchor::Start => (position.x - 2.0, position.x + text_w),
+                TextAnchor::Middle => (position.x - text_w * 0.5, position.x + text_w * 0.5),
+                TextAnchor::End => (position.x - text_w, position.x + 2.0),
+            };
+            let lines_n = lines.len().max(1);
+            let lh = style.font_size * 1.2;
+            let total_h = lh * (lines_n - 1) as f64;
+            let half_glyph = style.font_size * 0.75 + 2.0;
+            let y0 = position.y - total_h * 0.5 - half_glyph;
+            let y1 = position.y + total_h * 0.5 + half_glyph;
+            bounds.include_rect_xf(x0, y0, x1, y1, xf);
+        }
+        Primitive::Group { transform, children } => {
+            let child_xf = xf.compose(*transform);
+            for child in children {
+                accumulate_primitive(child, child_xf, theme, bounds);
+            }
+        }
+    }
+}
+
+fn scene_content_bounds(
+    scene: &rusty_mermaid::Scene,
+    theme: &rusty_mermaid::Theme,
+) -> Option<(f64, f64, f64, f64)> {
+    let mut bounds = Bounds::new();
+    let identity = Affine2D::identity();
+    for elem in scene.elements() {
+        accumulate_primitive(&elem.primitive, identity, theme, &mut bounds);
+    }
+    bounds.finish()
+}
+
+fn apply_svg_bounds(svg: &str, bounds: (f64, f64, f64, f64), padding: f64) -> String {
+    let (min_x, min_y, max_x, max_y) = bounds;
+    if !min_x.is_finite()
+        || !min_y.is_finite()
+        || !max_x.is_finite()
+        || !max_y.is_finite()
+        || max_x < min_x
+        || max_y < min_y
+    {
+        return svg.to_string();
+    }
+
     let g_start_tag = match svg.find("<g transform=\"translate(") {
         Some(idx) => idx,
         None => return svg.to_string(),
@@ -1371,77 +2497,26 @@ pub fn normalize_svg_bounds(svg: &str) -> String {
         Some(idx) => g_start_tag + idx + 1,
         None => return svg.to_string(),
     };
-    let g_close = match svg.rfind("</g>") {
-        Some(idx) => idx,
-        None => return svg.to_string(),
-    };
-    if g_close <= g_tag_end {
-        return svg.to_string();
-    }
-
-    let inner = &svg[g_tag_end..g_close];
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-
-    // Scan rects: <rect x=".." y=".." width=".." height=".."
-    for part in inner.split("<rect ") {
-        if let (Some(x_val), Some(y_val), Some(w_val), Some(h_val)) = (
-            extract_attr(part, "x="),
-            extract_attr(part, "y="),
-            extract_attr(part, "width="),
-            extract_attr(part, "height="),
-        ) {
-            if !w_val.contains('%') {
-                if let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
-                    x_val.parse::<f64>(),
-                    y_val.parse::<f64>(),
-                    w_val.parse::<f64>(),
-                    h_val.parse::<f64>(),
-                ) {
-                    min_x = min_x.min(x);
-                    min_y = min_y.min(y);
-                    max_x = max_x.max(x + w);
-                    max_y = max_y.max(y + h);
-                }
-            }
-        }
-    }
-
-    // Scan text: <text x=".." y=".."
-    for part in inner.split("<text ") {
-        if let (Some(x_val), Some(y_val)) = (extract_attr(part, "x="), extract_attr(part, "y=")) {
-            if let (Ok(x), Ok(y)) = (x_val.parse::<f64>(), y_val.parse::<f64>()) {
-                min_x = min_x.min(x - 20.0);
-                min_y = min_y.min(y - 12.0);
-                max_x = max_x.max(x + 20.0);
-                max_y = max_y.max(y + 12.0);
-            }
-        }
-    }
-
-    if !min_x.is_finite() || !min_y.is_finite() || max_x <= min_x || max_y <= min_y {
-        return svg.to_string();
-    }
-
-    let padding = 20.0;
-    let content_w = max_x - min_x;
-    let content_h = max_y - min_y;
-    let new_w = content_w + padding * 2.0;
-    let new_h = content_h + padding * 2.0;
-    let new_tx = padding - min_x;
-    let new_ty = padding - min_y;
-
     let header_end = match svg.find('>') {
         Some(idx) => idx + 1,
         None => return svg.to_string(),
     };
+    if g_start_tag < header_end {
+        return svg.to_string();
+    }
+
+    let pad = if padding.is_finite() && padding > 0.0 { padding } else { 20.0 };
+    let content_w = max_x - min_x;
+    let content_h = max_y - min_y;
+    let new_w = (content_w + pad * 2.0).max(1.0);
+    let new_h = (content_h + pad * 2.0).max(1.0);
+    let new_tx = pad - min_x;
+    let new_ty = pad - min_y;
+
     let new_header = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {:.2} {:.2}" width="{:.2}" height="{:.2}">"#,
         new_w, new_h, new_w, new_h
     );
-
     let prefix_before_g = &svg[header_end..g_start_tag];
     let new_g_tag = format!(r#"<g transform="translate({:.2}, {:.2})">"#, new_tx, new_ty);
     let suffix = &svg[g_tag_end..];

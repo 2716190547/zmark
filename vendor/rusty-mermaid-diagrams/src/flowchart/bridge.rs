@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, Color, Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, Color, Point, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_line_circle, intersect_line_ellipse, intersect_polygon, intersect_rect,
     parse_inline_markdown,
 };
@@ -19,7 +19,6 @@ use crate::common::tokens::strip_html_tags;
 const PADDING_X: f64 = 16.0;
 const PADDING_Y: f64 = 8.0;
 const DOUBLE_CIRCLE_PAD: f64 = 10.0;
-const EDGE_LABEL_FONT_SIZE: f64 = 12.0;
 const NODE_LABEL_MAX_WIDTH: f64 = 280.0;
 
 /// Diagrams with at least this many vertices get the roomier "large" spacing below.
@@ -67,7 +66,7 @@ pub struct SubgraphLayout {
 
 /// Build a dagre Graph from FlowDiagram IR, run layout, return positions.
 pub fn layout(diagram: &FlowDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 /// Layout with a custom text measurer.
@@ -85,7 +84,13 @@ pub(crate) fn layout_with_theme(diagram: &FlowDiagram, measurer: &impl TextMeasu
         .iter()
         .map(|vertex| wrap_node_label(&vertex.label, measurer, &text_style, max_label_width))
         .collect();
-    let (mut graph, id_map) = build_flow_graph(diagram, &labels, measurer, &super::subgraph_label_style(theme));
+    let (mut graph, id_map) = build_flow_graph(
+        diagram,
+        &labels,
+        measurer,
+        &super::subgraph_label_style(theme),
+        theme.font_size_edge_label,
+    );
 
     let mut config = DagreConfig {
         rankdir: diagram.direction,
@@ -400,6 +405,7 @@ fn build_flow_graph<'a>(
     labels: &[String],
     measurer: &impl TextMeasure,
     title_style: &TextStyle,
+    edge_label_font_size: f64,
 ) -> (Graph<NodeLabel, EdgeLabel>, BTreeMap<&'a str, NodeId>) {
     let mut graph = Graph::new();
     let style = TextStyle::default();
@@ -482,7 +488,7 @@ fn build_flow_graph<'a>(
         let mut label = EdgeLabel::default();
         label.minlen = edge.minlen.min(10);
         if let Some(text) = &edge.label {
-            let style = TextStyle { font_size: EDGE_LABEL_FONT_SIZE, ..Default::default() };
+            let style = TextStyle { font_size: edge_label_font_size, ..Default::default() };
             let ts = measurer.measure(text, &style);
             label.width = ts.width + 2.0 * EDGE_LABEL_PAD;
             label.height = ts.height + 2.0 * EDGE_LABEL_PAD;

@@ -336,3 +336,49 @@ fn edge_path_shortened_for_arrow_marker() {
         }
     }
 }
+
+#[test]
+fn rect_renders_behind_lifelines() {
+    let mut d = two_actor_diagram();
+    d.items.push(SequenceItem::Rect(RectBlock {
+        color: rusty_mermaid_core::Color::rgb(237, 243, 249),
+        items: vec![SequenceItem::Message(
+            Message::new("Alice", "Bob", ArrowStyle::SOLID_FILLED).with_label("step"),
+        )],
+    }));
+    let scene = make_scene(&d);
+    let rect_pos = scene
+        .elements()
+        .iter()
+        .position(|e| {
+            matches!(
+                &e.primitive,
+                Primitive::Rect { style, .. } if style.fill == Some(rusty_mermaid_core::Color::rgb(237, 243, 249))
+            )
+        })
+        .expect("rect should render");
+    let lifeline_pos = scene
+        .elements()
+        .iter()
+        .position(|e| matches!(&e.primitive, Primitive::Path { marker_end: None, .. }))
+        .expect("lifeline should render");
+    assert!(rect_pos < lifeline_pos, "rect must render behind lifelines");
+}
+
+#[test]
+fn translucent_rect_uses_opacity() {
+    let mut d = two_actor_diagram();
+    d.items.push(SequenceItem::Rect(RectBlock {
+        color: rusty_mermaid_core::Color::rgba(231, 243, 237, 128),
+        items: vec![SequenceItem::Message(
+            Message::new("Alice", "Bob", ArrowStyle::SOLID_FILLED).with_label("step"),
+        )],
+    }));
+    let scene = make_scene(&d);
+    assert!(scene.elements().iter().any(|e| matches!(
+        &e.primitive,
+        Primitive::Rect { style, .. }
+            if style.fill == Some(rusty_mermaid_core::Color::rgb(231, 243, 237))
+                && style.opacity.is_some_and(|op| (op - 0.502).abs() < 0.01)
+    )));
+}

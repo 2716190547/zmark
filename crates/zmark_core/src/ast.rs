@@ -701,6 +701,13 @@ fn parse_html_break_count(raw: &str) -> Option<u8> {
     (count > 0).then_some(count.min(4))
 }
 
+fn parse_html_block(raw: &str, end_offset: usize) -> Option<(BlockElement, usize)> {
+    if let Some(lines) = parse_html_break_count(raw) {
+        return Some((BlockElement::Spacer { lines }, end_offset));
+    }
+    crate::html_table::parse_html_table(raw).map(|table| (table, end_offset))
+}
+
 fn parse_single_block<'a, I>(
     ev: Event<'a>,
     range: std::ops::Range<usize>,
@@ -743,7 +750,7 @@ where
                         iter.next();
                         break;
                     }
-                    Event::Html(t) | Event::Text(t) => {
+                    Event::Html(t) | Event::Text(t) | Event::InlineHtml(t) => {
                         raw.push_str(t);
                         end_offset = sub_range.end;
                         iter.next();
@@ -754,11 +761,66 @@ where
                     }
                 }
             }
-            parse_html_break_count(&raw).map(|lines| (BlockElement::Spacer { lines }, end_offset))
+            let mut tracker = crate::html_table::HtmlTableDepthTracker::new();
+            tracker.feed(&raw);
+            if tracker.depth() > 0
+                && source
+                    .get(end_offset..)
+                    .is_some_and(crate::html_table::has_closing_table_tag)
+            {
+                let mut event_depth: usize = 0;
+                while tracker.depth() > 0 || event_depth > 0 {
+                    let Some((peek_ev, _)) = iter.peek() else {
+                        break;
+                    };
+                    if event_depth == 0
+                        && matches!(peek_ev, Event::End(_) | Event::Start(Tag::CodeBlock(_)))
+                    {
+                        break;
+                    }
+                    let (next_ev, next_range) = iter.next().unwrap();
+                    end_offset = next_range.end;
+                    match next_ev {
+                        Event::Start(_) => event_depth += 1,
+                        Event::End(_) => event_depth = event_depth.saturating_sub(1),
+                        Event::Html(t) => {
+                            if !raw.ends_with('\n') {
+                                raw.push('\n');
+                            }
+                            raw.push_str(&t);
+                            tracker.feed(&t);
+                        }
+                        Event::InlineHtml(t) => {
+                            raw.push_str(&t);
+                            tracker.feed(&t);
+                        }
+                        Event::Text(t) => {
+                            if event_depth == 0 && !raw.ends_with('\n') {
+                                raw.push('\n');
+                            }
+                            raw.push_str(&t);
+                        }
+                        Event::Code(t) => {
+                            raw.push_str("<code>");
+                            for ch in t.chars() {
+                                match ch {
+                                    '&' => raw.push_str("&amp;"),
+                                    '<' => raw.push_str("&lt;"),
+                                    '>' => raw.push_str("&gt;"),
+                                    _ => raw.push(ch),
+                                }
+                            }
+                            raw.push_str("</code>");
+                        }
+                        Event::SoftBreak => raw.push('\n'),
+                        Event::HardBreak => raw.push_str("<br/>"),
+                        _ => {}
+                    }
+                }
+            }
+            parse_html_block(&raw, end_offset)
         }
-        Event::Html(t) => {
-            parse_html_break_count(&t).map(|lines| (BlockElement::Spacer { lines }, range.end))
-        }
+        Event::Html(t) => parse_html_block(&t, range.end),
         Event::Start(Tag::CodeBlock(kind)) => {
             let is_indented = matches!(kind, CodeBlockKind::Indented);
             let raw_info = match kind {

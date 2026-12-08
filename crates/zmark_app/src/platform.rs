@@ -126,23 +126,14 @@ pub fn font_layout_key(font_size: f32) -> u32 {
 /// Leading inset that keeps header content clear of the native window controls.
 pub const LEADING_WINDOW_CONTROL_INSET: f32 = 76.0;
 
-/// Trailing inset before app content. macOS leaves a small gap for its traffic
-/// lights; Windows draws custom caption buttons as part of the header, so no
-/// extra inset is needed; Linux keeps native server-side decorations and only
-/// needs normal content padding.
-pub const fn trailing_window_control_inset(is_macos: bool, is_windows: bool) -> f32 {
-    if is_macos {
-        // 38px header, 28px buttons: 5px above, so 5px on the right too.
-        5.0
-    } else if is_windows {
-        0.0
-    } else {
-        8.0
-    }
-}
-
-pub const TRAILING_WINDOW_CONTROL_INSET: f32 =
-    trailing_window_control_inset(cfg!(target_os = "macos"), cfg!(target_os = "windows"));
+/// Trailing inset before app content when no in-app window controls are drawn.
+///
+/// The 38px header holds 28px buttons with 5px vertical padding, so 5px on the
+/// trailing edge keeps optical symmetry across macOS, Linux SSD (including
+/// Hyprland), and fullscreen on any platform. When custom caption buttons are
+/// rendered (`show_client_controls == true`), `workspace.rs` sets right padding
+/// to `0.0` so the buttons sit flush at the trailing edge.
+pub const TRAILING_WINDOW_CONTROL_INSET: f32 = 5.0;
 
 /// GPUI's `secondary` modifier is Command on macOS and Control on Windows/Linux.
 /// Use it for application shortcuts instead of the literal `cmd` key.
@@ -333,9 +324,7 @@ mod tests {
 
     #[test]
     fn trailing_inset_keeps_one_bar_per_platform() {
-        assert_eq!(trailing_window_control_inset(true, false), 5.0);
-        assert_eq!(trailing_window_control_inset(false, true), 0.0);
-        assert_eq!(trailing_window_control_inset(false, false), 8.0);
+        assert_eq!(TRAILING_WINDOW_CONTROL_INSET, 5.0);
         assert_eq!(WINDOW_CONTROL_BUTTON_WIDTH * 3.0, 138.0);
     }
 

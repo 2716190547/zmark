@@ -109,13 +109,17 @@ fn render_block_with_context(
             out.push_str(&format!("</{}>\n", tag));
         }
         BlockElement::Table { headers, rows } => {
-            out.push_str("<table>\n<thead>\n<tr>\n");
-            for h in headers {
-                out.push_str("<th>");
-                render_inline_group(h, out);
-                out.push_str("</th>\n");
+            out.push_str("<table>\n");
+            if !headers.is_empty() {
+                out.push_str("<thead>\n<tr>\n");
+                for h in headers {
+                    out.push_str("<th>");
+                    render_inline_group(h, out);
+                    out.push_str("</th>\n");
+                }
+                out.push_str("</tr>\n</thead>\n");
             }
-            out.push_str("</tr>\n</thead>\n<tbody>\n");
+            out.push_str("<tbody>\n");
             for row in rows {
                 out.push_str("<tr>\n");
                 for cell in row {

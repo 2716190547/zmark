@@ -3788,8 +3788,9 @@ impl WorkspaceView {
             self.title_header_padding(window)
         };
 
-        // Right padding: custom caption buttons sit flush at the trailing edge
-        // on Windows and Linux CSD; macOS and Linux SSD keep their own inset.
+        // Right padding: custom caption buttons sit flush at the trailing edge (0px)
+        // when shown (Windows / Linux CSD); otherwise (macOS, Linux SSD, fullscreen)
+        // keep a symmetrical 5px trailing inset.
         let show_client_controls = crate::platform::window_uses_client_controls(window);
         let header_pr = if show_client_controls {
             px(0.0)

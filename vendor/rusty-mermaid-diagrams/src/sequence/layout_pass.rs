@@ -34,6 +34,7 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
                 SequenceItem::Note(note) => self.layout_note(note),
                 SequenceItem::Activation(act) => self.layout_activation(act),
                 SequenceItem::Fragment(frag) => self.layout_fragment(frag),
+                SequenceItem::Rect(rect) => self.layout_items(&rect.items),
             }
         }
     }

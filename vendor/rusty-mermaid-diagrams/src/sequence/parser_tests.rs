@@ -648,3 +648,70 @@ fn empty_fragment() {
     };
     assert!(f.sections[0].items.is_empty());
 }
+
+// ── Rect highlight blocks ──────────────────────────────
+
+#[test]
+fn parse_rect_rgb_and_rgba() {
+    let input = "\
+sequenceDiagram
+    rect rgb(237, 243, 249)
+        Alice->>Bob: hi
+    end
+    rect rgba(231, 243, 237, 0.5)
+        Bob-->>Alice: ok
+    end";
+    let d = parse(input).unwrap();
+    assert_eq!(d.items.len(), 2);
+    let SequenceItem::Rect(ref first) = d.items[0] else {
+        panic!("expected first rect");
+    };
+    assert_eq!(first.color, rusty_mermaid_core::Color::rgb(237, 243, 249));
+    assert_eq!(first.items.len(), 1);
+
+    let SequenceItem::Rect(ref second) = d.items[1] else {
+        panic!("expected second rect");
+    };
+    assert_eq!(second.color, rusty_mermaid_core::Color::rgba(231, 243, 237, 128));
+    assert_eq!(second.items.len(), 1);
+}
+
+#[test]
+fn parse_nested_rect_blocks() {
+    let input = "\
+sequenceDiagram
+    rect lightblue
+        rect #ffeedd
+            Alice->>Bob: nested
+        end
+    end";
+    let d = parse(input).unwrap();
+    let SequenceItem::Rect(ref outer) = d.items[0] else {
+        panic!("expected outer rect");
+    };
+    assert_eq!(outer.color, rusty_mermaid_core::Color::rgb(173, 216, 230));
+    let SequenceItem::Rect(ref inner) = outer.items[0] else {
+        panic!("expected inner rect");
+    };
+    assert_eq!(inner.color, rusty_mermaid_core::Color::rgb(0xff, 0xee, 0xdd));
+    assert_eq!(inner.items.len(), 1);
+}
+
+#[test]
+fn parse_rect_with_note_and_messages() {
+    let input = "\
+sequenceDiagram
+    participant U as 1
+    participant N as 4
+    rect rgb(237, 243, 249)
+        Note over U,N: 5
+        U->>N: 6
+    end";
+    let d = parse(input).unwrap();
+    let SequenceItem::Rect(ref rect) = d.items[0] else {
+        panic!("expected rect");
+    };
+    assert_eq!(rect.items.len(), 2);
+    assert!(matches!(rect.items[0], SequenceItem::Note(_)));
+    assert!(matches!(rect.items[1], SequenceItem::Message(_)));
+}

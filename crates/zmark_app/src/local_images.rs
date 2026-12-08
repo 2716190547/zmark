@@ -19,7 +19,7 @@ pub const MAX_DECODED_BYTES: u64 = 64_000_000;
 /// CPU buffer and a matching GPU texture, so the effective peak is roughly 2x.
 pub const MAX_CACHE_BYTES: u64 = 48 * 1024 * 1024;
 /// Largest side kept in the on-disk snapshot. The preview column is 760pt wide
-/// and caps image height at 400pt; at 2x display density that needs at most
+/// and caps image height at 760pt; at 2x display density that needs at most
 /// 1600px on either side, so larger source pixels only wasted texture memory.
 pub const MAX_TEXTURE_SIDE: u32 = 1600;
 pub const EMBEDDED_ASSET_SCHEME: &str = "zmark-asset://";

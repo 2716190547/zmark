@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rusty_mermaid_core::{Point, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_rect};
+use rusty_mermaid_core::{Point, Style, TextMeasure, TextStyle, intersect_rect};
 use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, NodeLabel};
 use rusty_mermaid_graph::{Graph, NodeId};
 
@@ -50,7 +50,7 @@ pub struct ErEdgeLayout {
 
 /// Layout with default text measurer.
 pub fn layout(diagram: &ErDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 /// Layout with custom text measurer.
