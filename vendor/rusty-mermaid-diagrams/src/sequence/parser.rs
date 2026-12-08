@@ -173,6 +173,16 @@ fn try_parse_statement(
         *input = checkpoint;
     }
 
+    // Rect background highlight block (`rect <color> ... end`)
+    if starts_with_keyword_ci(input, "rect") {
+        let checkpoint = *input;
+        if let Ok(rect) = parse_rect_block(input, ctx) {
+            items.push(SequenceItem::Rect(rect));
+            return Ok(true);
+        }
+        *input = checkpoint;
+    }
+
     // Fragment (loop/alt/opt/par/critical/break)
     {
         let checkpoint = *input;
@@ -329,6 +339,28 @@ fn parse_note(input: &mut &str) -> ModalResult<Note> {
         position,
         text: text.trim().to_string(),
     })
+}
+
+// ── Rect highlight block ─────────────────────────────────
+
+fn parse_rect_block(input: &mut &str, ctx: &mut ParseContext) -> ModalResult<RectBlock> {
+    // Keyword checked case-insensitively by caller (`starts_with_keyword_ci(input, "rect")`).
+    *input = &input[4..];
+    ws.parse_next(input)?;
+
+    let color_line: &str = take_while(0.., |c: char| c != '\n' && c != '\r').parse_next(input)?;
+    let color_str = color_line.split("%%").next().unwrap_or(color_line).trim();
+    let color = crate::common::styling::parse_css_color(color_str)
+        .unwrap_or_else(|| rusty_mermaid_core::Color::rgba(200, 215, 235, 96));
+
+    let items = parse_items(input, ctx, &["end"])?;
+
+    skip.parse_next(input)?;
+    if at_keyword_boundary(input, &["end"]) {
+        *input = &input[3..];
+    }
+
+    Ok(RectBlock { color, items })
 }
 
 // ── Fragment ───────────────────────────────────────────────

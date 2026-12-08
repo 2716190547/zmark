@@ -1,6 +1,6 @@
 [package]
 name = "zmark_core"
-version = "0.2.16"
+version = "0.2.20"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -11,11 +11,14 @@ test-observation = []
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false, features = ["simd"] }
 serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 toml = "0.8"
 thiserror = "2.0"
 dirs = "6.0"
 tempfile = "3.17"
 rusty-mermaid = { version = "0.2.0", features = ["svg"] }
+rusty-mermaid-core = "0.2.0"
+rusty-mermaid-diagrams = "0.2.0"
 two-face = { version = "0.5.2", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes"] }
 

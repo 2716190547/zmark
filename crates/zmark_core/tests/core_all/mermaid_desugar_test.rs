@@ -208,7 +208,7 @@ flowchart TD
 
 #[test]
 fn test_node_brackets_containing_pipe_and_class_annotation() {
-    // 8. Test A[foo|bar]:::code --> B: verify :::code is stripped even when node text contains '|'
+    // The pipe belongs to the node label and the class belongs to the node.
     let diagram = r#"
 flowchart TD
     A[foo|bar]:::code --> B
@@ -277,6 +277,20 @@ fn leading_edge_continuations_render_with_classes_and_unicode_labels() {
 }
 
 #[test]
+fn flowchart_authored_colors_survive_class_binding_and_theme_changes() {
+    let source = "flowchart TD\nclassDef step fill:#E3F2FD,stroke:#1E88E5,color:#0D47A1\nA & B --> C{Verify}:::step\nA[Start]:::step\nclass B step\nstyle C color:#e65100";
+    for dark in [false, true] {
+        let svg = zmark_core::mermaid::render_to_svg_themed(source, dark).unwrap();
+        assert_eq!(svg.matches("fill=\"#e3f2fd\"").count(), 3);
+        assert_eq!(svg.matches("stroke=\"#1e88e5\"").count(), 3);
+        for (label, color) in [("Start", "#0d47a1"), ("B", "#0d47a1"), ("Verify", "#e65100")] {
+            assert!(svg.lines().any(|line| line.contains(&format!(">{label}</text>"))
+                && line.contains(&format!("fill=\"{color}\""))), "missing {label} in {color}");
+        }
+    }
+}
+
+#[test]
 fn non_ascii_flowchart_node_ids_render_to_svg() {
     let diagram = r#"flowchart LR
   学 --> 习 --> 悦
@@ -289,4 +303,134 @@ fn non_ascii_flowchart_node_ids_render_to_svg() {
     for node in ["学", "习", "悦", "友", "乐", "君子"] {
         assert!(svg.contains(node), "missing node in SVG: {node}");
     }
+}
+
+#[test]
+fn parallelogram_with_quoted_br_and_classes_renders_to_svg() {
+    let diagram = r#"flowchart TD
+    START["处理 collect Step"]
+    FILL["尝试从聚焦对象补充目标 Slot"]
+    READ["从活动任务中读取目标 Slot"]
+    EMPTY{"Slot 是否为空"}
+    ASK["ResponseRenderer 渲染询问消息"]
+    VALIDATION{"是否配置 validation"}
+    EVALUATE["ConditionEvaluator 计算校验条件"]
+    VALID{"校验是否通过"}
+    REMOVE["删除无效 Slot"]
+    FAILURE["ResponseRenderer 渲染失败提示"]
+    ADVANCE["_advance() 进入下一个 Step"]
+    WAIT[/"返回本轮消息<br/>保持当前 step_id"/]
+    CONTINUE[/"继续主循环"/]
+
+    START --> FILL --> READ --> EMPTY
+    EMPTY -->|"是"| ASK --> WAIT
+    EMPTY -->|"否"| VALIDATION
+    VALIDATION -->|"否"| ADVANCE --> CONTINUE
+    VALIDATION -->|"是"| EVALUATE --> VALID
+    VALID -->|"是"| ADVANCE
+    VALID -->|"否"| REMOVE --> FAILURE --> WAIT
+
+    classDef process fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef decision fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef result fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class START,FILL,READ,ASK,EVALUATE,REMOVE,FAILURE,ADVANCE process
+    class EMPTY,VALIDATION,VALID decision
+    class WAIT,CONTINUE result
+"#;
+    let svg = render_to_svg(diagram).expect("parallelogram with <br/> should render");
+    assert!(svg.contains("<svg") && svg.contains("</svg>"));
+    assert!(svg.contains("返回本轮消息"));
+    assert!(svg.contains("保持当前 step_id"));
+    assert!(svg.contains("继续主循环"));
+    assert!(!svg.contains("\"继续主循环\""));
+}
+
+#[test]
+fn issue40_sequence_init_theme_variables_rects_and_spanning_notes_render() {
+    use zmark_core::mermaid::{DiagramColor, DiagramPalette, DiagramStyle};
+
+    let diagram = r##"
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Arial, Microsoft YaHei, sans-serif","fontSize":"14px","primaryColor":"#edf3f9","primaryTextColor":"#203247","primaryBorderColor":"#7892ad","lineColor":"#536b80","secondaryColor":"#e7f3ed","tertiaryColor":"#f9fafb","clusterBkg":"#f5f7fa","clusterBorder":"#b8c6d3","edgeLabelBackground":"#ffffff","actorBkg":"#edf3f9","actorBorder":"#7892ad","actorTextColor":"#203247","signalColor":"#536b80","signalTextColor":"#203247","noteBkgColor":"#fff3db","noteTextColor":"#644513"}}}%%
+sequenceDiagram
+    participant U as 1
+    participant T as 2
+    participant E as 3
+    participant N as 4
+    rect rgb(237, 243, 249)
+    Note over U,N: 5
+    U->>T: 6
+    T->>E: 7
+    E->>T: 8
+    E-->>T: 9
+    T-->>U: 10
+    end
+    rect rgb(231, 243, 237)
+    Note over U,N: 11
+    U->>T: 12
+    T->>E: operationId、13
+    E->>N: 14
+    N->>T: 15
+    T->>T: 16
+    T-->>N: 17
+    N-->>E: 18
+    E-->>T: 19
+    T-->>U: 20
+    end
+    T-->>E: 21
+"##;
+
+    let palette = DiagramPalette {
+        dark: false,
+        edge: DiagramColor::rgb(60, 90, 60),
+        outline: DiagramColor::rgb(60, 70, 60),
+        node: DiagramColor::rgb(225, 225, 225),
+        text: DiagramColor::BLACK,
+        group: DiagramColor::rgb(80, 80, 80),
+        label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
+        label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
+    };
+
+    for svg in [
+        DiagramStyle::Mermaid { dark: false }.render_svg(diagram).unwrap(),
+        DiagramStyle::Mermaid { dark: true }.render_svg(diagram).unwrap(),
+        DiagramStyle::Workspace(palette).render_svg(diagram).unwrap(),
+    ] {
+        assert!(svg.contains("<svg") && svg.contains("</svg>"));
+        for color in [
+            "#edf3f9",
+            "#e7f3ed",
+            "#7892ad",
+            "#203247",
+            "#536b80",
+            "#fff3db",
+            "#644513",
+        ] {
+            assert!(svg.contains(color), "missing theme color {color} in SVG: {svg}");
+        }
+        assert!(svg.contains("operationId、13"), "missing message label: {svg}");
+        assert!(svg.contains("Arial, Microsoft YaHei, sans-serif"), "missing custom fontFamily: {svg}");
+
+        // Spanning `Note over U,N` rects (#fff3db) should span well past single-char width.
+        let note_widths: Vec<f64> = svg
+            .lines()
+            .filter(|line| line.contains("fill=\"#fff3db\""))
+            .filter_map(|line| {
+                let idx = line.find("width=\"")? + 7;
+                line[idx..].split('"').next()?.parse::<f64>().ok()
+            })
+            .collect();
+        assert_eq!(note_widths.len(), 2, "expected 2 note rects: {svg}");
+        assert!(
+            note_widths.iter().all(|&w| w > 300.0),
+            "spanning Note over U,N should span all actors, got widths {note_widths:?}"
+        );
+    }
+}
+
+#[test]
+fn sequence_diagram_sanitization_preserves_arrows_and_ampersands() {
+    let diagram = "sequenceDiagram\n    A->B: read & write | check;\n    B-->>A: done;\n";
+    let svg = render_to_svg(diagram).expect("sequence diagram should render intact");
+    assert!(svg.contains("read &amp; write | check"), "{svg}");
+    assert!(svg.contains("done"), "{svg}");
 }

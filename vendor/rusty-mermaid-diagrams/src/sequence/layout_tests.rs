@@ -527,3 +527,116 @@ fn break_fragment_layout() {
     // Fragment must be below the first message.
     assert!(l.fragments[0].y > l.messages[0].y);
 }
+
+// -- Rect & spanning note tests --
+
+#[test]
+fn rect_encloses_inner_items() {
+    let mut d = two_actor_diagram();
+    d.items.push(SequenceItem::Rect(RectBlock {
+        color: rusty_mermaid_core::Color::rgb(237, 243, 249),
+        items: vec![
+            SequenceItem::Note(Note {
+                position: NotePosition::Over(vec!["Alice".into(), "Bob".into()]),
+                text: "5".into(),
+            }),
+            SequenceItem::Message(
+                Message::new("Alice", "Bob", ArrowStyle::SOLID_FILLED).with_label("6"),
+            ),
+        ],
+    }));
+    let l = layout(&d, &tm());
+    assert_eq!(l.rects.len(), 1);
+    let r = &l.rects[0];
+    let n = &l.notes[0];
+    let m = &l.messages[0];
+    assert!(r.x <= n.x && r.x + r.width >= n.x + n.width);
+    assert!(r.y < n.y && m.y < r.y + r.height);
+}
+
+#[test]
+fn nested_rects_outer_before_inner() {
+    let mut d = two_actor_diagram();
+    let inner = RectBlock {
+        color: rusty_mermaid_core::Color::rgb(231, 243, 237),
+        items: vec![SequenceItem::Message(
+            Message::new("Alice", "Bob", ArrowStyle::SOLID_FILLED).with_label("inner"),
+        )],
+    };
+    let outer = RectBlock {
+        color: rusty_mermaid_core::Color::rgb(237, 243, 249),
+        items: vec![SequenceItem::Rect(inner)],
+    };
+    d.items.push(SequenceItem::Rect(outer));
+    let l = layout(&d, &tm());
+    assert_eq!(l.rects.len(), 2);
+    assert!(l.rects[0].y <= l.rects[1].y);
+    assert!(l.rects[0].y + l.rects[0].height >= l.rects[1].y + l.rects[1].height);
+}
+
+#[test]
+fn note_over_multi_actor_spans_actor_width() {
+    let mut d = SequenceDiagram::new();
+    for id in ["U", "T", "E", "N"] {
+        d.participants.push(Participant::new(id, "1"));
+    }
+    d.items.push(SequenceItem::Note(Note {
+        position: NotePosition::Over(vec!["U".into(), "N".into()]),
+        text: "5".into(),
+    }));
+    let l = layout(&d, &tm());
+    let note = &l.notes[0];
+    let left_edge = l.actors[0].x - l.actors[0].width / 2.0;
+    let right_edge = l.actors[3].x + l.actors[3].width / 2.0;
+    assert!(note.x <= left_edge + 0.5);
+    assert!(note.x + note.width >= right_edge - 0.5);
+}
+
+#[test]
+fn self_message_widens_gap_to_right_neighbor() {
+    let mut d = SequenceDiagram::new();
+    d.participants.push(Participant::new("T", "2"));
+    d.participants.push(Participant::new("E", "3"));
+    d.items.push(SequenceItem::Message(
+        Message::new("T", "T", ArrowStyle::SOLID_FILLED).with_label("very_long_self_operation_16"),
+    ));
+    let l = layout(&d, &tm());
+    let lw = tm()
+        .measure("very_long_self_operation_16", &TextStyle::default())
+        .width;
+    let label_right = l.actors[0].x + SELF_MSG_WIDTH / 2.0 + lw / 2.0;
+    let right_lifeline = l.actors[1].x;
+    assert!(
+        label_right < right_lifeline,
+        "self-message label ({label_right}) must clear right neighbor lifeline ({right_lifeline})"
+    );
+}
+
+#[test]
+fn note_over_asymmetric_actors_aligns_without_overlapping_neighbor() {
+    let mut d = SequenceDiagram::new();
+    d.participants
+        .push(Participant::new("A", "VeryLongPrimaryServiceName"));
+    d.participants.push(Participant::new("B", "B"));
+    d.participants.push(Participant::new("C", "C"));
+    d.items.push(SequenceItem::Note(Note {
+        position: NotePosition::Over(vec!["A".into(), "B".into()]),
+        text: "Step 1".into(),
+    }));
+    let l = layout(&d, &tm());
+    let note = &l.notes[0];
+    let a_left = l.actors[0].x - l.actors[0].width / 2.0;
+    let b_right = l.actors[1].x + l.actors[1].width / 2.0;
+    let c_left = l.actors[2].x - l.actors[2].width / 2.0;
+    assert!((note.x - a_left).abs() < 0.5, "note.x={} vs a_left={a_left}", note.x);
+    assert!(
+        ((note.x + note.width) - b_right).abs() < 0.5,
+        "note right={} vs b_right={b_right}",
+        note.x + note.width
+    );
+    assert!(
+        note.x + note.width < c_left,
+        "note right={} overlaps C left={c_left}",
+        note.x + note.width
+    );
+}

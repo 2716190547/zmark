@@ -2,7 +2,7 @@ use winnow::combinator::{opt, separated};
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use super::tokens::{identifier, ws};
+use super::tokens::{class_name, identifier, ws};
 
 /// A single CSS-like style property, e.g. `fill:#f9f` or `stroke-width:4px`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +80,7 @@ fn id_list(input: &mut &str) -> ModalResult<Vec<String>> {
 pub fn class_def_body(input: &mut &str) -> ModalResult<ClassDef> {
     (
         ws,
-        // "default" is a valid class name in mermaid
-        take_while(1.., |c: char| {
-            c.is_ascii_alphanumeric() || c == '_' || c == '-'
-        }),
+        class_name,
         ws,
         style_properties,
     )
@@ -105,12 +102,99 @@ pub fn style_stmt_body(input: &mut &str) -> ModalResult<StyleStmt> {
 /// Parse `class nodeId1,nodeId2 className`.
 /// The `class` keyword should already be consumed.
 pub fn class_apply_body(input: &mut &str) -> ModalResult<ClassApply> {
-    (ws, id_list, ws, identifier)
+    (ws, id_list, ws, class_name)
         .map(|(_, ids, _, class_name): (_, _, _, &str)| ClassApply {
             ids,
             class_name: class_name.to_string(),
         })
         .parse_next(input)
+}
+
+/// Parse a CSS color literal (`#hex`, `rgb(...)`, `rgba(...)`, or named colors).
+pub fn parse_css_color(raw: &str) -> Option<rusty_mermaid_core::Color> {
+    use rusty_mermaid_core::Color;
+
+    let s = raw.split("%%").next().unwrap_or(raw).trim();
+    if s.is_empty() {
+        return None;
+    }
+
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("rgba(") || lower.starts_with("rgb(") {
+        let open = s.find('(')?;
+        let close = s.rfind(')')?;
+        if close <= open {
+            return None;
+        }
+        let inner = &s[open + 1..close];
+        let normalized = inner.replace([',', '/'], " ");
+        let parts: Vec<&str> = normalized.split_whitespace().collect();
+        if parts.len() == 3 || parts.len() == 4 {
+            let parse_channel = |token: &str| -> Option<u8> {
+                if let Some(pct) = token.strip_suffix('%') {
+                    let v = pct.trim().parse::<f64>().ok()?;
+                    Some((v.clamp(0.0, 100.0) * 2.55).round() as u8)
+                } else {
+                    let v = token.trim().parse::<f64>().ok()?;
+                    Some(v.round().clamp(0.0, 255.0) as u8)
+                }
+            };
+            let r = parse_channel(parts[0])?;
+            let g = parse_channel(parts[1])?;
+            let b = parse_channel(parts[2])?;
+            let a = if let Some(alpha_tok) = parts.get(3) {
+                if let Some(pct) = alpha_tok.strip_suffix('%') {
+                    let v = pct.trim().parse::<f64>().ok()?;
+                    (v.clamp(0.0, 100.0) / 100.0 * 255.0).round() as u8
+                } else {
+                    let v = alpha_tok.trim().parse::<f64>().ok()?;
+                    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+                }
+            } else {
+                255
+            };
+            return Some(Color::rgba(r, g, b, a));
+        }
+    }
+
+    match lower.as_str() {
+        "lightblue" => Some(Color::rgb(173, 216, 230)),
+        "lightgreen" => Some(Color::rgb(144, 238, 144)),
+        "lightyellow" => Some(Color::rgb(255, 255, 224)),
+        "lightpink" => Some(Color::rgb(255, 182, 193)),
+        "lightcoral" => Some(Color::rgb(240, 128, 128)),
+        "lightcyan" => Some(Color::rgb(224, 255, 255)),
+        "lavender" => Some(Color::rgb(230, 230, 250)),
+        "aliceblue" => Some(Color::rgb(240, 248, 255)),
+        "beige" => Some(Color::rgb(245, 245, 220)),
+        "honeydew" => Some(Color::rgb(240, 255, 240)),
+        "mintcream" => Some(Color::rgb(245, 255, 250)),
+        "mistyrose" => Some(Color::rgb(255, 228, 225)),
+        "oldlace" => Some(Color::rgb(253, 245, 230)),
+        "seashell" => Some(Color::rgb(255, 245, 238)),
+        "whitesmoke" => Some(Color::rgb(245, 245, 245)),
+        "wheat" => Some(Color::rgb(245, 222, 179)),
+        "khaki" => Some(Color::rgb(240, 230, 140)),
+        "palegreen" => Some(Color::rgb(152, 251, 152)),
+        "paleturquoise" => Some(Color::rgb(175, 238, 238)),
+        "powderblue" => Some(Color::rgb(176, 224, 230)),
+        "skyblue" => Some(Color::rgb(135, 206, 235)),
+        "thistle" => Some(Color::rgb(216, 191, 216)),
+        "plum" => Some(Color::rgb(221, 160, 221)),
+        "salmon" => Some(Color::rgb(250, 128, 114)),
+        "coral" => Some(Color::rgb(255, 127, 80)),
+        "gold" => Some(Color::rgb(255, 215, 0)),
+        "indigo" => Some(Color::rgb(75, 0, 130)),
+        "violet" => Some(Color::rgb(238, 130, 238)),
+        "turquoise" => Some(Color::rgb(64, 224, 208)),
+        "tan" => Some(Color::rgb(210, 180, 140)),
+        "ivory" => Some(Color::rgb(255, 255, 240)),
+        "linen" => Some(Color::rgb(250, 240, 230)),
+        "azure" => Some(Color::rgb(240, 255, 255)),
+        "cornsilk" => Some(Color::rgb(255, 248, 220)),
+        "gainsboro" => Some(Color::rgb(220, 220, 220)),
+        _ => Color::from_css(s),
+    }
 }
 
 #[cfg(test)]

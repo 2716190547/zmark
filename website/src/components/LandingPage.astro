@@ -3,6 +3,7 @@ import { Image } from 'astro:assets';
 import logoImg from '../assets/logo.png';
 import bandWcMist from '../assets/art/band-watercolor-mist.jpg';
 import WorkbenchDemo from './WorkbenchDemo.astro';
+import { GITEE_RELEASES_URL, RELEASES_URL, RELEASE_TAG, RELEASE_TAG_URL, REPO_URL } from '../lib/release';
 import '../styles/landing.css';
 
 interface Props {
@@ -16,9 +17,9 @@ const rawBase = import.meta.env.BASE_URL || '/zmark/';
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 const prefix = zh ? `${base}zh-cn/` : base;
 const switchHref = zh ? base : `${base}zh-cn/`;
-const repoUrl = 'https://github.com/2716190547/zmark';
-const releasesUrl = `${repoUrl}/releases`;
-const giteeUrl = 'https://gitee.com/zeng_sc/zmark-releases/releases';
+const repoUrl = REPO_URL;
+const releasesUrl = RELEASES_URL;
+const giteeUrl = GITEE_RELEASES_URL;
 
 const copy = zh
 	? {
@@ -42,15 +43,15 @@ const copy = zh
 					body: '在源码编辑、左右分屏与纯净阅读之间一键切换。分屏模式下双侧按 Markdown 语法块坐标平滑同步滚动，长篇技术文档也能指哪看哪。',
 					points: [
 						'拖入 .md 文件、文件夹或本地图片即可打开，支持失焦与定时自动保存',
-						'基于 pulldown-cmark SIMD 解析与 syntect 多语言高亮',
-						'可单独切换正文与代码字体、字号、行高与阅读栏宽',
+						'基于 pulldown-cmark SIMD 解析与 syntect 多语言高亮，原生支持 GFM 与 HTML 表格',
+						'可单独切换正文与代码字体、字号、行高与阅读栏宽，重启自动恢复视图与目录展开状态',
 					],
 				},
 				{
 					title: '本机渲染 Mermaid 图表与高清矢量灯箱',
-					body: '无需外接浏览器内核，由 rusty-mermaid 在本机直接生成矢量 SVG，自动处理中文与 UTF-8 长标签换行。点击任意图表或本地图片，即可进入支持缩放与拖拽的高清灯箱。',
+					body: '无需外接浏览器内核，由 rusty-mermaid 在本机直接生成矢量 SVG，支持流程图、时序图 rect/Note 与 %%{init}%% 主题变量，自动处理中文与 UTF-8 长标签换行。点击任意图表或本地图片，即可进入支持缩放与拖拽的高清灯箱。',
 					points: [
-						'支持切换「Mermaid 默认配色」或自动跟随当前工作区调色板',
+						'支持切换「Mermaid 默认配色」、识别图表 init 主题变量或跟随工作区调色板',
 						'本地解码 PNG / JPEG / GIF / WebP / SVG，绝不静默请求远程图片',
 						'macOS 大图采用原生 ImageIO 缩略解码，切走文档及时释放纹理内存',
 					],
@@ -59,16 +60,16 @@ const copy = zh
 					title: '文件始终留在你的磁盘上',
 					body: '一个侧栏同时管理多个工作区文件夹、外部单文件与未保存草稿。按文件名模糊过滤、秒切文档大纲，批量移除支持 5 秒内撤销，零云端账号绑定。',
 					points: [
-						'7 套精选调色板与浅/深色独立的 19 项颜色自定义编辑器',
+						'8 套精选调色板与浅/深色独立的 19 项颜色自定义编辑器',
 						'17 项快捷键可点击重录，支持导出排版完整的独立 HTML',
-						'完整支持简体中文、繁體中文、English、日本語等 10 种界面语言',
+						'macOS 原生菜单栏、Linux CSD/SSD 自适应与 10 种界面语言',
 					],
 				},
 			],
 			specs: [
 				{ label: '桌面引擎', val: 'Rust + GPUI', desc: 'GPU 硬件加速绘制，无 Chromium 与 Node 运行时开销' },
 				{ label: '支持平台', val: 'macOS · Win · Linux', desc: 'Apple Silicon 原生包、Windows Setup 与 Linux deb/tar.gz' },
-				{ label: '外观定制', val: '7 套主题 · 19 色槽', desc: '浅色/深色独立配色、自定义字体与可拖动的阅读栏宽' },
+				{ label: '外观定制', val: '8 套主题 · 19 色槽', desc: '浅色/深色独立配色、自定义字体与可拖动的阅读栏宽' },
 				{ label: '开源离线', val: 'MIT / Apache-2.0', desc: '10 种界面语言，全本地存储与离线 HTML 导出' },
 			],
 			ctaTitle: '把写作与阅读交还给本地',
@@ -96,15 +97,15 @@ const copy = zh
 					body: 'Switch between source editing, side-by-side split view, and clean reading mode in one keystroke. Split mode aligns editor and preview by Markdown block coordinates so long technical docs stay locked together.',
 					points: [
 						'Drag in .md files, folders, or local images; auto-saves on idle and blur',
-						'Powered by SIMD pulldown-cmark parsing and syntect syntax highlighting',
-						'Independent UI, body, and monospace font selection with resizable reading width',
+						'SIMD pulldown-cmark parsing and syntect highlighting with GFM & HTML tables',
+						'Independent body/code fonts, reading width, and persistent view & folder expansion state',
 					],
 				},
 				{
 					title: 'On-device Mermaid diagrams & HiDPI lightbox',
-					body: 'No headless browser required. rusty-mermaid renders flowcharts locally to crisp SVG with full UTF-8 and CJK wrapping. Click any diagram or local image to inspect and pan in the HiDPI lightbox.',
+					body: 'No headless browser required. rusty-mermaid renders flowcharts and sequence diagrams locally to crisp SVG, supporting %%{init}%% themeVariables, rect blocks, and full UTF-8/CJK wrapping. Click any diagram or local image to inspect and pan in the HiDPI lightbox.',
 					points: [
-						'Choose Mermaid native colors or follow your active workspace palette',
+						'Respects Mermaid %%{init}%% themes, native colors, or your active workspace palette',
 						'Decodes local PNG, JPEG, GIF, WebP, and SVG with zero remote HTTP image fetches',
 						'Hardware-conscious texture budgets release off-screen media automatically',
 					],
@@ -113,16 +114,16 @@ const copy = zh
 					title: 'Your files never leave your disk',
 					body: 'Manage multiple folder roots, external single files, and unsaved drafts in one quiet sidebar. Filter files live, jump to any heading outline, undo removals within 5 seconds, and export standalone HTML anytime.',
 					points: [
-						'7 curated themes plus a 19-slot custom color editor for light and dark modes',
+						'8 curated themes plus a 19-slot custom color editor for light and dark modes',
 						'17 rebindable shortcuts and clean standalone HTML export',
-						'Full UI and welcome documentation in 10 languages',
+						'Native macOS menu bar, adaptive Linux CSD/SSD controls, and 10 UI languages',
 					],
 				},
 			],
 			specs: [
 				{ label: 'Engine', val: 'Rust + GPUI', desc: 'GPU-accelerated native windowing without Chromium overhead' },
 				{ label: 'Platforms', val: 'macOS · Win · Linux', desc: 'Apple Silicon native bundle, Windows Setup, and Linux deb/tar.gz' },
-				{ label: 'Personalization', val: '7 themes · 19 slots', desc: 'Separate light/dark overrides, system fonts, and draggable reading width' },
+				{ label: 'Personalization', val: '8 themes · 19 slots', desc: 'Separate light/dark overrides, system fonts, and draggable reading width' },
 				{ label: 'Open & Offline', val: 'MIT / Apache-2.0', desc: '10 UI languages, local-only storage, and offline HTML export' },
 			],
 			ctaTitle: 'Write and read at native speed',
@@ -139,6 +140,44 @@ const copy = zh
 		<title>{copy.title}</title>
 		<meta name="description" content={copy.description} />
 		<link rel="icon" type="image/png" href={`${base}favicon.png`} />
+		<script is:inline define:vars={{ base, zh }}>
+			(() => {
+				if (zh) return;
+				let stored = null;
+				try {
+					stored = typeof localStorage !== 'undefined' ? localStorage.getItem('zm-lang') : null;
+				} catch {}
+				if (stored === 'en') return;
+				if (!stored && document.referrer) {
+					try {
+						const ref = new URL(document.referrer);
+						if (ref.origin === window.location.origin && ref.pathname.startsWith(base + 'zh-cn/')) {
+							return;
+						}
+					} catch {}
+				}
+				let preferZh = stored === 'zh-cn';
+				if (!stored) {
+					const langs = Array.isArray(navigator.languages) && navigator.languages.length
+						? navigator.languages
+						: [navigator.language || ''];
+					for (const raw of langs) {
+						const lang = String(raw || '').toLowerCase();
+						if (lang.startsWith('zh')) {
+							preferZh = true;
+							break;
+						}
+						if (lang.startsWith('en')) {
+							preferZh = false;
+							break;
+						}
+					}
+				}
+				if (preferZh) {
+					window.location.replace(base + 'zh-cn/' + window.location.search + window.location.hash);
+				}
+			})();
+		</script>
 		<script is:inline>
 			(() => {
 				const stored = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
@@ -179,7 +218,7 @@ const copy = zh
 							<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
 						</svg>
 					</button>
-					<a class="zm-lang-link" href={switchHref}>{copy.navOtherLang}</a>
+					<a class="zm-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a>
 				</div>
 			</header>
 		</div>
@@ -198,8 +237,9 @@ const copy = zh
 						</a>
 					</div>
 					<p class="zm-hero-meta">
-						<span id="zm-hero-ver" hidden></span>
+						<a class="zm-hero-ver-pill" id="zm-hero-ver" href={RELEASE_TAG_URL} target="_blank" rel="noopener noreferrer">{RELEASE_TAG}</a>
 						<span>{copy.heroMeta}</span>
+						<a href={RELEASE_TAG_URL} target="_blank" rel="noopener noreferrer">{zh ? '更新日志' : 'Changelog'}</a>
 						{zh && <a href={giteeUrl} target="_blank" rel="noopener noreferrer">{copy.giteeLabel}</a>}
 					</p>
 				</div>
@@ -354,13 +394,24 @@ const copy = zh
 					<a href={`${prefix}download/`}>{copy.navDownload}</a>
 					<a href={`${prefix}guides/getting-started/`}>{copy.navGuides}</a>
 					<a href={`${prefix}guides/shortcuts/`}>{copy.navShortcuts}</a>
+					<a href={RELEASE_TAG_URL} target="_blank" rel="noopener noreferrer">{zh ? `更新日志 (${RELEASE_TAG})` : `Changelog (${RELEASE_TAG})`}</a>
 					<a href={releasesUrl} target="_blank" rel="noopener noreferrer">Releases</a>
 					<a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a>
 				</div>
 			</div>
 		</footer>
 
-		<script define:vars={{ zh }}>
+		<script define:vars={{ zh, releasesUrl }}>
+			document.querySelectorAll('.zm-lang-link').forEach((el) => {
+				el.addEventListener('click', () => {
+					const targetLang = el.getAttribute('data-lang-switch');
+					if (!targetLang) return;
+					try {
+						localStorage.setItem('zm-lang', targetLang);
+					} catch {}
+				});
+			});
+
 			const toggleBtn = document.getElementById('zm-theme-toggle');
 			toggleBtn?.addEventListener('click', () => {
 				const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
@@ -390,8 +441,10 @@ const copy = zh
 				.then((rel) => {
 					const verEl = document.getElementById('zm-hero-ver');
 					if (verEl && rel.tag_name) {
-						verEl.textContent = `${rel.tag_name} ·`;
-						verEl.hidden = false;
+						verEl.textContent = rel.tag_name;
+						if (verEl instanceof HTMLAnchorElement) {
+							verEl.href = `${releasesUrl}/tag/${rel.tag_name}`;
+						}
 					}
 				})
 				.catch(() => {});

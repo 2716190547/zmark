@@ -21,17 +21,17 @@ pub(super) struct DraggedTab {
 impl Render for DraggedTab {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(TAB_H))
+            .h(ui_rem(TAB_H))
             .px_2p5()
             .flex()
             .items_center()
-            .rounded(px(6.))
+            .rounded(ui_rem(6.))
             .bg(self.bg)
             .border_1()
             .border_color(self.border)
             .shadow_md()
             .opacity(0.9)
-            .text_size(px(13.))
+            .text_size(ui_rem(13.))
             .font_family(crate::platform::ui_font())
             .text_color(self.text)
             .child(self.title.clone())
@@ -94,21 +94,21 @@ impl WorkspaceView {
                     .id("tab_rename_box")
                     .key_context("InlineRename")
                     .debug_selector(|| "tab_rename_box".into())
-                    .w(px(160.))
-                    .h(px(20.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
+                    .w(ui_rem(160.))
+                    .h(ui_rem(20.))
+                    .text_size(ui_rem(13.))
+                    .line_height(ui_rem(20.))
                     .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _window, cx| {
                         this.finish_rename(false, cx);
                     }))
                     .child(Styled::h(
                         crate::views::drawer::render_input(self.rename_input.as_ref().unwrap(), false),
-                        px(20.),
+                        ui_rem(20.),
                     ))
                     .into_any_element()
             } else {
                 div()
-                    .min_w(px(0.))
+                    .min_w(ui_rem(0.))
                     .truncate()
                     .child(title.clone())
                     .into_any_element()
@@ -121,7 +121,7 @@ impl WorkspaceView {
             let close_slot = div()
                 .relative()
                 .flex_none()
-                .size(px(16.))
+                .size(ui_rem(16.))
                 .child(
                     div()
                         .absolute()
@@ -131,14 +131,14 @@ impl WorkspaceView {
                         .justify_center()
                         .when(!dirty, |el| el.invisible())
                         .group_hover(group.clone(), |s| s.invisible())
-                        .child(div().size(px(6.)).rounded_full().bg(theme.text_muted)),
+                        .child(div().size(ui_rem(6.)).rounded_full().bg(theme.text_muted)),
                 )
                 .child(
                     div()
                         .id(("doc_tab_close", ix))
                         .absolute()
                         .inset_0()
-                        .rounded(px(4.))
+                        .rounded(ui_rem(4.))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -152,7 +152,7 @@ impl WorkspaceView {
                                 this.trigger_close_doc(&close_key, Some(window), cx);
                             }
                         }))
-                        .child(svg().path("icons/x.svg").size(px(12.)).text_color(theme.text_muted)),
+                        .child(svg().path("icons/x.svg").size(ui_rem(12.)).text_color(theme.text_muted)),
                 );
 
             let click_key = key.clone();
@@ -162,16 +162,16 @@ impl WorkspaceView {
                 .group(group)
                 .debug_selector(move || format!("doc_tab_{ix}"))
                 .flex_none()
-                .max_w(px(TAB_MAX_W))
-                .h(px(TAB_H))
+                .max_w(ui_rem(TAB_MAX_W))
+                .h(ui_rem(TAB_H))
                 .pl_2p5()
                 .pr_1()
                 .flex()
                 .items_center()
                 .gap_1()
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .line_height(px(18.))
+                .rounded(ui_rem(6.))
+                .text_size(ui_rem(13.))
+                .line_height(ui_rem(18.))
                 .text_color(text)
                 .cursor_pointer()
                 .map(|el| if is_active { el.bg(selected_bg).font_weight(FontWeight::MEDIUM) } else { el.hover(|s| s.bg(hover_bg)) })
@@ -220,14 +220,14 @@ impl WorkspaceView {
         let edge = |left: bool| {
             let clear = theme.surface.opacity(0.0);
             let (from, to) = if left { (theme.surface, clear) } else { (clear, theme.surface) };
-            let el = div().absolute().top_0().h_full().w(px(TAB_FADE_W))
+            let el = div().absolute().top_0().h_full().w(ui_rem(TAB_FADE_W))
                 .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)));
             if left { el.left_0() } else { el.right_0() }
         };
         div()
             .relative()
             .flex()
-            .min_w(px(0.))
+            .min_w(ui_rem(0.))
             .h_full()
             .child(
                 div()
@@ -236,7 +236,7 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .gap_0p5()
-                    .min_w(px(0.))
+                    .min_w(ui_rem(0.))
                     .h_full()
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_bar_scroll)

@@ -3,6 +3,7 @@ use gpui::*;
 use std::sync::Arc;
 use crate::editor_engine::VisualLine;
 use crate::theme::ThemeColors;
+use crate::views::ui_rem;
 
 pub fn calculate_line_row_height(font_size: f32, line_height: f32) -> f32 {
     let lh = zmark_core::config::Preferences::sanitize_line_height(line_height);
@@ -784,6 +785,7 @@ pub fn render_editor_pane(
     let (cursor_line, cursor_col) = cursor;
     let theme = theme.clone();
     let list_theme = theme.clone();
+    let (line_number, active_line_number) = theme.editor_gutter_colors();
     let sanitized_lh = zmark_core::config::Preferences::sanitize_line_height(line_height);
 
     let list_visual_lines = visual_lines.clone();
@@ -797,7 +799,7 @@ pub fn render_editor_pane(
         .relative()
         .flex()
         .flex_col()
-        .bg(theme.surface)
+        .bg(theme.reading_surface())
         .cursor_text()
         // Rows stop propagation, so this only receives presses outside any row: the side
         // padding, the gaps and the space under the last line. They select the nearest text.
@@ -981,7 +983,7 @@ pub fn render_editor_pane(
                                     .absolute()
                                     .top(px(((row_h - font_size * 1.2) * 0.5).max(0.0)))
                                     .left(px(cursor_x))
-                                    .w(px(2.))
+                                    .w(ui_rem(2.))
                                     .h(px(font_size * 1.2))
                                     .bg(list_theme.accent),
                             );
@@ -993,15 +995,15 @@ pub fn render_editor_pane(
                                     .debug_selector(|| format!("editor_gutter_{phys_idx}"))
                                     .w(px(gutter_width))
                                     .flex_shrink_0()
-                                    .mr(px(EDITOR_GUTTER_MARGIN_RIGHT))
+                                    .mr(ui_rem(EDITOR_GUTTER_MARGIN_RIGHT))
                                     .text_right()
                                     .text_size(px(font_size * 0.85))
                                     .line_height(relative(sanitized_lh))
                                     .font_family(crate::platform::mono_font())
                                     .text_color(if is_active_subline {
-                                        list_theme.accent
+                                        active_line_number
                                     } else {
-                                        list_theme.text_muted.opacity(0.55)
+                                        line_number
                                     })
                                     .child(gutter_text),
                             )
@@ -1014,7 +1016,7 @@ pub fn render_editor_pane(
             .w_full()
             .min_w(px(0.))
             .min_h(px(0.))
-            .px(px(EDITOR_CONTAINER_PADDING_X))
+            .px(ui_rem(EDITOR_CONTAINER_PADDING_X))
             .py_4(),
         )
         .child(canvas(|bounds, _, _| bounds, move |bounds, _, window, cx| {
@@ -1058,11 +1060,11 @@ pub fn render_editor_pane(
                             .gap_1p5()
                             .px_2()
                             .py_1()
-                            .rounded(px(6.))
+                            .rounded(ui_rem(6.))
                             .bg(theme.bg)
                             .border_1()
                             .border_color(theme.border)
-                            .text_size(px(10.))
+                            .text_size(ui_rem(10.))
                             .font_family(crate::platform::ui_font())
                             .text_color(theme.text_muted)
                             .tooltip(move |_window, cx| {
@@ -1083,11 +1085,11 @@ pub fn render_editor_pane(
                         .gap_1p5()
                         .px_2()
                         .py_1()
-                        .rounded(px(6.))
+                        .rounded(ui_rem(6.))
                         .bg(theme.bg)
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(10.))
+                        .text_size(ui_rem(10.))
                         .font_family(crate::platform::ui_font())
                         .text_color(theme.text_muted)
                         .child(format!(

@@ -146,7 +146,14 @@ pub fn text_until<'i>(close_delim: char, input: &mut &'i str) -> ModalResult<&'i
             *input = &input[c.len_utf8()..];
         } else if c == close_delim && depth == 0 {
             let consumed = &start[..start.len() - input.len()];
-            return Ok(consumed);
+            // `A[("text")]` and `-->|"text"|` quote the whole label; the quotes are
+            // syntax, not content.
+            let unquoted = consumed
+                .strip_prefix('"')
+                .and_then(|inner| inner.strip_suffix('"'))
+                .filter(|inner| !inner.contains('"'))
+                .unwrap_or(consumed);
+            return Ok(unquoted);
         } else {
             if c == '[' || c == '(' || c == '{' {
                 depth += 1;
@@ -168,8 +175,24 @@ pub fn strip_html_tags(s: &str) -> String {
         let before_tag = &rest[..start];
         // Decode entities in the text before the <
         result.push_str(&decode_html_entities(before_tag));
-        if let Some(end) = rest[start..].find('>') {
-            let tag = &rest[start..start + end + 1];
+        let after_lt = &rest[start + 1..];
+        let looks_like_tag_start = {
+            let mut chars = after_lt.chars();
+            match chars.next() {
+                Some(c) if c.is_ascii_alphabetic() => true,
+                Some('/') => chars.next().is_some_and(|c| c.is_ascii_alphabetic()),
+                _ => false,
+            }
+        };
+        let closing = if looks_like_tag_start {
+            after_lt
+                .find('>')
+                .filter(|&end| !after_lt[..end].contains(['<', '\n']))
+        } else {
+            None
+        };
+        if let Some(end_after_lt) = closing {
+            let tag = &rest[start..start + 1 + end_after_lt + 1];
             // Convert line-break tags to newlines for multi-line rendering
             if tag.eq_ignore_ascii_case("<br>")
                 || tag.eq_ignore_ascii_case("<br/>")
@@ -177,11 +200,11 @@ pub fn strip_html_tags(s: &str) -> String {
             {
                 result.push('\n');
             }
-            rest = &rest[start + end + 1..];
+            rest = &after_lt[end_after_lt + 1..];
         } else {
-            // No closing '>' — treat rest as plain text
-            result.push_str(&decode_html_entities(&rest[start..]));
-            rest = "";
+            // Bare '<' (e.g. comparison operator) — keep literally
+            result.push('<');
+            rest = after_lt;
         }
     }
     result.push_str(&decode_html_entities(rest));
@@ -198,7 +221,11 @@ fn decode_html_entities(s: &str) -> String {
 
 /// Parse `:::className`, returning the class name.
 pub fn style_class<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
-    (":::", identifier).map(|(_, name)| name).parse_next(input)
+    (":::", class_name).map(|(_, name)| name).parse_next(input)
+}
+
+pub fn class_name<'i>(input: &mut &'i str) -> ModalResult<&'i str> {
+    take_while(1.., |c: char| c.is_alphanumeric() || c == '_' || c == '-').parse_next(input)
 }
 
 #[cfg(test)]

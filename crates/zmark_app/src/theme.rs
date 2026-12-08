@@ -1,4 +1,24 @@
 use gpui::*;
+use zmark_core::mermaid::{DiagramColor, DiagramPalette, DiagramStyle};
+
+fn diagram_rgb(color: Hsla) -> DiagramColor {
+    let rgb = color.to_rgb();
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    DiagramColor::rgb(byte(rgb.r), byte(rgb.g), byte(rgb.b))
+}
+
+/// Keep the requested hue and change its tone only as far as the backgrounds require.
+fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> Hsla {
+    let luminances = backgrounds.map(|bg| diagram_rgb(bg).luminance());
+    let score = |c| {
+        let l = diagram_rgb(c).luminance();
+        luminances.iter().map(|&b| (l.max(b) + 0.05) / (l.min(b) + 0.05)).fold(f64::INFINITY, f64::min)
+    };
+    if score(fg) >= minimum { return fg; }
+    let end = if score(black()) > score(white()) { black() } else { white() };
+    (1..=10).map(|step| fg.blend(end.opacity(step as f32 / 10.0)))
+        .find(|&c| score(c) >= minimum).unwrap_or(end)
+}
 
 pub fn init_components(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
@@ -24,7 +44,7 @@ fn sync_component_font(cx: &mut App) {
     }
 }
 
-pub fn sync_component_theme(theme: &ThemeColors, cx: &mut App) {
+pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
     use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
     sync_component_font(cx);
     let mode = if theme.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
@@ -48,12 +68,18 @@ pub fn sync_component_theme(theme: &ThemeColors, cx: &mut App) {
     colors.scrollbar = gpui::transparent_black();
     colors.scrollbar_thumb = theme.text_muted.opacity(0.45);
     colors.scrollbar_thumb_hover = theme.text_muted.opacity(0.75);
-    if colors != Theme::global(cx).colors || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover {
+    let rem_size = px(crate::views::BASE_REM_SIZE * zoom);
+    if colors != Theme::global(cx).colors
+        || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover
+        || Theme::global(cx).font_size != rem_size
+    {
         Theme::update(cx, |native| {
             native.colors = colors;
             native.scrollbar_mode = ScrollbarMode::Hover;
+            native.font_size = rem_size;
         });
     }
+    window.set_rem_size(rem_size);
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +89,7 @@ pub struct ThemeColors {
     #[allow(dead_code)]
     pub name: &'static str,
     pub is_dark: bool,
+    pub mermaid_default_colors: bool,
     pub native_selection: Option<(bool, Hsla, Hsla)>,
     pub bg: Hsla,
     pub surface: Hsla,
@@ -98,7 +125,7 @@ pub struct PaletteDescriptor {
 }
 
 pub const ALL_PALETTES: &[PaletteDescriptor] = &[
-    PaletteDescriptor { id: "default", name: "Default", preview_color: Hsla { h: 12.0 / 360.0, s: 0.70, l: 0.52, a: 1.0 } },
+    PaletteDescriptor { id: "default", name: "Default", preview_color: Hsla { h: 128.0 / 360.0, s: 0.16, l: 0.35, a: 1.0 } },
     PaletteDescriptor { id: "claude", name: "Claude Warm", preview_color: Hsla { h: 35.0 / 360.0, s: 0.9, l: 0.5, a: 1.0 } },
     PaletteDescriptor { id: "macos", name: "macOS Vibrant", preview_color: Hsla { h: 211.0 / 360.0, s: 1.0, l: 0.45, a: 1.0 } },
     PaletteDescriptor { id: "tokyo-night", name: "Tokyo Night", preview_color: Hsla { h: 224.0 / 360.0, s: 0.88, l: 0.72, a: 1.0 } },
@@ -124,6 +151,64 @@ impl HslaExt for Hsla {
 }
 
 impl ThemeColors {
+    pub(crate) fn uses_light_paper(&self) -> bool {
+        self.id == "default" && !self.is_dark
+    }
+
+    pub(crate) fn paper_ink(&self, paper_alpha: f32, other_alpha: f32) -> Hsla {
+        if self.uses_light_paper() {
+            Hsla::from(rgb(0x514826)).opacity(paper_alpha)
+        } else {
+            self.text_primary.opacity(other_alpha)
+        }
+    }
+
+    pub fn reading_surface(&self) -> Hsla {
+        if self.uses_light_paper() {
+            rgb(0xfaf9f6).into()
+        } else {
+            self.surface
+        }
+    }
+
+    pub fn diagram_style(&self) -> DiagramStyle {
+        if self.mermaid_default_colors {
+            DiagramStyle::Mermaid { dark: self.is_dark }
+        } else {
+            DiagramStyle::Workspace(self.diagram_palette())
+        }
+    }
+
+    pub fn diagram_palette(&self) -> DiagramPalette {
+        let canvas = self.diagram_surface();
+        let group = canvas.blend(self.paper_ink(0.065, 0.07));
+        // Nodes carry the colour (olive gold for the default palette: its gold emphasis nudged toward the sage accent; accent elsewhere); edges and labels stay neutral.
+        let tint = match (self.id, self.is_dark) {
+            ("default", false) => Hsla::from(rgb(0xad9a2f)),
+            ("default", true) => Hsla::from(rgb(0xcfba62)),
+            _ => self.accent,
+        };
+        // Every palette: nodes and labels sit lighter than the canvas (light themes mix in white,
+        // dark themes mix in the text colour). Outlines carry the tint, edges stay neutral.
+        let lift = |white_alpha: f32, ink_alpha: f32| {
+            if self.is_dark { canvas.blend(self.text_primary.opacity(ink_alpha)) } else { canvas.blend(white().opacity(white_alpha)) }
+        };
+        let node = lift(0.75, 0.07).blend(tint.opacity(if self.is_dark { 0.16 } else { 0.08 }));
+        let edge = readable(canvas.blend(self.text_muted.opacity(0.9)), [canvas, group], 3.0);
+        let outline = readable(self.text_muted.blend(tint.opacity(0.75)), [canvas, group, node], 3.0);
+        let label = lift(0.6, 0.06);
+        DiagramPalette {
+            dark: self.is_dark,
+            edge: diagram_rgb(edge),
+            group: diagram_rgb(group),
+            node: diagram_rgb(node),
+            outline: diagram_rgb(outline),
+            text: diagram_rgb(readable(self.text_primary, [group, node, canvas], 4.5)),
+            label_bg: diagram_rgb(label),
+            label_text: diagram_rgb(readable(self.text_muted, [label], 4.5)),
+        }
+    }
+
     /// Adaptive selection background:
     /// In default and claude palettes, slightly warm-tinted selection background per Phase H specification.
     /// Other light palettes keep a neutral translucent tint. Other dark palettes tint the
@@ -180,29 +265,38 @@ impl ThemeColors {
         self.text_primary.opacity(0.04)
     }
 
-    /// Neutral structural colors for reading blocks.
+    /// Reading blocks use warm fills and a sage quote rail on light paper.
     pub fn blockquote_border(&self) -> Hsla {
-        self.text_primary.opacity(0.15)
+        if self.uses_light_paper() { self.accent.opacity(0.76) } else { self.text_primary.opacity(0.15) }
     }
 
     pub fn blockquote_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.02)
+        self.paper_ink(0.055, 0.02)
     }
 
     pub fn table_header_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.02)
+        if self.uses_light_paper() { self.code_bg } else { self.text_primary.opacity(0.02) }
+    }
+
+    pub fn diagram_surface(&self) -> Hsla {
+        self.reading_surface().blend(self.table_header_bg())
+    }
+
+    pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
+        let canvas = [self.reading_surface()];
+        (readable(self.text_muted, canvas, 4.5), readable(self.accent, canvas, 4.5))
     }
 
     pub fn table_border(&self) -> Hsla {
-        self.text_primary.opacity(0.08)
+        self.paper_ink(0.32, 0.08)
     }
 
     pub fn table_row_border(&self) -> Hsla {
-        self.text_primary.opacity(0.06)
+        self.paper_ink(0.18, 0.06)
     }
 
     pub fn heading_rule(&self) -> Hsla {
-        self.text_primary.opacity(0.08)
+        self.paper_ink(0.23, 0.08)
     }
 
     pub fn text_selection_foreground(&self) -> Hsla {
@@ -385,11 +479,13 @@ impl ThemeColors {
         preferences: &zmark_core::config::Preferences,
         is_dark: bool,
     ) -> Self {
-        if preferences.palette == zmark_core::config::CUSTOM_PALETTE_ID {
+        let mut theme = if preferences.palette == zmark_core::config::CUSTOM_PALETTE_ID {
             Self::from_custom_palette(preferences.custom_theme.variant(is_dark), is_dark)
         } else {
             Self::resolve(&preferences.palette, is_dark)
-        }
+        };
+        theme.mermaid_default_colors = preferences.mermaid_default_colors;
+        theme
     }
 
     pub fn resolve(palette_id: &str, is_dark: bool) -> Self {
@@ -418,12 +514,13 @@ impl ThemeColors {
                 id: "default",
                 name: "Default",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x181716).into(),      // Warm deep espresso (#181716)
                 surface: rgb(0x21201e).into(), // Warm dark stone surface (#21201E)
                 border: rgb(0x32302d).into(),  // Warm dark hairline divider (#32302D)
                 text_primary: rgb(0xf3f1ed).into(), // Warm light stone text (#F3F1ED)
                 text_muted: rgb(0x938e86).into(),   // Warm muted secondary text (#938E86)
-                accent: rgb(0xe26543).into(),  // Warm terracotta coral highlight (#E26543)
+                accent: rgb(0x82a186).into(),  // Muted sage gray-green highlight (#82A186)
                 code_bg: rgb(0x282623).into(),
                 conflict_bg: rgb(0x382218).into(),
                 conflict_border: rgb(0x5e3322).into(),
@@ -446,13 +543,14 @@ impl ThemeColors {
                 id: "default",
                 name: "Default",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xf5f4f0).into(),      // Warm stone paper for window & sidebar (#F5F4F0)
                 surface: rgb(0xffffff).into(), // Pure crisp white paper canvas (#FFFFFF)
                 border: rgb(0xe6e4de).into(),  // Delicate warm stone hairline divider (#E6E4DE)
                 text_primary: rgb(0x2c2c2c).into(), // Neutral carbon text (#2C2C2C)
-                text_muted: rgb(0x8c8c8c).into(),   // Neutral secondary text (#8C8C8C)
-                accent: rgb(0xd9532f).into(),  // Warm Terracotta Coral matching Logo (#D9532F)
-                code_bg: rgb(0xf6f5ef).into(), // Warm paper code block (#F6F5EF)
+                text_muted: rgb(0x605e59).into(),   // Secondary text on paper, cards and control tracks
+                accent: rgb(0x4c6950).into(),  // Muted sage gray-green accent (#4C6950)
+                code_bg: rgb(0xf5f4ee).into(), // Shared light-paper fill for code, tables and diagrams
                 conflict_bg: rgb(0xfef3e8).into(),
                 conflict_border: rgb(0xfcd9b8).into(),
                 syntax_keyword: rgb(0xa43f3f).into(),
@@ -460,9 +558,9 @@ impl ThemeColors {
                 syntax_function: rgb(0x265bbe).into(),
                 syntax_string: rgb(0x4f6f52).into(),
                 syntax_number: rgb(0x8a5a2b).into(),
-                syntax_comment: rgb(0x626c77).into(), // >=4.5:1 on code_bg
+                syntax_comment: rgb(0x5e6873).into(), // >=4.5:1 on code_bg
                 syntax_inline_code: rgb(0x2c2c2c).into(),
-                syntax_link: rgb(0x3a7a74).into(), // teal, 4.5:1 on code_bg
+                syntax_link: rgb(0x326f69).into(), // Teal links on paper and shaded table headers
                 syntax_bullet: rgb(0x8c8c8c).into(), // Markdown markers fade into the page
                 syntax_code: rgb(0x3e4a56).into(),
                 syntax_heading: rgb(0x5e3db3).into(), // violet headings
@@ -478,6 +576,7 @@ impl ThemeColors {
                 id: "claude",
                 name: "Claude Warm",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1a1917).into(),
                 surface: rgb(0x24221f).into(),
                 border: rgb(0x36332e).into(),
@@ -506,6 +605,7 @@ impl ThemeColors {
                 id: "claude",
                 name: "Claude Warm",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfaf9f6).into(),
                 surface: rgb(0xf3efea).into(),
                 border: rgb(0xe6dfd5).into(),
@@ -538,6 +638,7 @@ impl ThemeColors {
                 id: "macos",
                 name: "macOS Vibrant",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1c1c1e).into(),
                 surface: rgb(0x2c2c2e).into(),
                 border: rgb(0x3a3a3c).into(),
@@ -566,6 +667,7 @@ impl ThemeColors {
                 id: "macos",
                 name: "macOS Vibrant",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xeeeeef).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xdcdce0).into(),
@@ -598,6 +700,7 @@ impl ThemeColors {
                 id: "tokyo-night",
                 name: "Tokyo Night",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x1a1b26).into(),
                 surface: rgb(0x1f2335).into(),
                 border: rgb(0x292e42).into(),
@@ -626,6 +729,7 @@ impl ThemeColors {
                 id: "tokyo-night",
                 name: "Tokyo Night",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xe1e2e7).into(),
                 surface: rgb(0xd5d6db).into(),
                 border: rgb(0xb4b5b9).into(),
@@ -658,6 +762,7 @@ impl ThemeColors {
                 id: "nord",
                 name: "Nord",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x2e3440).into(),
                 surface: rgb(0x3b4252).into(),
                 border: rgb(0x434c5e).into(),
@@ -686,6 +791,7 @@ impl ThemeColors {
                 id: "nord",
                 name: "Nord",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xeceff4).into(),
                 surface: rgb(0xe5e9f0).into(),
                 border: rgb(0xd8dee9).into(),
@@ -718,6 +824,7 @@ impl ThemeColors {
                 id: "github",
                 name: "GitHub Modern",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x0d1117).into(),
                 surface: rgb(0x161b22).into(),
                 border: rgb(0x30363d).into(),
@@ -746,6 +853,7 @@ impl ThemeColors {
                 id: "github",
                 name: "GitHub Modern",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xf4f6f8).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xd0d7de).into(),
@@ -778,6 +886,7 @@ impl ThemeColors {
                 id: "solarized",
                 name: "Solarized",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x002b36).into(),
                 surface: rgb(0x073642).into(),
                 border: rgb(0x586e75).into(),
@@ -806,6 +915,7 @@ impl ThemeColors {
                 id: "solarized",
                 name: "Solarized",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfdf6e3).into(),
                 surface: rgb(0xeee8d5).into(),
                 border: rgb(0x93a1a1).into(),
@@ -838,6 +948,7 @@ impl ThemeColors {
                 id: "one-dark",
                 name: "One Dark Pro",
                 is_dark: true,
+                mermaid_default_colors: true,
                 bg: rgb(0x21252b).into(),
                 surface: rgb(0x282c34).into(),
                 border: rgb(0x353b45).into(),
@@ -866,6 +977,7 @@ impl ThemeColors {
                 id: "one-dark",
                 name: "One Dark Pro",
                 is_dark: false,
+                mermaid_default_colors: true,
                 bg: rgb(0xfafafa).into(),
                 surface: rgb(0xf0f0f0).into(),
                 border: rgb(0xe0e0e0).into(),

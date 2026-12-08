@@ -6,6 +6,7 @@ pub mod config;
 pub mod document;
 pub mod export;
 pub mod file_ops;
+mod html_table;
 pub mod i18n;
 pub mod mermaid;
 pub mod syntax;

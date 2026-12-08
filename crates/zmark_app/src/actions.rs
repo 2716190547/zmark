@@ -1,6 +1,10 @@
-use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem};
+use gpui::{
+    actions, Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem,
+    OperatingSystem, OsAction, SystemMenuType,
+};
 use gpui_component::kbd::Kbd;
 use zmark_core::config::{Preferences, ShortcutActionId};
+use zmark_core::i18n::SupportedLocale;
 
 actions!(
     zmark,
@@ -33,8 +37,28 @@ actions!(
         SourceNumberedList,
         SourceIndent,
         SourceOutdent,
+        PreviewOpenLink,
+        PreviewCopyLink,
+        PreviewCopy,
+        PreviewSelectAll,
         NextDocument,
-        PreviousDocument
+        PreviousDocument,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom,
+        OpenAbout,
+        CheckForUpdates,
+        HideApp,
+        HideOtherApps,
+        UnhideAllApps,
+        QuitApp,
+        MenuCopy,
+        MenuSelectAll,
+        MinimizeWindow,
+        ZoomWindow,
+        ToggleFullScreen,
+        RestoreWelcomeGuide,
+        OpenGitHub
     ]
 );
 
@@ -89,6 +113,28 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
     let workspace_no_input_ctx = parse_ctx("Workspace && !Input && !InlineRename");
 
     let os = cx.platform_info().os;
+    let (equals, shifted_equals, plus, minus, zero) = if os == OperatingSystem::Mac {
+        ("cmd-=", "cmd-shift-=", "cmd-+", "cmd--", "cmd-0")
+    } else {
+        ("ctrl-=", "ctrl-shift-=", "ctrl-+", "ctrl--", "ctrl-0")
+    };
+    cx.bind_keys([
+        KeyBinding::new(equals, ZoomIn, None),
+        KeyBinding::new(shifted_equals, ZoomIn, None),
+        KeyBinding::new(plus, ZoomIn, None),
+        KeyBinding::new(minus, ZoomOut, None),
+        KeyBinding::new(zero, ResetZoom, None),
+    ]);
+
+    if os == OperatingSystem::Mac {
+        cx.bind_keys([
+            KeyBinding::new("cmd-q", QuitApp, None),
+            KeyBinding::new("cmd-h", HideApp, None),
+            KeyBinding::new("cmd-alt-h", HideOtherApps, None),
+            KeyBinding::new("cmd-m", MinimizeWindow, None),
+            KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        ]);
+    }
 
     // Fixed document-cycling keys. `Cmd+1…3` (Ctrl on Windows/Linux) belong to the
     // view modes, so position jumps use Ctrl on macOS and Alt elsewhere.
@@ -158,6 +204,147 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
     }
 
     cx.bind_keys(bindings);
+    sync_app_menus(preferences.locale, cx);
+}
+
+/// Installs the native macOS/application menu bar in the active locale.
+pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
+    let zh = locale.resolve() == SupportedLocale::ZhCn;
+    cx.set_menus(vec![
+        Menu::new("ZMark").items([
+            MenuItem::action(if zh { "关于 ZMark" } else { "About ZMark" }, OpenAbout),
+            MenuItem::action(
+                if zh { "检查更新…" } else { "Check for Updates…" },
+                CheckForUpdates,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "设置…" } else { "Settings…" }, ToggleSettings),
+            MenuItem::separator(),
+            MenuItem::os_submenu(
+                if zh { "服务" } else { "Services" },
+                SystemMenuType::Services,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "隐藏 ZMark" } else { "Hide ZMark" }, HideApp),
+            MenuItem::action(
+                if zh { "隐藏其他" } else { "Hide Others" },
+                HideOtherApps,
+            ),
+            MenuItem::action(if zh { "全部显示" } else { "Show All" }, UnhideAllApps),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "退出 ZMark" } else { "Quit ZMark" }, QuitApp),
+        ]),
+        Menu::new(if zh { "文件" } else { "File" }).items([
+            MenuItem::action(if zh { "新建草稿" } else { "New Draft" }, NewDraft),
+            MenuItem::action(
+                if zh { "打开文件…" } else { "Open File…" },
+                OpenFileDialog,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "保存" } else { "Save" }, SaveFile),
+            MenuItem::action(
+                if zh { "导出为 HTML…" } else { "Export HTML…" },
+                ExportHtml,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(
+                if zh { "关闭当前文档" } else { "Close Document" },
+                CloseActiveDoc,
+            ),
+        ]),
+        Menu::new(if zh { "编辑" } else { "Edit" }).items([
+            MenuItem::os_action(
+                if zh { "撤销" } else { "Undo" },
+                SourceUndo,
+                OsAction::Undo,
+            ),
+            MenuItem::os_action(
+                if zh { "重做" } else { "Redo" },
+                SourceRedo,
+                OsAction::Redo,
+            ),
+            MenuItem::separator(),
+            MenuItem::os_action(if zh { "剪切" } else { "Cut" }, SourceCut, OsAction::Cut),
+            MenuItem::os_action(if zh { "复制" } else { "Copy" }, MenuCopy, OsAction::Copy),
+            MenuItem::os_action(
+                if zh { "粘贴" } else { "Paste" },
+                SourcePaste,
+                OsAction::Paste,
+            ),
+            MenuItem::os_action(
+                if zh { "全选" } else { "Select All" },
+                MenuSelectAll,
+                OsAction::SelectAll,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "加粗" } else { "Bold" }, SourceBold),
+            MenuItem::action(
+                if zh { "有序列表" } else { "Numbered List" },
+                SourceNumberedList,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "查找…" } else { "Find…" }, FindInFile),
+            MenuItem::action(if zh { "查找下一个" } else { "Find Next" }, FindNext),
+            MenuItem::action(
+                if zh { "查找上一个" } else { "Find Previous" },
+                FindPrevious,
+            ),
+        ]),
+        Menu::new(if zh { "视图" } else { "View" }).items([
+            MenuItem::action(if zh { "源码模式" } else { "Source Mode" }, ToggleSourceMode),
+            MenuItem::action(if zh { "分栏模式" } else { "Split Mode" }, ToggleSplitMode),
+            MenuItem::action(
+                if zh { "预览模式" } else { "Preview Mode" },
+                TogglePreviewMode,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "切换侧栏" } else { "Toggle Sidebar" }, ToggleDrawer),
+            MenuItem::action(
+                if zh {
+                    "切换文件与大纲"
+                } else {
+                    "Switch Files & Outline"
+                },
+                ToggleSidebarTab,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(
+                if zh { "上一个文档" } else { "Previous Document" },
+                PreviousDocument,
+            ),
+            MenuItem::action(
+                if zh { "下一个文档" } else { "Next Document" },
+                NextDocument,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(if zh { "放大" } else { "Zoom In" }, ZoomIn),
+            MenuItem::action(if zh { "缩小" } else { "Zoom Out" }, ZoomOut),
+            MenuItem::action(if zh { "实际大小" } else { "Actual Size" }, ResetZoom),
+            MenuItem::separator(),
+            MenuItem::action(
+                if zh { "切换全屏" } else { "Toggle Full Screen" },
+                ToggleFullScreen,
+            ),
+        ]),
+        Menu::new(if zh { "窗口" } else { "Window" }).items([
+            MenuItem::action(if zh { "最小化" } else { "Minimize" }, MinimizeWindow),
+            MenuItem::action(if zh { "缩放" } else { "Zoom" }, ZoomWindow),
+        ]),
+        Menu::new(if zh { "帮助" } else { "Help" }).items([
+            MenuItem::action(
+                if zh { "欢迎引导" } else { "Welcome Guide" },
+                RestoreWelcomeGuide,
+            ),
+            MenuItem::action(
+                if zh {
+                    "访问 GitHub 仓库"
+                } else {
+                    "Visit GitHub Repository"
+                },
+                OpenGitHub,
+            ),
+        ]),
+    ]);
 }
 
 fn parse_ctx(expr: &'static str) -> Option<std::rc::Rc<KeyBindingContextPredicate>> {
@@ -211,6 +398,14 @@ fn is_managed_zmark_action(action: &dyn Action) -> bool {
             | "zmark::NextDocument"
             | "zmark::PreviousDocument"
             | "zmark::ActivateDocument"
+            | "zmark::ZoomIn"
+            | "zmark::ZoomOut"
+            | "zmark::ResetZoom"
+            | "zmark::QuitApp"
+            | "zmark::HideApp"
+            | "zmark::HideOtherApps"
+            | "zmark::MinimizeWindow"
+            | "zmark::ToggleFullScreen"
     )
 }
 

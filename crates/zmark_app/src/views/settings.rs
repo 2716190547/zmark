@@ -1,6 +1,9 @@
 use gpui::prelude::*;
 use gpui::*;
-use gpui_component::Sizable as _;
+use gpui_component::{
+    Disableable as _, Icon, Sizable as _,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+};
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_component::select::{Select, SelectEvent, SelectState};
@@ -19,6 +22,7 @@ use crate::state::SettingsTab;
 use crate::theme::{ThemeColors, ALL_PALETTES};
 use crate::updater::UpdateStatus;
 use crate::views::workspace::WorkspaceView;
+use crate::views::ui_rem;
 
 /// One entry of a font picker. An empty `family` is the platform default.
 #[derive(Clone)]
@@ -104,22 +108,23 @@ trait SettingsColors {
 
 impl SettingsColors for ThemeColors {
     fn card_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.035)
+        self.paper_ink(0.055, 0.035)
     }
     fn hairline(&self) -> Hsla {
-        self.text_primary.opacity(0.08)
+        self.paper_ink(0.16, 0.08)
     }
     fn control_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.06)
+        self.paper_ink(0.11, 0.06)
     }
     fn control_hover_bg(&self) -> Hsla {
-        self.text_primary.opacity(0.10)
+        self.paper_ink(0.16, 0.10)
     }
 }
 
 pub struct SettingsWindowView {
     pub workspace: WeakEntity<WorkspaceView>,
     pub current_tab: SettingsTab,
+    pub(super) focus_handle: FocusHandle,
     pub preferences: Preferences,
     pub theme: ThemeColors,
     pub strings: &'static I18nStrings,
@@ -142,6 +147,12 @@ pub struct SettingsWindowView {
 }
 
 impl SettingsWindowView {
+    fn set_ui_zoom(&self, percent: u16, cx: &mut Context<Self>) {
+        if let Some(workspace) = self.workspace.upgrade() {
+            workspace.update(cx, |view, cx| view.set_ui_zoom(percent, cx));
+        }
+    }
+
     pub fn new(
         workspace: WeakEntity<WorkspaceView>,
         current_tab: SettingsTab,
@@ -177,6 +188,7 @@ impl SettingsWindowView {
         Self {
             workspace,
             current_tab,
+            focus_handle: cx.focus_handle(),
             preferences,
             theme,
             strings,
@@ -514,7 +526,7 @@ impl Render for SettingsWindowView {
         };
         self.theme = ThemeColors::resolve_preferences(&self.preferences, display_dark);
         self.theme.refresh_native_selection(window.is_window_active());
-        crate::theme::sync_component_theme(&self.theme, cx);
+        crate::theme::sync_component_theme(&self.theme, self.preferences.ui_scale(), window, cx);
         if self.current_tab == SettingsTab::Appearance
             && self.preferences.palette == CUSTOM_PALETTE_ID
         {
@@ -691,6 +703,7 @@ impl Render for SettingsWindowView {
                         cx.notify();
                     });
                 }
+                crate::actions::sync_app_menus(locale, cx);
                 cx.notify();
             });
         });
@@ -716,6 +729,22 @@ impl Render for SettingsWindowView {
                 if let Some(ws) = this.workspace.upgrade() {
                     ws.update(cx, |ws, cx| {
                         ws.state.set_auto_save_on_blur(enabled);
+                        cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        });
+
+        let settings = cx.entity().clone();
+        let on_toggle_mermaid_colors = Arc::new(move |enabled: bool, _: &mut Window, cx: &mut App| {
+            settings.update(cx, |this, cx| {
+                this.preferences.mermaid_default_colors = enabled;
+                if let Some(ws) = this.workspace.upgrade() {
+                    ws.update(cx, |ws, cx| {
+                        ws.state.preferences.mermaid_default_colors = enabled;
+                        ws.state.recompute_theme();
+                        ws.state.save_preferences();
                         cx.notify();
                     });
                 }
@@ -769,6 +798,24 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let view_pw = cx.entity().clone();
+        let on_toggle_preview_width_resizable =
+            Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                view_pw.update(cx, |this, cx| {
+                    this.preferences.preview_width_resizable = enabled;
+                    if let Some(ws) = this.workspace.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            ws.state.set_preview_width_resizable(enabled);
+                            if !enabled {
+                                ws.is_resizing_column = false;
+                            }
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                });
+            });
+
         let view_rm = cx.entity().clone();
         let on_toggle_reduce_motion = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
             view_rm.update(cx, |this, cx| {
@@ -777,6 +824,19 @@ impl Render for SettingsWindowView {
                     ws.update(cx, |ws, cx| {
                         ws.state.set_reduce_motion(enabled);
                         cx.notify();
+                    });
+                }
+                cx.notify();
+            });
+        });
+
+        let view_beta = cx.entity().clone();
+        let on_toggle_include_beta = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+            view_beta.update(cx, |this, cx| {
+                this.preferences.include_beta_updates = enabled;
+                if let Some(ws) = this.workspace.upgrade() {
+                    ws.update(cx, |ws, cx| {
+                        ws.set_include_beta_updates(enabled, cx);
                     });
                 }
                 cx.notify();
@@ -828,14 +888,100 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let ui_zoom = self.preferences.ui_zoom;
+        let settings = cx.weak_entity();
+        let zoom_button_style = ButtonCustomVariant::new(cx)
+            .foreground(theme.text_primary)
+            .hover(theme.control_hover_bg())
+            .active(theme.control_hover_bg());
+        let zoom_button_radius = crate::views::ui_px(tk::RADIUS_INNER, window);
+        let zoom_controls = render_setting_row(
+            strings.ui_zoom,
+            None,
+            render_control_track(&theme)
+                .children([
+                    (
+                        "zoom_out",
+                        Some("icons/minus.svg"),
+                        strings.lightbox_zoom_out,
+                        ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP),
+                    ),
+                    ("zoom_reset", None, strings.lightbox_reset, Preferences::UI_ZOOM_DEFAULT),
+                    (
+                        "zoom_in",
+                        Some("icons/plus.svg"),
+                        strings.lightbox_zoom_in,
+                        ui_zoom + Preferences::UI_ZOOM_STEP,
+                    ),
+                ].map(|(id, icon, tooltip, value)| {
+                    let settings = settings.clone();
+                    let disabled = Preferences::sanitize_ui_zoom(value) == ui_zoom;
+                    let button = Button::new(id)
+                        .custom(zoom_button_style)
+                        .xsmall()
+                        .rounded(zoom_button_radius)
+                        .h_full()
+                        .px_0()
+                        .text_color(if disabled && icon.is_some() {
+                            theme.text_muted
+                        } else {
+                            theme.text_primary
+                        })
+                        .tooltip(tooltip)
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = settings.update(cx, |view, cx| view.set_ui_zoom(value, cx));
+                        });
+                    if let Some(path) = icon {
+                        button
+                            .w(ui_rem(tk::CONTROL_H))
+                            .accessibility_label(tooltip)
+                            .icon(Icon::default().path(path))
+                    } else {
+                        button
+                            .w(ui_rem(tk::CONTROL_H * 2.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .label(format!("{ui_zoom}%"))
+                    }
+                })),
+            &theme,
+        );
+
+        let show_client_controls = crate::platform::window_uses_client_controls(window);
+        let linux_csd_framed = crate::platform::window_uses_linux_csd(window)
+            && !window.is_maximized()
+            && !window.is_fullscreen();
+
         div()
+            .track_focus(&self.focus_handle)
             .size_full()
             .relative()
+            .when(linux_csd_framed, |el| {
+                el.border_1().border_color(theme.border)
+            })
             .bg(theme.bg)
             .text_color(theme.text_primary)
             .flex()
             .flex_row()
             .overflow_hidden()
+            .on_action(cx.listener(|this, _: &crate::actions::ZoomIn, _, cx| {
+                this.set_ui_zoom(this.preferences.ui_zoom + Preferences::UI_ZOOM_STEP, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::ZoomOut, _, cx| {
+                this.set_ui_zoom(this.preferences.ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP), cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::ResetZoom, _, cx| {
+                this.set_ui_zoom(Preferences::UI_ZOOM_DEFAULT, cx);
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
+                window.minimize_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
+                window.zoom_window();
+            }))
+            .on_action(cx.listener(|_this, _: &crate::actions::CloseActiveDoc, window, _cx| {
+                window.remove_window();
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _window, cx| {
                 if this.recording_shortcut.is_some() {
                     this.stop_recording_shortcut();
@@ -846,13 +992,13 @@ impl Render for SettingsWindowView {
             // Left Sidebar Navigation (Edge-to-Edge full height with traffic-lights safe insets)
             .child(
                 div()
-                    .w(px(160.))
+                    .w(ui_rem(160.))
                     .flex_shrink_0()
                     .h_full()
                     .border_r_1()
                     .border_color(theme.border)
                     .bg(theme.bg)
-                    .pt(px(36.))
+                    .pt(crate::views::ui_px(36., window).max(px(36.)))
                     .px_2()
                     .pb_2()
                     .flex()
@@ -868,7 +1014,7 @@ impl Render for SettingsWindowView {
                             SettingsTab::About => 4,
                         },
                         crate::views::slide_thumb::SlotLayout::Column { height: 32.0 },
-                        div().size_full().rounded(px(tk::RADIUS)).bg(theme.control_selection_bg()),
+                        div().size_full().rounded(ui_rem(tk::RADIUS)).bg(theme.control_selection_bg()),
                     ).gap(4.0))
                     .child(render_nav_item(
                         strings.appearance,
@@ -927,27 +1073,33 @@ impl Render for SettingsWindowView {
                     .id("settings_content_scroll")
                     .flex_1()
                     .h_full()
-                    .p_6()
-                    .when(cfg!(target_os = "windows"), |el| el.pt(px(36.)))
-                    .bg(theme.surface)
+                    .when(current_tab != SettingsTab::About, |el| {
+                        el.p_6()
+                            .when(show_client_controls, |el| el.pt(px(36.)))
+                    })
+                    .when(current_tab == SettingsTab::About && show_client_controls, |el| {
+                        el.pt(px(32.))
+                    })
+                    .bg(theme.reading_surface())
                     .overflow_y_scroll()
-                    // About keeps the title's space (so content starts at the same
-                    // height on every page) but hides the text.
-                    .child(
-                        div()
-                            .pb(px(tk::SECTION_GAP))
-                            .when(current_tab == SettingsTab::About, |el| el.invisible())
-                            .text_size(px(tk::TEXT_TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(match current_tab {
-                                SettingsTab::Appearance => strings.appearance,
-                                SettingsTab::EditorSave => strings.editor_and_save,
-                                SettingsTab::Language => strings.language,
-                                SettingsTab::Shortcuts => strings.shortcuts_label,
-                                SettingsTab::About => strings.about,
-                            }),
-                    )
+                    // About uses its watercolor product hero as its heading, so it skips
+                    // the page-title spacer and draws full-bleed across the panel top.
+                    .when(current_tab != SettingsTab::About, |el| {
+                        el.child(
+                            div()
+                                .pb(ui_rem(tk::SECTION_GAP))
+                                .text_size(ui_rem(tk::TEXT_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(match current_tab {
+                                    SettingsTab::Appearance => strings.appearance,
+                                    SettingsTab::EditorSave => strings.editor_and_save,
+                                    SettingsTab::Language => strings.language,
+                                    SettingsTab::Shortcuts => strings.shortcuts_label,
+                                    SettingsTab::About => strings.about,
+                                }),
+                        )
+                    })
                     .child(match current_tab {
                         SettingsTab::Appearance => render_appearance_tab(
                             font_selects,
@@ -955,6 +1107,7 @@ impl Render for SettingsWindowView {
                             &current_palette,
                             effective_dark,
                             self.preferences.reduce_motion,
+                            self.preferences.mermaid_default_colors,
                             &theme,
                             strings,
                             CustomThemeEditorProps {
@@ -971,7 +1124,9 @@ impl Render for SettingsWindowView {
                             },
                             on_set_mode,
                             on_set_palette,
+                            on_toggle_mermaid_colors,
                             on_toggle_reduce_motion,
+                            zoom_controls,
                         )
                         .into_any_element(),
                         SettingsTab::EditorSave => render_editor_save_tab(
@@ -980,6 +1135,7 @@ impl Render for SettingsWindowView {
                             self.preferences.show_line_numbers,
                             self.preferences.show_tab_bar,
                             self.preferences.preview_inline_edit,
+                            self.preferences.preview_width_resizable,
                             tab_size,
                             line_height,
                             column_width,
@@ -990,6 +1146,7 @@ impl Render for SettingsWindowView {
                             on_toggle_line_numbers,
                             on_toggle_tab_bar,
                             on_toggle_inline_edit,
+                            on_toggle_preview_width_resizable,
                             on_set_tab_size,
                             on_set_line_height,
                             on_set_column_width,
@@ -1067,6 +1224,8 @@ impl Render for SettingsWindowView {
                             &update_status,
                             update_enabled,
                             update_reason.as_deref(),
+                            self.preferences.include_beta_updates,
+                            on_toggle_include_beta,
                             on_check_update,
                             move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
                                 cx.open_url("https://github.com/2716190547/zmark");
@@ -1081,7 +1240,7 @@ impl Render for SettingsWindowView {
                         .into_any_element(),
                     }),
             )
-            .when(cfg!(target_os = "windows"), |el| {
+            .when(show_client_controls, |el| {
                 el.child(
                     div()
                         .absolute()
@@ -1095,10 +1254,19 @@ impl Render for SettingsWindowView {
                         .bg(theme.bg)
                         .border_b_1()
                         .border_color(theme.border)
-                        .child(div().flex_1().h_full().occlude().window_control_area(WindowControlArea::Drag))
-                        .child(crate::views::workspace::render_window_controls(&theme)),
+                        .child(crate::views::workspace::attach_titlebar_drag(
+                            div().id("settings_window_drag_area").flex_1().h_full(),
+                        ))
+                        .child(crate::views::workspace::render_window_controls(
+                            window,
+                            &theme,
+                            |window, _cx| {
+                                window.remove_window();
+                            },
+                        )),
                 )
             })
+            .children(crate::views::workspace::linux_csd_resize_edges(window))
     }
 }
 
@@ -1114,13 +1282,13 @@ where
 {
     let base = div()
         .px_2p5()
-        .h(px(32.))
-        .rounded(px(tk::RADIUS))
+        .h(ui_rem(32.))
+        .rounded(ui_rem(tk::RADIUS))
         .cursor_pointer()
         .flex()
         .items_center()
         .gap_2()
-        .text_size(px(tk::TEXT_LABEL))
+        .text_size(ui_rem(tk::TEXT_LABEL))
         .on_mouse_down(MouseButton::Left, handler);
 
     let icon_color = if active {
@@ -1128,26 +1296,26 @@ where
     } else {
         theme.text_muted
     };
-    let icon = svg().path(icon_path).size(px(16.)).text_color(icon_color);
+    let icon = svg().path(icon_path).size(ui_rem(16.)).text_color(icon_color);
 
     if active {
         // The fill is the sliding `SlideThumb` behind the list.
         base.font_weight(FontWeight::MEDIUM)
             .text_color(theme.selection_text())
             .child(div().flex_shrink_0().child(icon))
-            .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(title))
+            .child(div().flex_1().min_w(ui_rem(0.)).whitespace_normal().child(title))
     } else {
         base.text_color(theme.text_muted)
             .hover(|s| s.bg(theme.hover_bg()).text_color(theme.text_primary))
             .child(div().flex_shrink_0().child(icon))
-            .child(div().flex_1().min_w(px(0.)).whitespace_normal().child(title))
+            .child(div().flex_1().min_w(ui_rem(0.)).whitespace_normal().child(title))
     }
 }
 
 /// Section heading shared by every settings page.
 fn render_section_title(text: impl Into<SharedString>, theme: &ThemeColors) -> impl IntoElement {
     div()
-        .text_size(px(tk::TEXT_BODY))
+        .text_size(ui_rem(tk::TEXT_BODY))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_muted)
         .child(text.into())
@@ -1156,7 +1324,7 @@ fn render_section_title(text: impl Into<SharedString>, theme: &ThemeColors) -> i
 /// Plain body/help text under a section title.
 fn render_help_text(text: impl Into<SharedString>, theme: &ThemeColors) -> impl IntoElement {
     div()
-        .text_size(px(tk::TEXT_BODY))
+        .text_size(ui_rem(tk::TEXT_BODY))
         .text_color(theme.text_muted)
         .child(text.into())
 }
@@ -1170,11 +1338,13 @@ fn render_setting_row(
 ) -> impl IntoElement {
     div()
         .w_full()
-        .py(px(tk::ROW_PY))
+        .py(ui_rem(tk::ROW_PY))
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_4()
+        .gap_x_4()
+        .gap_y_2()
         .child(
             // flex_1 gives the label column a definite width so long descriptions wrap
             // instead of pushing the control past the card edge.
@@ -1183,23 +1353,23 @@ fn render_setting_row(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .min_w(px(0.))
+                .min_w(ui_rem(96.))
                 .child(
                     div()
-                        .text_size(px(tk::TEXT_LABEL))
+                        .text_size(ui_rem(tk::TEXT_LABEL))
                         .text_color(theme.text_primary)
                         .child(label.into()),
                 )
                 .when_some(desc, |el, desc| {
                     el.child(
                         div()
-                            .text_size(px(tk::TEXT_BODY))
+                            .text_size(ui_rem(tk::TEXT_BODY))
                             .text_color(theme.text_muted)
                             .child(desc),
                     )
                 }),
         )
-        .child(div().flex_shrink_0().child(trailing))
+        .child(div().max_w_full().flex_shrink_0().child(trailing))
 }
 
 /// A section: optional title above one card. The card is a fill only (no
@@ -1212,7 +1382,7 @@ fn render_section(
     div()
         .flex()
         .flex_col()
-        .gap(px(tk::TITLE_GAP))
+        .gap(ui_rem(tk::TITLE_GAP))
         .when_some(title, |el, title| el.child(render_section_title(title, theme)))
         .child(body)
 }
@@ -1229,8 +1399,8 @@ fn render_setting_group(
         div()
             .flex()
             .flex_col()
-            .px(px(tk::CARD_PX))
-            .rounded(px(tk::RADIUS_CARD))
+            .px(ui_rem(tk::CARD_PX))
+            .rounded(ui_rem(tk::RADIUS_CARD))
             .bg(theme.card_bg())
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 div()
@@ -1253,14 +1423,14 @@ where
 {
     div()
         .id(id)
-        .h(px(tk::CONTROL_H))
-        .px(px(tk::CONTROL_PX))
-        .rounded(px(tk::RADIUS))
+        .h(ui_rem(tk::CONTROL_H))
+        .px(ui_rem(tk::CONTROL_PX))
+        .rounded(ui_rem(tk::RADIUS))
         .flex()
         .items_center()
         .justify_center()
         .bg(theme.control_bg())
-        .text_size(px(tk::TEXT_BODY))
+        .text_size(ui_rem(tk::TEXT_BODY))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_primary)
         .cursor_pointer()
@@ -1281,12 +1451,12 @@ where
 {
     div()
         .id(id)
-        .h(px(tk::CONTROL_H))
+        .h(ui_rem(tk::CONTROL_H))
         .px_2()
-        .rounded(px(tk::RADIUS))
+        .rounded(ui_rem(tk::RADIUS))
         .flex()
         .items_center()
-        .text_size(px(tk::TEXT_BODY))
+        .text_size(ui_rem(tk::TEXT_BODY))
         .text_color(theme.text_muted)
         .cursor_pointer()
         .hover(|s| s.bg(theme.hover_bg()).text_color(theme.text_primary))
@@ -1294,12 +1464,24 @@ where
         .child(label.into())
 }
 
+fn render_control_track(theme: &ThemeColors) -> Div {
+    div()
+        .h(ui_rem(tk::CONTROL_H))
+        .p(ui_rem(tk::TRACK_INSET))
+        .rounded(ui_rem(tk::RADIUS))
+        .bg(theme.control_bg())
+        .flex()
+        .gap(ui_rem(tk::TRACK_INSET))
+}
+
 /// Segmented control track. Children are [`render_segment`]s; `active` is the index of
 /// the selected one among `count` equal options (none when the value matches no option).
 /// The selected thumb is a `SlideThumb` that eases between options.
 fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme: &ThemeColors) -> Div {
-    div()
+    render_control_track(theme)
+        .w_full()
         .relative()
+        .max_w_full()
         .when_some(active, |track, index| {
             track.child(
                 crate::views::slide_thumb::SlideThumb::new(
@@ -1308,7 +1490,7 @@ fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme
                     crate::views::slide_thumb::SlotLayout::Equal { count },
                     div()
                         .size_full()
-                        .rounded(px(tk::RADIUS_INNER))
+                        .rounded(ui_rem(tk::RADIUS_INNER))
                         .bg(theme.segmented_thumb_bg())
                         .shadow_xs(),
                 )
@@ -1316,13 +1498,6 @@ fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme
                 .gap(tk::TRACK_INSET),
             )
         })
-        .w_full()
-        .h(px(tk::CONTROL_H))
-        .p(px(tk::TRACK_INSET))
-        .rounded(px(tk::RADIUS))
-        .bg(theme.control_bg())
-        .flex()
-        .gap(px(tk::TRACK_INSET))
 }
 
 /// One option of a segmented control. The selected thumb is a raised fill
@@ -1343,8 +1518,8 @@ where
         .debug_selector(move || sel.clone())
         .flex_1()
         .h_full()
-        .rounded(px(tk::RADIUS_INNER))
-        .text_size(px(tk::TEXT_BODY))
+        .rounded(ui_rem(tk::RADIUS_INNER))
+        .text_size(ui_rem(tk::TEXT_BODY))
         .cursor_pointer()
         .flex()
         .items_center()
@@ -1372,13 +1547,15 @@ where
 {
     let track_bg = if active {
         theme.accent
+    } else if theme.uses_light_paper() {
+        theme.control_bg()
     } else {
         theme.control_selection_bg()
     };
     div()
-        .w(px(36.))
-        .h(px(20.))
-        .p(px(2.))
+        .w(ui_rem(36.))
+        .h(ui_rem(20.))
+        .p(ui_rem(2.))
         .rounded_full()
         .bg(track_bg)
         .text_color(theme.selection_text())
@@ -1433,14 +1610,14 @@ fn render_custom_color_rows(
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
-                            .text_size(px(tk::TEXT_LABEL))
+                            .min_w(ui_rem(0.))
+                            .text_size(ui_rem(tk::TEXT_LABEL))
                             .text_color(theme.text_primary)
                             .child(label),
                     )
                     .child(
                         div()
-                            .w(px(136.))
+                            .w(ui_rem(136.))
                             .flex_shrink_0()
                             .child(ColorSelect::new(picker).small()),
                     ),
@@ -1462,8 +1639,8 @@ fn render_custom_theme_editor(
 
     div()
         .w_full()
-        .p(px(tk::CARD_PX))
-        .rounded(px(tk::RADIUS_CARD))
+        .p(ui_rem(tk::CARD_PX))
+        .rounded(ui_rem(tk::RADIUS_CARD))
         .bg(theme.card_bg())
         .flex()
         .flex_col()
@@ -1478,7 +1655,7 @@ fn render_custom_theme_editor(
                 .gap_2()
                 .child(
                     render_segmented("seg_custom_mode", Some(usize::from(editing_dark)), 2, theme)
-                        .w(px(196.))
+                        .w(ui_rem(196.))
                         .child(render_mode_pill(
                             strings.custom_editing_light,
                             !editing_dark,
@@ -1524,9 +1701,9 @@ fn render_custom_theme_editor(
                         let on_import = props.on_import_preset.clone();
                         div()
                             .id(SharedString::from(format!("custom_import_{preset_id}")))
-                            .h(px(tk::CONTROL_H))
+                            .h(ui_rem(tk::CONTROL_H))
                             .px_2p5()
-                            .rounded(px(tk::RADIUS))
+                            .rounded(ui_rem(tk::RADIUS))
                             .bg(resolved.bg)
                             .border_1()
                             .border_color(resolved.border)
@@ -1534,13 +1711,13 @@ fn render_custom_theme_editor(
                             .flex()
                             .items_center()
                             .gap_1p5()
-                            .text_size(px(tk::TEXT_BODY))
+                            .text_size(ui_rem(tk::TEXT_BODY))
                             .text_color(resolved.text_primary)
                             .hover(|s| s.border_color(resolved.accent))
                             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                 on_import(editing_dark, preset_id, window, cx);
                             })
-                            .child(div().size(px(8.)).rounded_full().bg(resolved.accent))
+                            .child(div().size(ui_rem(8.)).rounded_full().bg(resolved.accent))
                             .child(zmark_core::i18n::localize_palette_name(preset_id, strings))
                     })),
             )
@@ -1589,14 +1766,14 @@ fn render_custom_theme_editor(
                                         } else {
                                             "icons/chevron-right.svg"
                                         })
-                                        .size(px(14.))
+                                        .size(ui_rem(14.))
                                         .text_color(theme.text_muted),
                                 )
                                 .child(render_section_title(strings.custom_syntax_colors, theme)),
                         )
                         .child(
                             div()
-                                .text_size(px(tk::TEXT_BODY))
+                                .text_size(ui_rem(tk::TEXT_BODY))
                                 .text_color(theme.text_muted)
                                 .child("12"),
                         ),
@@ -1620,8 +1797,8 @@ fn render_font_group(
     let picker = |state: &Entity<FontSelectState>| {
         Select::new(state)
             .small()
-            .w(px(200.))
-            .menu_width(px(260.))
+            .w(ui_rem(200.))
+            .menu_width(ui_rem(260.))
             .search_placeholder(strings.font_search_placeholder)
     };
     render_setting_group(
@@ -1652,12 +1829,15 @@ fn render_appearance_tab(
     current_palette: &str,
     effective_dark: bool,
     reduce_motion: bool,
+    mermaid_default_colors: bool,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     custom: CustomThemeEditorProps<'_>,
     on_set_mode: Arc<dyn Fn(ThemeMode, &mut Window, &mut App)>,
     on_set_palette: Arc<dyn Fn(&'static str, &mut Window, &mut App)>,
+    on_toggle_mermaid_colors: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
+    zoom_controls: impl IntoElement,
 ) -> impl IntoElement {
     let m1 = on_set_mode.clone();
     let m2 = on_set_mode.clone();
@@ -1667,16 +1847,46 @@ fn render_appearance_tab(
         custom.custom_theme.variant(custom.editing_dark),
         custom.editing_dark,
     );
-    let on_select_custom = on_set_palette.clone();
+    let cards = ALL_PALETTES.iter()
+        .map(|palette| (palette.id, ThemeColors::resolve(palette.id, effective_dark)))
+        .chain([(CUSTOM_PALETTE_ID, resolved_custom)])
+        .map(|(id, colors)| {
+            let on_select = on_set_palette.clone();
+            let swatches = div().flex().items_center().gap_1()
+                .when(id == CUSTOM_PALETTE_ID, |row| {
+                    row.children([colors.surface, colors.syntax_heading, colors.syntax_keyword].map(|color| {
+                        div().size(ui_rem(8.)).rounded_full().bg(color)
+                    }))
+                })
+                .child(div().w(ui_rem(24.)).h(ui_rem(4.)).rounded_sm().bg(colors.accent));
+            div()
+                .id(id)
+                .min_w(ui_rem(0.))
+                .p_3()
+                .rounded(ui_rem(tk::RADIUS_CARD))
+                .border_2()
+                .border_color(if current_palette == id { theme.accent } else { theme.hairline() })
+                .bg(colors.bg)
+                .text_color(colors.text_primary)
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_select(id, window, cx))
+                .flex().flex_col().justify_between().gap_3()
+                .child(div().flex().items_center().justify_between()
+                    .child(div().text_base().font_weight(FontWeight::BOLD).child("Aa"))
+                    .child(swatches))
+                .child(div().text_size(ui_rem(tk::TEXT_BODY)).font_weight(FontWeight::MEDIUM)
+                    .child(zmark_core::i18n::localize_palette_name(id, strings)))
+        });
 
     div()
         .flex()
         .flex_col()
-        .gap(px(tk::SECTION_GAP))
+        .gap(ui_rem(tk::SECTION_GAP))
         .child(render_section(
             None,
             div()
                 .flex()
+                .flex_wrap()
                 .gap_3()
                 .child(render_mode_preview(
                     "mode_auto", strings.theme_auto, ModePreview::Auto, current_palette,
@@ -1695,131 +1905,38 @@ fn render_appearance_tab(
                 )),
             theme,
         ))
+        .child(render_setting_group(
+            None,
+            vec![
+                zoom_controls.into_any_element(),
+                render_setting_row(
+                    strings.mermaid_default_colors,
+                    None,
+                    render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
+                        on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
+                    }),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.reduce_motion_label,
+                    Some(strings.reduce_motion_desc.into()),
+                    render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
+                        on_toggle_reduce_motion(!reduce_motion, window, cx);
+                    }),
+                    theme,
+                )
+                .into_any_element(),
+            ],
+            theme,
+        ))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
-                    render_section_title(strings.palette, theme),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(ALL_PALETTES.chunks(2).map(|pair| {
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_row()
-                                .gap_2()
-                                .children(pair.iter().map(|desc| {
-                                    let is_active = current_palette == desc.id;
-                                    let palette_id = desc.id;
-                                    let on_set = on_set_palette.clone();
-                                    let resolved = ThemeColors::resolve(desc.id, effective_dark);
-
-                                    div()
-                                        .flex_1()
-                                        .p_3()
-                                        .rounded(px(tk::RADIUS_CARD))
-                                        .bg(resolved.bg)
-                                        .cursor_pointer()
-                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                            on_set(palette_id, window, cx);
-                                        })
-                                        .flex()
-                                        .flex_col()
-                                        .justify_between()
-                                        .gap_3()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .justify_between()
-                                                .child(
-                                                    div()
-                                                        .text_base()
-                                                        .font_weight(FontWeight::BOLD)
-                                                        .text_color(resolved.text_primary)
-                                                        .child("Aa"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .w(px(24.))
-                                                        .h(px(4.))
-                                                        .rounded_sm()
-                                                        .bg(resolved.accent),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(tk::TEXT_BODY))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(resolved.text_primary)
-                                                .child(zmark_core::i18n::localize_palette_name(desc.id, strings)),
-                                        )
-                                        .when(is_active, |c| c.border_2().border_color(theme.accent))
-                                        .when(!is_active, |c| c.border_2().border_color(gpui::transparent_black()))
-                                }))
-                        }))
-                        .child(
-                            div()
-                                .id("palette_card_custom")
-                                .w_full()
-                                .p_3()
-                                .rounded(px(tk::RADIUS_CARD))
-                                .bg(resolved_custom.bg)
-                                .cursor_pointer()
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                    on_select_custom(CUSTOM_PALETTE_ID, window, cx);
-                                })
-                                .flex()
-                                .flex_col()
-                                .justify_between()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_base()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(resolved_custom.text_primary)
-                                                .child("Aa"),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .child(div().size(px(8.)).rounded_full().bg(resolved_custom.surface))
-                                                .child(div().size(px(8.)).rounded_full().bg(resolved_custom.syntax_heading))
-                                                .child(div().size(px(8.)).rounded_full().bg(resolved_custom.syntax_keyword))
-                                                .child(div().w(px(24.)).h(px(4.)).rounded_sm().bg(resolved_custom.accent)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(tk::TEXT_BODY))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(resolved_custom.text_primary)
-                                        .child(zmark_core::i18n::localize_palette_name(
-                                            CUSTOM_PALETTE_ID,
-                                            strings,
-                                        )),
-                                )
-                                .when(is_custom_active, |c| c.border_2().border_color(theme.accent))
-                                .when(!is_custom_active, |c| {
-                                    c.border_2().border_color(gpui::transparent_black())
-                                }),
-                        ),
-                ),
+                .child(render_section_title(strings.palette, theme))
+                .child(div().grid().grid_cols(3).gap_2().children(cards)),
         )
         .when(is_custom_active, |el| {
             el.child(render_custom_theme_editor(&custom, theme, strings))
@@ -1827,14 +1944,6 @@ fn render_appearance_tab(
         .when_some(font_selects, |el, selects| {
             el.child(render_font_group(selects, theme, strings))
         })
-        .child(render_setting_row(
-            strings.reduce_motion_label,
-            Some(strings.reduce_motion_desc.into()),
-            render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
-                on_toggle_reduce_motion(!reduce_motion, window, cx);
-            }),
-            theme,
-        ))
 }
 
 fn render_editor_save_tab(
@@ -1843,6 +1952,7 @@ fn render_editor_save_tab(
     show_line_numbers: bool,
     show_tab_bar: bool,
     preview_inline_edit: bool,
+    preview_width_resizable: bool,
     tab_size: usize,
     line_height: f32,
     column_width: f32,
@@ -1853,6 +1963,7 @@ fn render_editor_save_tab(
     on_toggle_line_numbers: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_tab_bar: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_inline_edit: Arc<dyn Fn(bool, &mut Window, &mut App)>,
+    on_toggle_preview_width_resizable: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_set_tab_size: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_set_line_height: Arc<dyn Fn(f32, &mut Window, &mut App)>,
     on_set_column_width: Arc<dyn Fn(f32, &mut Window, &mut App)>,
@@ -1862,13 +1973,14 @@ fn render_editor_save_tab(
     let t_ln = on_toggle_line_numbers;
     let t_tb = on_toggle_tab_bar;
     let t_ie = on_toggle_inline_edit;
+    let t_pw = on_toggle_preview_width_resizable;
     let t_ts2 = on_set_tab_size.clone();
     let t_ts4 = on_set_tab_size;
 
     div()
         .flex()
         .flex_col()
-        .gap(px(tk::SECTION_GAP))
+        .gap(ui_rem(tk::SECTION_GAP))
         .child(render_setting_group(
             None,
             vec![
@@ -1927,7 +2039,7 @@ fn render_editor_save_tab(
                     strings.tab_size_label,
                     None,
                     render_segmented("seg_tab_size", [2usize, 4].iter().position(|v| *v == tab_size), 2, theme)
-                        .w(px(168.))
+                        .w(ui_rem(168.))
                         .child(render_segment(
                             "tab_size_2".into(),
                             "2",
@@ -1949,7 +2061,7 @@ fn render_editor_save_tab(
                     strings.line_height_label,
                     None,
                     render_segmented("seg_line_height", [1.3f32, 1.4, 1.5, 1.6, 1.7].iter().position(|v| (line_height - v).abs() < 0.05), 5, theme)
-                        .w(px(260.))
+                        .w(ui_rem(260.))
                         .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
                             let on_set = on_set_line_height.clone();
                             render_segment(
@@ -1967,7 +2079,7 @@ fn render_editor_save_tab(
                     strings.column_width,
                     Some(strings.column_width_desc.into()),
                     render_segmented("seg_column_width", [640.0f32, 760.0, 960.0, 1200.0].iter().position(|v| (column_width - v).abs() < 0.5), 4, theme)
-                        .w(px(240.))
+                        .w(ui_rem(240.))
                         .children([640.0f32, 760.0, 960.0, 1200.0].into_iter().map(|w_opt| {
                             let on_set = on_set_column_width.clone();
                             render_segment(
@@ -1978,6 +2090,20 @@ fn render_editor_save_tab(
                                 move |_, window, cx| on_set(w_opt, window, cx),
                             )
                         })),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.preview_width_resizable_label,
+                    Some(strings.preview_width_resizable_desc.into()),
+                    render_ios_toggle(
+                        "toggle_preview_width_resizable",
+                        preview_width_resizable,
+                        theme,
+                        move |_, window, cx| {
+                            t_pw(!preview_width_resizable, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
@@ -1999,15 +2125,15 @@ fn render_language_tab(
     div()
         .flex()
         .flex_col()
-        .px(px(tk::CARD_PX))
-        .rounded(px(tk::RADIUS_CARD))
+        .px(ui_rem(tk::CARD_PX))
+        .rounded(ui_rem(tk::RADIUS_CARD))
         .bg(theme.card_bg())
         .children(locales.iter().enumerate().map(|(i, &(loc, tag, name))| {
             let is_active = current_locale.resolve() == loc;
             let on_set = on_set_locale.clone();
             div()
                 .id(SharedString::from(format!("locale_{tag}")))
-                .h(px(40.))
+                .h(ui_rem(40.))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -2016,7 +2142,7 @@ fn render_language_tab(
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| on_set(loc, window, cx))
                 .child(
                     div()
-                        .text_size(px(tk::TEXT_LABEL))
+                        .text_size(ui_rem(tk::TEXT_LABEL))
                         .text_color(theme.text_primary)
                         .when(is_active, |el| el.font_weight(FontWeight::MEDIUM))
                         .when(!is_active, |el| el.hover(|s| s.text_color(theme.accent)))
@@ -2026,7 +2152,7 @@ fn render_language_tab(
                     el.child(
                         svg()
                             .path("icons/check.svg")
-                            .size(px(16.))
+                            .size(ui_rem(16.))
                             .text_color(theme.accent),
                     )
                 })
@@ -2079,7 +2205,7 @@ fn render_shortcuts_tab(
     div()
         .flex()
         .flex_col()
-        .gap(px(tk::SECTION_GAP))
+        .gap(ui_rem(tk::SECTION_GAP))
         // The nav already names this page, so the header is just the hint
         // and, once something is customized, "reset all".
         .child(
@@ -2109,8 +2235,8 @@ fn render_shortcuts_tab(
                 div()
                         .flex()
                         .flex_col()
-                        .px(px(tk::CARD_PX))
-                        .rounded(px(tk::RADIUS_CARD))
+                        .px(ui_rem(tk::CARD_PX))
+                        .rounded(ui_rem(tk::RADIUS_CARD))
                         .bg(theme.card_bg())
                         .children(group_actions.into_iter().enumerate().map(|(index, action)| {
                             let is_recording = recording == Some(action);
@@ -2158,7 +2284,7 @@ fn render_shortcuts_tab(
                                 .flex()
                                 .flex_col()
                                 .gap_1p5()
-                                .py(px(tk::ROW_PY))
+                                .py(ui_rem(tk::ROW_PY))
                                 .when(index + 1 < count, |el| {
                                     el.border_b_1().border_color(theme.hairline())
                                 })
@@ -2176,14 +2302,14 @@ fn render_shortcuts_tab(
                                                 .gap_1p5()
                                                 .child(
                                                     div()
-                                                        .text_size(px(tk::TEXT_LABEL))
+                                                        .text_size(ui_rem(tk::TEXT_LABEL))
                                                         .text_color(theme.text_primary)
                                                         .child(localize_shortcut_action(action, strings)),
                                                 )
                                                 .when(is_customized && !is_recording, |el| {
                                                     el.child(
                                                         div()
-                                                            .text_size(px(tk::TEXT_SMALL))
+                                                            .text_size(ui_rem(tk::TEXT_SMALL))
                                                             .text_color(theme.text_muted)
                                                             .child(strings.shortcut_custom_badge),
                                                     )
@@ -2198,10 +2324,10 @@ fn render_shortcuts_tab(
                                                     div()
                                                         .id(SharedString::from(btn_id))
                                                         .debug_selector(move || btn_sel.clone())
-                                                        .h(px(tk::CONTROL_H))
-                                                        .min_w(px(tk::KEYCAP_MIN_W))
-                                                        .px(px(tk::CONTROL_PX - 2.0))
-                                                        .rounded(px(tk::RADIUS))
+                                                        .h(ui_rem(tk::CONTROL_H))
+                                                        .min_w(ui_rem(tk::KEYCAP_MIN_W))
+                                                        .px(ui_rem(tk::CONTROL_PX - 2.0))
+                                                        .rounded(ui_rem(tk::RADIUS))
                                                         .border_1()
                                                         .border_color(pill_border)
                                                         .bg(pill_bg)
@@ -2209,7 +2335,7 @@ fn render_shortcuts_tab(
                                                         .items_center()
                                                         .justify_between()
                                                         .gap_1p5()
-                                                        .text_size(px(tk::TEXT_BODY))
+                                                        .text_size(ui_rem(tk::TEXT_BODY))
                                                         .when(is_recording, |el| el.font_weight(FontWeight::MEDIUM))
                                                         .font_family(crate::platform::mono_font())
                                                         .text_color(pill_text)
@@ -2230,7 +2356,7 @@ fn render_shortcuts_tab(
                                                             el.child(
                                                                 svg()
                                                                     .path("icons/pencil.svg")
-                                                                    .size(px(11.))
+                                                                    .size(ui_rem(11.))
                                                                     .flex_shrink_0()
                                                                     .text_color(theme.text_muted),
                                                             )
@@ -2270,9 +2396,9 @@ fn render_shortcuts_tab(
                                     el.child(
                                         div()
                                             .w_full()
-                                            .px(px(tk::CARD_PX))
+                                            .px(ui_rem(tk::CARD_PX))
                                             .py_1p5()
-                                            .rounded(px(tk::RADIUS))
+                                            .rounded(ui_rem(tk::RADIUS))
                                             .bg(theme.control_selection_bg())
                                             .flex()
                                             .items_center()
@@ -2280,7 +2406,7 @@ fn render_shortcuts_tab(
                                             .gap_2()
                                             .child(
                                                 div()
-                                                    .text_size(px(tk::TEXT_BODY))
+                                                    .text_size(ui_rem(tk::TEXT_BODY))
                                                     .text_color(theme.selection_text())
                                                     .child(conflict_msg),
                                             )
@@ -2293,13 +2419,13 @@ fn render_shortcuts_tab(
                                                         div()
                                                             .id(SharedString::from(rep_id))
                                                             .debug_selector(move || rep_sel.clone())
-                                                            .h(px(tk::CONTROL_H - 4.0))
-                                                            .px(px(tk::CONTROL_PX - 2.0))
-                                                            .rounded(px(tk::RADIUS))
+                                                            .h(ui_rem(tk::CONTROL_H - 4.0))
+                                                            .px(ui_rem(tk::CONTROL_PX - 2.0))
+                                                            .rounded(ui_rem(tk::RADIUS))
                                                             .flex()
                                                             .items_center()
                                                             .bg(theme.text_primary)
-                                                            .text_size(px(tk::TEXT_BODY))
+                                                            .text_size(ui_rem(tk::TEXT_BODY))
                                                             .font_weight(FontWeight::MEDIUM)
                                                             .text_color(theme.surface)
                                                             .cursor_pointer()
@@ -2313,12 +2439,12 @@ fn render_shortcuts_tab(
                                                         div()
                                                             .id(SharedString::from(can_id))
                                                             .debug_selector(move || can_sel.clone())
-                                                            .h(px(tk::CONTROL_H - 4.0))
+                                                            .h(ui_rem(tk::CONTROL_H - 4.0))
                                                             .px_2()
-                                                            .rounded(px(tk::RADIUS))
+                                                            .rounded(ui_rem(tk::RADIUS))
                                                             .flex()
                                                             .items_center()
-                                                            .text_size(px(tk::TEXT_BODY))
+                                                            .text_size(ui_rem(tk::TEXT_BODY))
                                                             .text_color(theme.text_muted)
                                                             .cursor_pointer()
                                                             .hover(|s| s.bg(theme.hover_bg()))
@@ -2343,6 +2469,8 @@ fn render_about_tab(
     update_status: &UpdateStatus,
     update_enabled: bool,
     update_reason: Option<&str>,
+    include_beta_updates: bool,
+    on_toggle_include_beta: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_check_update: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_open_github: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     on_open_licenses: Option<impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
@@ -2364,43 +2492,134 @@ fn render_about_tab(
             .to_string(),
     };
 
+    let (badge_bg, badge_border, badge_shadows) = if theme.is_dark {
+        (
+            theme.reading_surface().blend(white().opacity(0.08)).opacity(0.84),
+            theme.text_primary.opacity(0.14),
+            vec![
+                BoxShadow::new(px(0.), px(6.), black().opacity(0.32)).blur_radius(px(16.)),
+                BoxShadow::new(px(0.), px(1.), black().opacity(0.20)).blur_radius(px(3.)),
+            ],
+        )
+    } else {
+        (
+            theme.reading_surface().blend(white().opacity(0.60)).opacity(0.88),
+            theme.paper_ink(0.11, 0.08),
+            vec![
+                BoxShadow::new(px(0.), px(4.), theme.paper_ink(0.08, 0.06)).blur_radius(px(12.)),
+                BoxShadow::new(px(0.), px(1.), theme.paper_ink(0.05, 0.04)).blur_radius(px(2.)),
+            ],
+        )
+    };
+
     div()
         .flex()
         .flex_col()
-        .gap(px(tk::SECTION_GAP))
-        // Product header: centered logo, name, tagline. The About page skips the
-        // page title, so this header is its heading.
+        // Full-bleed watercolor product hero fading seamlessly into reading_surface().
         .child(
             div()
                 .w_full()
+                .h(ui_rem(240.))
+                .relative()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_2()
-                .child(img("brand/logo.png").w(px(64.)).h(px(64.)).flex_shrink_0())
+                .justify_start()
+                .pt(ui_rem(48.))
+                .child(
+                    img(if theme.is_dark {
+                        "brand/about-watercolor-dark.png"
+                    } else {
+                        "brand/about-watercolor-light.png"
+                    })
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+                )
+                .when(theme.id != "default" && theme.id != "claude", |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(theme.reading_surface().opacity(0.45)),
+                    )
+                })
                 .child(
                     div()
-                        .text_base()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text_primary)
-                        .child("ZMark"),
-                )
-                .child(render_help_text(strings.about_tagline, theme)),
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .w(ui_rem(60.))
+                                .h(ui_rem(60.))
+                                .mb(ui_rem(8.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .rounded(ui_rem(14.))
+                                .bg(badge_bg)
+                                .border_1()
+                                .border_color(badge_border)
+                                .shadow(badge_shadows)
+                                .child(
+                                    img("brand/logo.png")
+                                        .w(ui_rem(30.))
+                                        .h(ui_rem(30.))
+                                        .flex_shrink_0(),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child("ZMark"),
+                        )
+                        .child(render_help_text(strings.about_tagline, theme)),
+                ),
         )
+        .child(
+            div()
+                .px_6()
+                .pb_6()
+                .flex()
+                .flex_col()
+                .gap(ui_rem(tk::SECTION_GAP))
         .child(render_setting_group(
             Some(strings.software_updates.into()),
-            vec![render_setting_row(
-                format!("{} {}", strings.version_label, crate::APP_VERSION),
-                Some(update_text).filter(|text| !text.is_empty()).map(Into::into),
-                render_secondary_button(
-                    "btn_check_updates",
-                    check_label,
+            vec![
+                render_setting_row(
+                    format!("{} {}", strings.version_label, crate::APP_VERSION),
+                    Some(update_text).filter(|text| !text.is_empty()).map(Into::into),
+                    render_secondary_button(
+                        "btn_check_updates",
+                        check_label,
+                        theme,
+                        on_check_update,
+                    ),
                     theme,
-                    on_check_update,
-                ),
-                theme,
-            )
-            .into_any_element()],
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.beta_updates_label,
+                    Some(strings.beta_updates_desc.into()),
+                    render_ios_toggle(
+                        "toggle_include_beta_updates",
+                        include_beta_updates,
+                        theme,
+                        move |_, window, cx| {
+                            on_toggle_include_beta(!include_beta_updates, window, cx);
+                        },
+                    ),
+                    theme,
+                )
+                .into_any_element(),
+            ],
             theme,
         ))
         .child(render_setting_group(
@@ -2448,7 +2667,8 @@ fn render_about_tab(
                 rows
             },
             theme,
-        ))
+        )),
+        )
 }
 
 #[derive(Clone, Copy)]
@@ -2463,33 +2683,33 @@ enum ModePreview {
 fn render_window_sketch(colors: &ThemeColors, radius: f32) -> Div {
     // GPUI clips overflow to a rectangle, not the parent's rounded corners, so
     // the sketch paints its own rounded fill and title bar.
-    let line = |w: f32, c: Hsla| div().w(px(w)).h(px(3.)).rounded_full().bg(c);
+    let line = |w: f32, c: Hsla| div().w(ui_rem(w)).h(ui_rem(3.)).rounded_full().bg(c);
     div()
         .size_full()
-        .rounded(px(radius))
+        .rounded(ui_rem(radius))
         .bg(colors.bg)
         .flex()
         .flex_col()
         .child(
             div()
-                .h(px(12.))
-                .px(px(6.))
-                .rounded_t(px(radius))
+                .h(ui_rem(12.))
+                .px(ui_rem(6.))
+                .rounded_t(ui_rem(radius))
                 .flex()
                 .items_center()
-                .gap(px(3.))
+                .gap(ui_rem(3.))
                 .bg(colors.surface)
-                .child(div().size(px(4.)).rounded_full().bg(rgb(0xff5f57)))
-                .child(div().size(px(4.)).rounded_full().bg(rgb(0xfebc2e)))
-                .child(div().size(px(4.)).rounded_full().bg(rgb(0x28c840))),
+                .child(div().size(ui_rem(4.)).rounded_full().bg(rgb(0xff5f57)))
+                .child(div().size(ui_rem(4.)).rounded_full().bg(rgb(0xfebc2e)))
+                .child(div().size(ui_rem(4.)).rounded_full().bg(rgb(0x28c840))),
         )
         .child(
             div()
                 .flex_1()
-                .p(px(8.))
+                .p(ui_rem(8.))
                 .flex()
                 .flex_col()
-                .gap(px(5.))
+                .gap(ui_rem(5.))
                 .child(line(36., colors.accent))
                 .child(line(56., colors.text_primary.opacity(0.55)))
                 .child(line(44., colors.text_primary.opacity(0.35)))
@@ -2534,7 +2754,7 @@ where
                             .top_0()
                             .bottom_0()
                             .right_0()
-                            .w(px(104.))
+                            .w(ui_rem(104.))
                             .child(render_window_sketch(&dark, r)),
                     ),
             ),
@@ -2550,10 +2770,10 @@ where
         .on_mouse_down(MouseButton::Left, handler)
         .child(
             div()
-                .w(px(112.))
-                .h(px(72.))
-                .p(px(2.))
-                .rounded(px(tk::RADIUS_CARD + 2.0))
+                .w(ui_rem(112.))
+                .h(ui_rem(72.))
+                .p(ui_rem(2.))
+                .rounded(ui_rem(tk::RADIUS_CARD + 2.0))
                 .border_2()
                 .border_color(if active { theme.accent } else { gpui::transparent_black() })
                 .child(
@@ -2566,7 +2786,7 @@ where
                             div()
                                 .absolute()
                                 .inset_0()
-                                .rounded(px(r))
+                                .rounded(ui_rem(r))
                                 .border_1()
                                 .border_color(theme.text_primary.opacity(0.14)),
                         ),
@@ -2574,7 +2794,7 @@ where
         )
         .child(
             div()
-                .text_size(px(tk::TEXT_BODY))
+                .text_size(ui_rem(tk::TEXT_BODY))
                 .text_color(if active { theme.text_primary } else { theme.text_muted })
                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
                 .child(label),

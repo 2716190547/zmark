@@ -65,7 +65,7 @@ pub struct NamespaceLayout {
 
 /// Layout with default text measurer.
 pub fn layout(diagram: &ClassDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 /// Layout with custom text measurer.

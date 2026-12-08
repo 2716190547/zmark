@@ -34,8 +34,15 @@ if [ -f "$DIR/assets/Assets.car" ]; then
 fi
 
 echo "==> Copying licenses and third-party notices..."
-"$DIR/scripts/third_party_notices.sh" "$DIR/target/licenses"
-cp -R "$DIR/target/licenses" "$BUNDLE_DIR/Contents/Resources/licenses"
+LICENSES_DIR="${ZMARK_PACKAGED_LICENSES:-$DIR/target/licenses}"
+if [ -z "${ZMARK_PACKAGED_LICENSES:-}" ]; then
+    "$DIR/scripts/third_party_notices.sh" "$LICENSES_DIR"
+fi
+mkdir -p "$BUNDLE_DIR/Contents/Resources/licenses"
+for LICENSE in LICENSE-MIT LICENSE-APACHE LICENSE-LUCIDE THIRD-PARTY-NOTICES.html; do
+    test -s "$LICENSES_DIR/$LICENSE"
+    cp "$LICENSES_DIR/$LICENSE" "$BUNDLE_DIR/Contents/Resources/licenses/"
+done
 
 echo "==> Generating Info.plist..."
 cat << EOF > "$BUNDLE_DIR/Contents/Info.plist"
@@ -50,7 +57,7 @@ cat << EOF > "$BUNDLE_DIR/Contents/Info.plist"
     <key>CFBundleIdentifier</key>
     <string>com.zmark.app</string>
     <key>CFBundleVersion</key>
-    <string>$VERSION</string>
+    <string>${VERSION%%-*}</string>
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
     <key>CFBundlePackageType</key>

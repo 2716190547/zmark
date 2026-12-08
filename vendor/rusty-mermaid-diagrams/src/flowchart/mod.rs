@@ -1,4 +1,5 @@
 pub mod bridge;
+mod clearance;
 pub mod ir;
 pub mod parser;
 
@@ -15,7 +16,7 @@ use bridge::LayoutResult;
 use ir::{ArrowEnd, StrokeType};
 
 use crate::common::rendering::{
-    contrasting_label_style, merge_custom_style, overlay_style, render_edge_label,
+    contrasting_label_style, merge_custom_style, overlay_style, render_inline_edge_label,
     shorten_path_for_markers,
 };
 
@@ -94,7 +95,7 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
         }
     }
 
-    // Z-order: subgraphs (background) → edges + markers → nodes (foreground).
+    // Paint labels after every edge so crossing paths stay behind the text.
     for edge in &layout.edges {
         if edge.points.len() >= 2 {
             let mut segments = interpolate(&edge.points, CurveType::Basis);
@@ -126,10 +127,12 @@ fn layout_to_scene(layout: &LayoutResult, scene: &mut Scene, theme: &Theme) {
                 marker_start,
                 marker_end,
             });
-            if let Some(label) = &edge.label {
-                let mid = edge.points[edge.points.len() / 2];
-                render_edge_label(scene, mid, label, edge.label_size, theme);
-            }
+        }
+    }
+
+    for edge in &layout.edges {
+        if let Some(label) = &edge.label {
+            render_inline_edge_label(scene, edge.label_box, label, theme);
         }
     }
 
@@ -156,8 +159,8 @@ fn render_node(node: &NodeLayout, scene: &mut Scene, theme: &Theme) {
         Shape::Rect => {
             scene.push(Primitive::Rect {
                 bbox,
-                rx: 0.0,
-                ry: 0.0,
+                rx: 3.0,
+                ry: 3.0,
                 style,
             });
         }
@@ -230,11 +233,15 @@ fn render_node(node: &NodeLayout, scene: &mut Scene, theme: &Theme) {
         cy
     };
 
+    let mut label_style = contrasting_label_style(node_fill, theme);
+    if let Some(color) = node.label_color {
+        label_style.fill = Some(color);
+    }
     scene.push(Primitive::Text {
         position: Point::new(cx, label_y),
         content: node.label.clone(),
         anchor: TextAnchor::Middle,
-        style: contrasting_label_style(node_fill, theme),
+        style: label_style,
     });
 }
 

@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rusty_mermaid_core::{
-    BBox, Point, Shape, SimpleTextMeasure, Style, TextMeasure, TextStyle, intersect_circle,
+    BBox, Point, Shape, Style, TextMeasure, TextStyle, intersect_circle,
     intersect_polygon, intersect_rect,
 };
 use rusty_mermaid_dagre::{DagreConfig, EdgeLabel, NodeLabel};
 use rusty_mermaid_graph::{Graph, NodeId};
 
-use crate::common::layout::{ArrowEnd, EdgeLayout, NodeLayout, StrokeType};
+use crate::common::layout::NodeLayout;
 
 use super::center::{
     center_bullseyes, center_content, center_external_connections, fix_region_order,
@@ -25,8 +25,6 @@ const NOTE_PADDING: f64 = 10.0;
 const NOTE_GAP: f64 = 10.0;
 const COMPOUND_LABEL_PAD: f64 = 20.0;
 const COMPOUND_HEADER_OFFSET: f64 = 24.0;
-const EDGE_LABEL_FONT_SIZE: f64 = 12.0;
-const EDGE_LABEL_PAD: f64 = 4.0;
 pub(super) const BULLSEYE_MIN_GAP: f64 = 10.0;
 /// Extra height added above compound nodes for the title + separator header.
 const COMPOUND_HEADER_HEIGHT: f64 = 0.0;
@@ -42,6 +40,16 @@ pub struct LayoutResult {
     pub dividers: Vec<DividerLine>,
     /// Dashed rectangles around each concurrent region.
     pub region_rects: Vec<RegionRect>,
+}
+
+#[derive(Debug)]
+pub struct EdgeLayout {
+    pub src: String,
+    pub dst: String,
+    pub points: Vec<Point>,
+    pub label: Option<String>,
+    /// Padded rectangle reserved by Dagre for the transition label.
+    pub label_box: BBox,
 }
 
 /// Bounding box for a concurrent region (rendered as a dashed rectangle).
@@ -62,7 +70,7 @@ pub struct DividerLine {
 
 /// Layout with the default text measurer.
 pub fn layout(diagram: &StateDiagram) -> LayoutResult {
-    layout_with_measurer(diagram, &SimpleTextMeasure::default())
+    layout_with_measurer(diagram, &crate::common::layout::SafeTextMeasure)
 }
 
 /// Layout with a custom text measurer.
@@ -105,8 +113,6 @@ pub fn layout_with_measurer(diagram: &StateDiagram, measurer: &impl TextMeasure)
         &nid_to_id,
         &all_transitions,
         diagram,
-        measurer,
-        &style,
         x_shift,
     );
     expand_bounds_for_edges(&mut nodes, &mut edges, &mut max_x, &mut max_y);
@@ -162,6 +168,7 @@ fn extract_nodes(
             is_compound: is_compound_state(&diagram.states, id_str),
             shape: node_shape(&diagram.states, id_str),
             custom_style: node_styles.get(id_str.as_str()).cloned(),
+            label_color: None,
             region_count: region_count(&diagram.states, id_str),
         });
     }
@@ -199,6 +206,7 @@ fn position_notes(
             is_compound: false,
             shape: Shape::Note,
             custom_style: None,
+            label_color: None,
             region_count: 0,
         });
     }
@@ -252,8 +260,6 @@ fn extract_edges(
     nid_to_id: &BTreeMap<NodeId, &str>,
     all_transitions: &[&StateTransition],
     diagram: &StateDiagram,
-    measurer: &impl TextMeasure,
-    style: &TextStyle,
     x_shift: f64,
 ) -> Vec<EdgeLayout> {
     let mut edges = Vec::new();
@@ -286,24 +292,12 @@ fn extract_edges(
             x_shift,
         );
 
-        let label_size = transition.label.as_ref().map(|l| {
-            let edge_style = TextStyle {
-                font_size: EDGE_LABEL_FONT_SIZE,
-                ..style.clone()
-            };
-            let ts = measurer.measure(l, &edge_style);
-            (ts.width, ts.height)
-        });
         edges.push(EdgeLayout {
             src: src_id.to_string(),
             dst: dst_id.to_string(),
             points,
             label: transition.label.clone(),
-            label_size,
-            stroke: StrokeType::Normal,
-            start_arrow: ArrowEnd::None,
-            end_arrow: ArrowEnd::Arrow,
-            custom_style: None,
+            label_box: BBox::new(e.x + x_shift, e.y, e.width, e.height),
         });
     }
     edges
@@ -377,17 +371,12 @@ fn expand_bounds_for_edges(
             *max_x = max_x.max(pt.x);
             *max_y = max_y.max(pt.y);
         }
-        if let Some(size) = edge.label_size {
-            if edge.points.len() < 2 {
-                continue;
-            }
-            let mid = edge.points[edge.points.len() / 2];
-            let lw = size.0 + EDGE_LABEL_PAD * 2.0;
-            let lh = size.1 + EDGE_LABEL_PAD * 2.0;
-            min_x = min_x.min(mid.x - lw / 2.0);
-            min_y = min_y.min(mid.y - lh / 2.0);
-            *max_x = max_x.max(mid.x + lw / 2.0);
-            *max_y = max_y.max(mid.y + lh / 2.0);
+        if edge.label.is_some() {
+            let b = &edge.label_box;
+            min_x = min_x.min(b.left());
+            min_y = min_y.min(b.top());
+            *max_x = max_x.max(b.right());
+            *max_y = max_y.max(b.bottom());
         }
     }
 
@@ -399,6 +388,8 @@ fn expand_bounds_for_edges(
             node.y += dy;
         }
         for edge in edges.iter_mut() {
+            edge.label_box.x += dx;
+            edge.label_box.y += dy;
             for pt in &mut edge.points {
                 pt.x += dx;
                 pt.y += dy;

@@ -6,6 +6,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+COMMIT="$(git rev-parse HEAD)"
+GATE_RECORD="$(git rev-parse --git-path zmark-full-gate)"
+RECORD_RESULT=false
+if git diff --quiet HEAD --; then
+    RECORD_RESULT=true
+    rm -f "$GATE_RECORD"
+fi
+
 echo "==> cargo test --workspace"
 cargo test --workspace
 
@@ -24,4 +32,12 @@ echo "==> rename gate"
 if [ "${1:-}" = "--bundle" ]; then
     echo "==> bundle"
     ./scripts/bundle_macos.sh
+fi
+
+if $RECORD_RESULT && [ "$(git rev-parse HEAD)" = "$COMMIT" ] && git diff --quiet HEAD --; then
+    GATE_TEMP="$(mktemp "$GATE_RECORD.XXXXXX")"
+    trap 'rm -f "$GATE_TEMP"' EXIT
+    printf '%s\n' "$COMMIT" > "$GATE_TEMP"
+    mv -f "$GATE_TEMP" "$GATE_RECORD"
+    echo "==> Recorded delivery gates for commit $COMMIT"
 fi

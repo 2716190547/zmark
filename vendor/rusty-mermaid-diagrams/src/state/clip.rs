@@ -249,64 +249,6 @@ fn find_cubic_rect_crossing(
     None
 }
 
-pub(super) fn path_midpoint(segments: &[PathSegment]) -> Option<Point> {
-    let polyline = flatten_path(segments);
-    if polyline.len() < 2 {
-        return polyline.first().copied();
-    }
-
-    let total: f64 = polyline.windows(2).map(|w| point_dist(&w[0], &w[1])).sum();
-    if total < 1e-10 {
-        return Some(polyline[0]);
-    }
-
-    let target = total / 2.0;
-    let mut acc = 0.0;
-    for w in polyline.windows(2) {
-        let d = point_dist(&w[0], &w[1]);
-        if acc + d >= target {
-            let t = (target - acc) / d;
-            return Some(Point::new(
-                w[0].x + (w[1].x - w[0].x) * t,
-                w[0].y + (w[1].y - w[0].y) * t,
-            ));
-        }
-        acc += d;
-    }
-    polyline.last().copied()
-}
-
-fn flatten_path(segments: &[PathSegment]) -> Vec<Point> {
-    let mut pts = Vec::new();
-    let mut cursor = Point::new(0.0, 0.0);
-    for seg in segments {
-        match seg {
-            PathSegment::MoveTo(p) => {
-                pts.push(*p);
-                cursor = *p;
-            }
-            PathSegment::LineTo(p) => {
-                pts.push(*p);
-                cursor = *p;
-            }
-            PathSegment::CubicTo { cp1, cp2, to } => {
-                const N: usize = 16;
-                for i in 1..=N {
-                    let t = i as f64 / N as f64;
-                    pts.push(cubic_eval(&cursor, cp1, cp2, to, t));
-                }
-                cursor = *to;
-            }
-            _ => {}
-        }
-    }
-    pts
-}
-
-fn point_dist(a: &Point, b: &Point) -> f64 {
-    ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt()
-}
-
 fn line_rect_intersect(
     a: &Point,
     b: &Point,

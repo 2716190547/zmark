@@ -7,6 +7,7 @@ use zmark_core::i18n::I18nStrings;
 
 use crate::state::{root_label, DocKey, DrawerTab, FileTreeNode, OpenDoc, WorkspaceRoot};
 use crate::theme::ThemeColors;
+use crate::views::ui_rem;
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 
 pub use gpui_component::input::InputState as SearchInput;
@@ -87,8 +88,8 @@ pub fn render_drawer_with_search(
         .id("drawer_search_container")
         .debug_selector(|| "drawer_search_container".to_string())
         .w_full()
-        .h(px(28.))
-        .px(px(8.))
+        .h(ui_rem(28.))
+        .px(ui_rem(8.))
         .rounded_full()
         .bg(theme.text_primary.opacity(0.04))
         .hover(|s| s.bg(theme.text_primary.opacity(0.06)))
@@ -114,29 +115,29 @@ pub fn render_drawer_with_search(
         .flex()
         .items_center()
         .gap_2()
-        .min_w(px(0.))
+        .min_w(ui_rem(0.))
         .text_color(theme.text_primary)
         .flex_1()
         .child(
             svg()
                 .path("icons/search.svg")
-                .size(px(14.))
+                .size(ui_rem(14.))
                 .text_color(theme.text_muted),
         )
         .child(if let Some(ref input) = search.search_input {
             div()
                 .id("drawer_search_input_host")
-                .min_w(px(0.))
+                .min_w(ui_rem(0.))
                 .flex_1()
                 .child(render_input(input, false))
                 .into_any_element()
         } else {
             div()
                 .id("drawer_search_query_display")
-                .min_w(px(0.))
+                .min_w(ui_rem(0.))
                 .flex_1()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(ui_rem(13.))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(if is_searching {
                     theme.text_primary
@@ -157,15 +158,15 @@ pub fn render_drawer_with_search(
         let on_clear = search.on_clear_search.clone();
         let clear_btn = div()
             .id("btn_clear_search")
-            .w(px(20.))
-            .h(px(20.))
+            .w(ui_rem(20.))
+            .h(ui_rem(20.))
             .rounded_full()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_size(px(12.))
+            .text_size(ui_rem(12.))
             .text_color(theme.text_muted)
             .hover(|s| s.bg(theme.text_primary.opacity(0.08)).text_color(theme.text_primary))
             .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
@@ -194,7 +195,7 @@ pub fn render_drawer_with_search(
                 .id("drawer_search_no_results")
                 .px_2()
                 .py_1()
-                .text_size(px(11.))
+                .text_size(ui_rem(11.))
                 .text_color(theme.text_muted)
                 .child(strings.search_no_results),
         );
@@ -206,7 +207,7 @@ pub fn render_drawer_with_search(
                 .id("drawer_search_scanning")
                 .px_2()
                 .py_0p5()
-                .text_size(px(11.))
+                .text_size(ui_rem(11.))
                 .text_color(theme.text_muted)
                 .child(strings.search_scanning),
         );
@@ -218,7 +219,7 @@ pub fn render_drawer_with_search(
                 .id("drawer_search_incomplete")
                 .px_2()
                 .py_0p5()
-                .text_size(px(11.))
+                .text_size(ui_rem(11.))
                 .text_color(theme.conflict_border)
                 .child(strings.search_incomplete),
         );
@@ -235,7 +236,8 @@ pub fn render_drawer_with_search(
         // Top Header: 38px matching right canvas header, seamless with no horizontal bottom border
         .child(
             div()
-                .h(px(38.))
+                .h(ui_rem(38.))
+                .min_h(px(38.))
                 .pl(drawer_header_pl)
                 .pr_2()
                 .flex()
@@ -258,7 +260,7 @@ pub fn render_drawer_with_search(
                     "drawer_tab_thumb",
                     usize::from(active_tab == DrawerTab::Outline),
                     crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
-                    div().size_full().rounded(px(6.)).bg(theme.control_selection_bg()),
+                    div().size_full().rounded(ui_rem(6.)).bg(theme.control_selection_bg()),
                 ).gap(4.0))
                 .child(render_icon_btn(
                     "drawer_tab_files",
@@ -290,19 +292,9 @@ pub fn render_drawer_with_search(
                     theme,
                     move |_, window, cx| t_folder(window, cx),
                 ))
-                .child(
-                    div()
-                        .id("drawer_header_drag_area")
-                        .flex_1()
-                        .h_full()
-                        .occlude()
-                        .window_control_area(WindowControlArea::Drag)
-                        .when(!cfg!(target_os = "windows"), |el| {
-                            el.on_mouse_down(MouseButton::Left, |_e, window, _| {
-                                window.start_window_move();
-                            })
-                        }),
-                ),
+                .child(crate::views::workspace::attach_titlebar_drag(
+                    div().id("drawer_header_drag_area").flex_1().h_full(),
+                )),
         );
 
     if active_tab == DrawerTab::Files {
@@ -314,7 +306,7 @@ pub fn render_drawer_with_search(
             .id("drawer_content_scroll")
             .track_scroll(scroll_handle)
             .flex_1()
-            .min_h(px(0.))
+            .min_h(ui_rem(0.))
             .overflow_y_scroll()
             .p_2()
             .flex()
@@ -348,13 +340,13 @@ pub fn render_drawer_with_search(
                                 .child(
                                     div()
                                         .id("btn_close_draft")
-                                        .w(px(16.))
-                                        .h(px(16.))
-                                        .rounded(px(3.))
+                                        .w(ui_rem(16.))
+                                        .h(ui_rem(16.))
+                                        .rounded(ui_rem(3.))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(12.))
+                                        .text_size(ui_rem(12.))
                                         .text_color(theme.text_muted)
                                         .opacity(0.0)
                                         .group_hover("drawer_draft_row", |s| s.opacity(1.0))
@@ -378,14 +370,14 @@ pub fn render_drawer_with_search(
                                 .debug_selector(|| "drawer_draft_item".to_string())
                                 .group("drawer_draft_row")
                                 .w_full()
-                                .h(px(28.))
+                                .h(ui_rem(28.))
                                 .px_2()
-                                .rounded(px(6.))
+                                .rounded(ui_rem(6.))
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .text_size(px(13.))
+                                .text_size(ui_rem(13.))
                                 .font_weight(FontWeight::NORMAL)
                                 .tooltip(move |_window, cx| {
                                     let t = draft_tooltip_text.clone();
@@ -414,11 +406,11 @@ pub fn render_drawer_with_search(
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
-                                        .min_w(px(0.))
+                                        .min_w(ui_rem(0.))
                                         .child(
                                             svg()
                                                 .path("icons/file.svg")
-                                                .size(px(14.)).flex_shrink_0()
+                                                .size(ui_rem(14.)).flex_shrink_0()
                                                 .text_color(if is_draft_active {
                                                     theme.selection_text()
                                                 } else {
@@ -427,7 +419,7 @@ pub fn render_drawer_with_search(
                                         )
                                         .child(
                                             inline_rename(&d_key, search).unwrap_or_else(|| div()
-                                                .min_w(px(0.)).truncate().child(draft_title).into_any_element()),
+                                                .min_w(ui_rem(0.)).truncate().child(draft_title).into_any_element()),
                                         ),
                                 )
                                 .child(draft_right);
@@ -452,7 +444,7 @@ pub fn render_drawer_with_search(
                                     .py_2()
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.))
+                                    .text_size(ui_rem(12.))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(theme.text_muted)
                                     .child(strings.workspace_empty),
@@ -489,14 +481,14 @@ pub fn render_drawer_with_search(
 
                                     .group("drawer_root_row")
                                     .w_full()
-                                    .h(px(28.))
+                                    .h(ui_rem(28.))
                                     .px_2()
-                                    .rounded(px(6.))
+                                    .rounded(ui_rem(6.))
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .text_size(px(13.))
+                                    .text_size(ui_rem(13.))
                                     .font_weight(FontWeight::NORMAL)
 
                                     .tooltip(move |_window, cx| {
@@ -514,23 +506,23 @@ pub fn render_drawer_with_search(
                                     .flex()
                                     .items_center()
                                     .gap_1()
-                                    .min_w(px(0.)).flex_1()
+                                    .min_w(ui_rem(0.)).flex_1()
                                     .child(
                                         div().id(SharedString::from(format!("drawer_root_toggle_{root_idx}")))
                                             .debug_selector(move || format!("drawer_root_toggle_{root_idx}"))
-                                            .size(px(16.)).flex_shrink_0().flex().items_center().justify_center()
+                                            .size(ui_rem(16.)).flex_shrink_0().flex().items_center().justify_center()
                                             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                                                 cx.stop_propagation();
                                                 if let Some(handler) = &icon_handler { handler(&icon_key, event, false, window, cx); }
                                                 else if !is_missing { on_toggle_r(root_idx, window, cx); }
                                             })
-                                            .child(svg().path(folder_icon).size(px(14.)).flex_shrink_0().text_color(theme.text_muted)),
+                                            .child(svg().path(folder_icon).size(ui_rem(14.)).flex_shrink_0().text_color(theme.text_muted)),
                                     )
                                     .child(
                                         inline_rename(&root_key, search).unwrap_or_else(|| div()
                                             .id(SharedString::from(format!("drawer_root_name_{root_idx}")))
                                             .debug_selector(move || format!("drawer_root_name_{root_idx}"))
-                                            .min_w(px(0.)).truncate().text_size(px(13.)).font_weight(FontWeight::NORMAL)
+                                            .min_w(ui_rem(0.)).truncate().text_size(ui_rem(13.)).font_weight(FontWeight::NORMAL)
                                             .text_color(if is_missing { theme.text_muted } else { theme.text_primary })
                                             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                                                 cx.stop_propagation();
@@ -541,7 +533,7 @@ pub fn render_drawer_with_search(
                                     .when(is_missing, |d| {
                                         d.child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_rem(10.))
                                                 .text_color(theme.text_muted)
                                                 .child(format!("({})", strings.missing_root)),
                                         )
@@ -549,7 +541,7 @@ pub fn render_drawer_with_search(
                                     .when(is_deferred, |d| {
                                         d.child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(ui_rem(10.))
                                                 .text_color(theme.accent)
                                                 .child(format!("({})", strings.deferred_hint)),
                                         )
@@ -565,13 +557,13 @@ pub fn render_drawer_with_search(
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("btn_new_file_root_{}", root_idx)))
-                                            .w(px(16.))
-                                            .h(px(16.))
-                                            .rounded(px(3.))
+                                            .w(ui_rem(16.))
+                                            .h(ui_rem(16.))
+                                            .rounded(ui_rem(3.))
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(12.))
+                                            .text_size(ui_rem(12.))
                                             .text_color(theme.text_muted)
                                             .opacity(0.0)
                                             .group_hover("drawer_root_row", |s| s.opacity(1.0))
@@ -608,9 +600,9 @@ pub fn render_drawer_with_search(
                                     if root.tree.is_empty() && !is_deferred {
                                         root_children_container = root_children_container.child(
                                             div()
-                                                .pl(px(24.))
+                                                .pl(ui_rem(24.))
                                                 .py_1()
-                                                .text_size(px(11.))
+                                                .text_size(ui_rem(11.))
                                                 .text_color(theme.text_muted)
                                                 .child(strings.no_markdown_files),
                                         );
@@ -641,10 +633,10 @@ pub fn render_drawer_with_search(
                                         root_children_container = root_children_container.child(
                                             div()
                                                 .id(SharedString::from(format!("btn_retry_truncated_{}", root_idx)))
-                                                .pl(px(24.))
+                                                .pl(ui_rem(24.))
                                                 .pr_2()
                                                 .py_1()
-                                                .rounded(px(4.))
+                                                .rounded(ui_rem(4.))
                                                 .cursor_pointer()
                                                 .flex()
                                                 .items_center()
@@ -660,13 +652,13 @@ pub fn render_drawer_with_search(
                                                 })
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(ui_rem(11.))
                                                         .text_color(theme.text_muted)
                                                         .child(format!("({})", strings.truncated_hint)),
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(ui_rem(11.))
                                                         .font_weight(FontWeight::NORMAL)
                                                         .text_color(theme.accent)
                                                         .child(format!("· {}", strings.retry_scan)),
@@ -713,7 +705,7 @@ pub fn render_drawer_with_search(
                                         .px_2()
                                         .pt_3()
                                         .pb_0p5()
-                                        .text_size(px(11.))
+                                        .text_size(ui_rem(11.))
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_muted)
                                         .child(strings.loose_files),
@@ -739,14 +731,14 @@ pub fn render_drawer_with_search(
                                     .id(SharedString::from(format!("drawer_loose_file_{}", idx)))
                                     .group("drawer_loose_file_row")
                                     .w_full()
-                                    .h(px(28.))
+                                    .h(ui_rem(28.))
                                     .px_2()
-                                    .rounded(px(6.))
+                                    .rounded(ui_rem(6.))
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .justify_between()
-                                    .text_size(px(13.))
+                                    .text_size(ui_rem(13.))
                                     .font_weight(FontWeight::NORMAL)
                                     .tooltip(move |_window, cx| {
                                         let t = tooltip_path.clone();
@@ -773,11 +765,11 @@ pub fn render_drawer_with_search(
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .min_w(px(0.))
+                                    .min_w(ui_rem(0.))
                                     .child(
                                         svg()
                                             .path("icons/file.svg")
-                                            .size(px(14.)).flex_shrink_0()
+                                            .size(ui_rem(14.)).flex_shrink_0()
                                             .text_color(if is_active {
                                                 theme.selection_text()
                                             } else {
@@ -786,7 +778,7 @@ pub fn render_drawer_with_search(
                                     )
                                     .child(
                                         inline_rename(&target_key, search).unwrap_or_else(|| div()
-                                            .min_w(px(0.)).truncate().child(file_name).into_any_element()),
+                                            .min_w(ui_rem(0.)).truncate().child(file_name).into_any_element()),
                                     );
 
                                 let right_part = div()
@@ -796,13 +788,13 @@ pub fn render_drawer_with_search(
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("btn_close_loose_file_{}", idx)))
-                                            .w(px(16.))
-                                            .h(px(16.))
-                                            .rounded(px(3.))
+                                            .w(ui_rem(16.))
+                                            .h(ui_rem(16.))
+                                            .rounded(ui_rem(3.))
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(12.))
+                                            .text_size(ui_rem(12.))
                                             .text_color(theme.text_muted)
                                             .opacity(0.0)
                                             .group_hover("drawer_loose_file_row", |s| s.opacity(1.0))
@@ -826,13 +818,13 @@ pub fn render_drawer_with_search(
                         if search.undo_available {
                             if let Some(undo) = &search.on_undo {
                                 let undo = undo.clone();
-                                content = content.child(div().id("sidebar_undo").h(px(28.)).px_2().flex().items_center()
-                                    .text_size(px(13.)).text_color(theme.text_primary).cursor_pointer()
+                                content = content.child(div().id("sidebar_undo").h(ui_rem(28.)).px_2().flex().items_center()
+                                    .text_size(ui_rem(13.)).text_color(theme.text_primary).cursor_pointer()
                                     .on_mouse_down(MouseButton::Left, move |_,window,cx| undo(window,cx))
                                     .gap_1p5()
-                                    .child(svg().path("icons/undo.svg").size(px(14.)).text_color(theme.text_muted))
+                                    .child(svg().path("icons/undo.svg").size(ui_rem(14.)).text_color(theme.text_muted))
                                     .child(strings.undo_sidebar_remove)
-                                    .child(div().text_size(px(11.)).text_color(theme.text_muted).child(if cfg!(target_os = "macos") { "⌘⌥Z / Ctrl+Alt+Z" } else { "Ctrl+Alt+Z" })));
+                                    .child(div().text_size(ui_rem(11.)).text_color(theme.text_muted).child(if cfg!(target_os = "macos") { "⌘⌥Z / Ctrl+Alt+Z" } else { "Ctrl+Alt+Z" })));
                             }
                         }
                         content.into_any_element()
@@ -870,13 +862,13 @@ pub fn render_drawer_with_search(
                                     div()
                                         .id(("drawer_heading_item", idx))
                                         .w_full()
-                                        .min_w(px(0.))
-                                        .pl(px(indent + 8.0))
+                                        .min_w(ui_rem(0.))
+                                        .pl(ui_rem(indent + 8.0))
                                         .pr_2()
                                         .py_1()
                                         .rounded_md()
-                                        .text_size(px(13.))
-                                        .line_height(px(20.))
+                                        .text_size(ui_rem(13.))
+                                        .line_height(ui_rem(20.))
                                         .font_weight(font_weight)
                                         .text_color(text_color)
                                         .cursor_pointer()
@@ -891,7 +883,7 @@ pub fn render_drawer_with_search(
                                         .child(
                                             div()
                                                 .w_full()
-                                                .min_w(px(0.))
+                                                .min_w(ui_rem(0.))
                                                 .truncate()
                                                 .child(heading_text),
                                         )
@@ -905,11 +897,11 @@ pub fn render_drawer_with_search(
 
 pub fn render_input(input: &Entity<SearchInput>, title: bool) -> gpui_component::input::Input {
     // Input::h only configures multiline editors; single-line frames need Styled::h.
-    Styled::h(gpui_component::input::Input::new(input), px(24.))
+    Styled::h(gpui_component::input::Input::new(input), ui_rem(24.))
         .appearance(false).bordered(false).focus_bordered(false)
-        .w_full().min_w(px(0.)).px_0().py_0()
-        .line_height(px(if title { 24. } else { 20. }))
-        .text_size(px(if title { 18. } else { 13. }))
+        .w_full().min_w(ui_rem(0.)).px_0().py_0()
+        .line_height(ui_rem(if title { 24. } else { 20. }))
+        .text_size(ui_rem(if title { 18. } else { 13. }))
         .font_family(crate::platform::ui_font())
         .font_weight(if title { FontWeight::BOLD } else { FontWeight::NORMAL })
 }
@@ -919,9 +911,9 @@ fn inline_rename(key: &DocKey, params: &DrawerSearchParams) -> Option<AnyElement
     let input = params.rename_input.as_ref()?;
     Some(div().id("sidebar_rename_box").debug_selector(|| "sidebar_rename_box".into())
         .key_context("InlineRename")
-        .min_w(px(0.)).w_full().h(px(20.))
-        .text_size(px(13.)).font_weight(FontWeight::NORMAL).line_height(px(20.))
-        .child(Styled::h(render_input(input, false), px(20.)))
+        .min_w(ui_rem(0.)).w_full().h(ui_rem(20.))
+        .text_size(ui_rem(13.)).font_weight(FontWeight::NORMAL).line_height(ui_rem(20.))
+        .child(Styled::h(render_input(input, false), ui_rem(20.)))
         .when_some(params.on_cancel_rename.clone(), |el, cancel| {
             el.on_mouse_down_out(move |_, window, cx| cancel(window, cx))
         }).into_any_element())
@@ -1033,21 +1025,21 @@ fn render_file_tree_nodes(
                 .flex()
                 .items_center()
                 .gap_1()
-                .min_w(px(0.)).flex_1()
+                .min_w(ui_rem(0.)).flex_1()
                 .child(
                     div().id(SharedString::from(toggle_selector.clone())).debug_selector(move || toggle_selector.clone())
-                        .size(px(16.)).flex_shrink_0().flex().items_center().justify_center()
+                        .size(ui_rem(16.)).flex_shrink_0().flex().items_center().justify_center()
                         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                             cx.stop_propagation();
                             if let Some(handler) = &icon_handler { handler(&icon_key, event, false, window, cx); }
                             else { on_toggle(root_idx, &p, window, cx); }
                         })
-                        .child(svg().path(folder_icon).size(px(14.)).flex_shrink_0().text_color(theme.text_muted)),
+                        .child(svg().path(folder_icon).size(ui_rem(14.)).flex_shrink_0().text_color(theme.text_muted)),
                 )
                 .child(
                     inline_rename(&key, params).unwrap_or_else(|| div()
                         .id(SharedString::from(name_selector.clone())).debug_selector(move || name_selector.clone())
-                        .min_w(px(0.)).truncate()
+                        .min_w(ui_rem(0.)).truncate()
                         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                             cx.stop_propagation();
                             if let Some(handler) = &name_handler { handler(&DocKey::Path(select_path.clone()), event, true, window, cx); }
@@ -1065,13 +1057,13 @@ fn render_file_tree_nodes(
                 .child(
                     div()
                         .id(SharedString::from(format!("btn_new_file_dir_{}_{}_{}", root_idx, depth, node_idx)))
-                        .w(px(16.))
-                        .h(px(16.))
-                        .rounded(px(3.))
+                        .w(ui_rem(16.))
+                        .h(ui_rem(16.))
+                        .rounded(ui_rem(3.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.))
+                        .text_size(ui_rem(12.))
                         .text_color(theme.text_muted)
                         .opacity(0.0)
                         .group_hover("drawer_dir_row", |s| s.opacity(1.0))
@@ -1097,16 +1089,16 @@ fn render_file_tree_nodes(
                     })
                     .id(SharedString::from(format!("drawer_tree_dir_{}_{}_{}", root_idx, depth, node_idx)))
                     .group("drawer_dir_row")
-                    .ml(px(depth_indent))
-                    .h(px(TREE_DIR_ROW_H))
+                    .ml(ui_rem(depth_indent))
+                    .h(ui_rem(TREE_DIR_ROW_H))
                     .pl_2()
                     .pr_2()
-                    .rounded(px(5.))
+                    .rounded(ui_rem(5.))
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(13.))
+                    .text_size(ui_rem(13.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_primary)
 
@@ -1170,17 +1162,17 @@ fn render_file_tree_nodes(
                 .id(SharedString::from(format!("drawer_tree_file:{}", p.display())))
                 .debug_selector(move || selector.clone())
                 .group("drawer_file_row")
-                .ml(px(depth_indent))
-                .h(px(TREE_FILE_ROW_H))
+                .ml(ui_rem(depth_indent))
+                .h(ui_rem(TREE_FILE_ROW_H))
                 .pl_2()
                 .pr_1p5()
-                .py(px(6.))
-                .rounded(px(5.))
+                .py(ui_rem(6.))
+                .rounded(ui_rem(5.))
                 .cursor_pointer()
                 .flex()
                 .items_center()
                 .justify_between()
-                .text_size(px(13.))
+                .text_size(ui_rem(13.))
                 .font_weight(FontWeight::NORMAL)
                 .tooltip(move |_window, cx| {
                     let t = tooltip_name.clone();
@@ -1212,16 +1204,16 @@ fn render_file_tree_nodes(
                 .flex()
                 .flex_col()
                 .justify_center()
-                .min_w(px(0.)).w(px(0.)).flex_1()
+                .min_w(ui_rem(0.)).w(ui_rem(0.)).flex_1()
                 .child(inline_rename(&target_key, params).unwrap_or_else(|| div()
-                    .w_full().min_w(px(0.)).h(px(20.)).line_height(px(20.)).truncate().text_size(px(13.)).child(file_name).into_any_element()));
+                    .w_full().min_w(ui_rem(0.)).h(ui_rem(20.)).line_height(ui_rem(20.)).truncate().text_size(ui_rem(13.)).child(file_name).into_any_element()));
 
             if let Some(ref mtime_str) = node.mtime {
                 left_part = left_part.child(
                     div()
-                        .min_w(px(0.))
+                        .min_w(ui_rem(0.))
                         .truncate()
-                        .text_size(px(11.)).line_height(px(16.))
+                        .text_size(ui_rem(11.)).line_height(ui_rem(16.))
                         .text_color(theme.text_muted)
                         .child(mtime_str.clone()),
                 );
@@ -1233,13 +1225,13 @@ fn render_file_tree_nodes(
                 right_part = right_part.child(
                     div()
                         .id(SharedString::from(format!("btn_close_file:{}", node.path.display())))
-                        .w(px(16.))
-                        .h(px(16.))
-                        .rounded(px(3.))
+                        .w(ui_rem(16.))
+                        .h(ui_rem(16.))
+                        .rounded(ui_rem(3.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.))
+                        .text_size(ui_rem(12.))
                         .text_color(theme.text_muted)
                         .opacity(0.0)
                         .group_hover("drawer_file_row", |s| s.opacity(1.0))
@@ -1259,9 +1251,9 @@ fn render_file_tree_nodes(
             if params.pinned_paths.contains(&node.path) {
                 right_part = right_part.child(pin_badge(&node.path, params, theme, strings));
             }
-            let file_content = div().flex().flex_1().items_start().gap_1().min_w(px(0.)).overflow_hidden()
-                .child(div().size(px(16.)).flex_shrink_0().mt(px(2.)).flex().items_center().justify_center()
-                    .child(svg().path("icons/file.svg").size(px(14.)).flex_shrink_0().text_color(theme.text_muted)))
+            let file_content = div().flex().flex_1().items_start().gap_1().min_w(ui_rem(0.)).overflow_hidden()
+                .child(div().size(ui_rem(16.)).flex_shrink_0().mt(ui_rem(2.)).flex().items_center().justify_center()
+                    .child(svg().path("icons/file.svg").size(ui_rem(14.)).flex_shrink_0().text_color(theme.text_muted)))
                 .child(left_part);
             out.push(path_context_menu(item.child(file_content).child(right_part), node.path.clone(), params, theme, strings).into_any_element());
         }
@@ -1281,7 +1273,7 @@ impl Render for DrawerTooltipView {
             .bg(rgba(0x18181bf2))
             .border_1()
             .border_color(rgba(0x3f3f4640))
-            .text_size(px(11.))
+            .text_size(ui_rem(11.))
             .text_color(rgb(0xf4f4f5))
             .font_family(crate::platform::ui_font())
             .shadow_md()
@@ -1307,8 +1299,8 @@ where
             let t = text.clone();
             cx.new(|_| DrawerTooltipView { text: t }).into()
         })
-        .w(px(28.))
-        .h(px(28.))
+        .w(ui_rem(28.))
+        .h(ui_rem(28.))
         .rounded_md()
         .cursor_pointer()
         .flex()
@@ -1317,14 +1309,14 @@ where
         .on_mouse_down(MouseButton::Left, handler);
 
     let color = if active { theme.selection_text() } else { theme.text_muted };
-    let icon_el = svg().path(icon_path).size(px(16.)).text_color(color);
+    let icon_el = svg().path(icon_path).size(ui_rem(16.)).text_color(color);
 
     if active {
         // The background is the sliding thumb behind the tab pair (see `SlideThumb`); a
         // lone active button such as an action stays unfilled.
-        base.rounded(px(6.)).child(icon_el)
+        base.rounded(ui_rem(6.)).child(icon_el)
     } else {
-        base.rounded(px(6.))
+        base.rounded(ui_rem(6.))
 
             .child(icon_el)
     }
@@ -1337,9 +1329,9 @@ fn pin_rank(pinned: &[PathBuf], path: &std::path::Path) -> usize {
 
 /// Pinned marker; clicking it unpins without opening the row.
 fn pin_badge(path: &std::path::Path, params: &DrawerSearchParams, theme: &ThemeColors, strings: &'static I18nStrings) -> Stateful<Div> {
-    let icon = svg().path("icons/pin.svg").size(px(12.)).flex_shrink_0().text_color(theme.text_muted);
+    let icon = svg().path("icons/pin.svg").size(ui_rem(12.)).flex_shrink_0().text_color(theme.text_muted);
     let mut badge = div().id(SharedString::from(format!("sidebar_unpin:{}", path.display())))
-        .size(px(16.)).flex().flex_shrink_0().items_center().justify_center().rounded(px(3.))
+        .size(ui_rem(16.)).flex().flex_shrink_0().items_center().justify_center().rounded(ui_rem(3.))
         .child(icon);
     if let Some(callback) = params.on_toggle_pin.clone() {
         let target = path.to_path_buf();
@@ -1360,7 +1352,7 @@ fn path_actions(path: PathBuf, group: &'static str, params: &DrawerSearchParams,
         if let Some(callback) = callback {
             let target = path.clone();
             actions = actions.child(div().id(SharedString::from(format!("sidebar_{suffix}:{}", path.display())))
-                .size(px(16.)).flex().items_center().justify_center().rounded(px(3.)).cursor_pointer().text_size(px(12.))
+                .size(ui_rem(16.)).flex().items_center().justify_center().rounded(ui_rem(3.)).cursor_pointer().text_size(ui_rem(12.))
                 .opacity(0.0).group_hover(group, |s| s.opacity(1.0))
                 .tooltip(move |_,cx| cx.new(|_| DrawerTooltipView { text: title.to_string() }).into())
                 .on_mouse_down(MouseButton::Left,move |_,window,cx| {cx.stop_propagation();callback(&target,window,cx);}).child(label));

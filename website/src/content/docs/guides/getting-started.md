@@ -11,15 +11,17 @@ description: Open files, switch views, render Mermaid diagrams, and change theme
 
 ## Source, Split, Preview
 
-Switch with `Cmd+1` / `Cmd+2` / `Cmd+3` (`Ctrl` on Windows and Linux). In Split mode the editor and the preview scroll together, aligned by block.
+Switch with `Cmd+1` / `Cmd+2` / `Cmd+3` (`Ctrl` on Windows and Linux). In Split mode the editor and the preview scroll together, aligned by block. Both the active view mode and sidebar folder expansion states are restored across restarts.
+
+GFM and standard HTML `<table>` blocks (including `<thead>`, `<tbody>`, `<tfoot>`, `colspan`, and `rowspan`) render natively in the preview.
 
 Auto-save runs when the editor is idle or the window loses focus, for files that already have a path. A new draft asks for a location on the first manual save.
 
 ## Mermaid diagrams
 
-Write a fenced `mermaid` code block. ZMark renders it locally to SVG. Click a diagram or a local image to zoom and pan in the lightbox.
+Write a fenced `mermaid` code block (flowcharts or sequence diagrams, including `%%{init}%%` theme variables and `rect` blocks). ZMark renders it locally to SVG. Click a diagram or a local image to zoom and pan in the lightbox.
 
-By default diagrams use Mermaid's own colors. Turn off **Use default Mermaid colors** in **Settings → Appearance** to match diagrams to your palette.
+By default diagrams use Mermaid's own colors (and respect `%%{init}%%` directives). Turn off **Use default Mermaid colors** in **Settings → Appearance** to match diagrams to your palette.
 
 ## Images
 
@@ -27,7 +29,7 @@ Local PNG, JPEG, GIF, WebP, and SVG files display relative to the document or by
 
 ## Themes and fonts
 
-**Settings → Appearance** has Light, Dark, and System modes, 7 palettes, a custom theme editor, separate body and code fonts, font size, reading width, and interface zoom (80% to 150%).
+**Settings → Appearance** has Light, Dark, and System modes, 8 palettes, a custom theme editor, separate body and code fonts, font size, reading width, and interface zoom (80% to 150%).
 
 ## Export
 

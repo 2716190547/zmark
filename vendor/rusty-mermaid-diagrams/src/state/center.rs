@@ -91,6 +91,7 @@ pub(super) fn fix_region_order_for_state(
             && desc_set.contains(&dst)
             && let Some(e) = graph.edge_mut(eid)
         {
+            e.x = 2.0 * cx - e.x;
             for pt in &mut e.points {
                 pt.x = 2.0 * cx - pt.x;
             }
@@ -218,6 +219,7 @@ pub(super) fn center_content_for_state(
                 && desc_set.contains(&dst)
                 && let Some(e) = graph.edge_mut(eid)
             {
+                e.x += dx;
                 for pt in &mut e.points {
                     pt.x += dx;
                 }
@@ -318,6 +320,7 @@ pub(super) fn center_bullseyes_in_scope(
             }
             for eid in graph.out_edges(start_nid).collect::<Vec<_>>() {
                 if let Some(e) = graph.edge_mut(eid) {
+                    e.x = target_x;
                     for pt in &mut e.points {
                         pt.x = target_x;
                     }
@@ -342,6 +345,7 @@ pub(super) fn center_bullseyes_in_scope(
             }
             for eid in graph.in_edges(end_nid).collect::<Vec<_>>() {
                 if let Some(e) = graph.edge_mut(eid) {
+                    e.x = source_x;
                     for pt in &mut e.points {
                         pt.x = source_x;
                     }
@@ -457,6 +461,7 @@ pub(super) fn center_external_in_scope(
                 .collect::<Vec<_>>()
             {
                 if let Some(e) = graph.edge_mut(eid) {
+                    e.x += dx;
                     for pt in &mut e.points {
                         pt.x += dx;
                     }
@@ -490,6 +495,7 @@ pub(super) fn center_external_in_scope(
                 .collect::<Vec<_>>()
             {
                 if let Some(e) = graph.edge_mut(eid) {
+                    e.x += dx;
                     for pt in &mut e.points {
                         pt.x += dx;
                     }

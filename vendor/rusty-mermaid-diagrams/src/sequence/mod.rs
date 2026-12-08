@@ -25,6 +25,7 @@ pub fn to_scene(seq_layout: &SequenceLayout, theme: &Theme) -> Scene {
 
 fn render_layout(l: &SequenceLayout, scene: &mut Scene, theme: &Theme) {
     // Z-order: back → front
+    render_rects(l, scene);
     render_fragments(l, scene, theme);
     render_lifelines(l, scene, theme);
     render_activations(l, scene, theme);
@@ -34,6 +35,34 @@ fn render_layout(l: &SequenceLayout, scene: &mut Scene, theme: &Theme) {
     render_actors(&l.bottom_actors, scene, theme);
     if let Some(title) = &l.title {
         render_title(title, l, scene, theme);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rect background highlights
+// ---------------------------------------------------------------------------
+
+fn render_rects(l: &SequenceLayout, scene: &mut Scene) {
+    for rect in &l.rects {
+        let cx = rect.x + rect.width / 2.0;
+        let cy = rect.y + rect.height / 2.0;
+        let (fill, opacity) = if rect.color.a < 255 {
+            let opaque = rusty_mermaid_core::Color::rgb(rect.color.r, rect.color.g, rect.color.b);
+            let alpha = (f64::from(rect.color.a) / 255.0 * 1000.0).round() / 1000.0;
+            (Some(opaque), Some(alpha))
+        } else {
+            (Some(rect.color), None)
+        };
+        scene.push(Primitive::Rect {
+            bbox: BBox::new(cx, cy, rect.width, rect.height),
+            rx: 2.0,
+            ry: 2.0,
+            style: Style {
+                fill,
+                opacity,
+                ..Default::default()
+            },
+        });
     }
 }
 
@@ -268,9 +297,9 @@ fn render_self_message(msg: &MessageLayout, scene: &mut Scene, theme: &Theme) {
 
     if let Some(label) = &msg.label {
         scene.push(Primitive::Text {
-            position: Point::new(x + w + 1.0, msg.y + h / 2.0),
+            position: Point::new(x + w / 2.0, msg.y - 12.0),
             content: label.clone(),
-            anchor: TextAnchor::Start,
+            anchor: TextAnchor::Middle,
             style: TextStyle {
                 font_size: theme.font_size_label,
                 fill: Some(theme.edge_label_text),
@@ -330,8 +359,8 @@ fn render_notes(l: &SequenceLayout, scene: &mut Scene, theme: &Theme) {
         let cy = note.y + note.height / 2.0;
         scene.push(Primitive::Rect {
             bbox: BBox::new(cx, cy, note.width, note.height),
-            rx: 0.0,
-            ry: 0.0,
+            rx: 2.0,
+            ry: 2.0,
             style: Style {
                 fill: Some(theme.note_fill),
                 stroke: Some(theme.note_stroke),
@@ -369,8 +398,8 @@ fn render_actor_box(actor: &ActorLayout, scene: &mut Scene, theme: &Theme) {
     let cy = actor.y + actor.height / 2.0;
     scene.push(Primitive::Rect {
         bbox: BBox::new(actor.x, cy, actor.width, actor.height),
-        rx: 5.0,
-        ry: 5.0,
+        rx: 3.0,
+        ry: 3.0,
         style: Style {
             fill: Some(theme.node_fill),
             stroke: Some(theme.node_stroke),
@@ -383,6 +412,7 @@ fn render_actor_box(actor: &ActorLayout, scene: &mut Scene, theme: &Theme) {
         content: actor.label.clone(),
         anchor: TextAnchor::Middle,
         style: TextStyle {
+            font_size: theme.font_size_node,
             font_weight: FontWeight::Bold,
             fill: Some(theme.node_text),
             ..Default::default()
@@ -433,6 +463,7 @@ fn render_actor_stick(actor: &ActorLayout, scene: &mut Scene, theme: &Theme) {
         content: actor.label.clone(),
         anchor: TextAnchor::Middle,
         style: TextStyle {
+            font_size: theme.font_size_node,
             font_weight: FontWeight::Bold,
             fill: Some(theme.node_text),
             ..Default::default()

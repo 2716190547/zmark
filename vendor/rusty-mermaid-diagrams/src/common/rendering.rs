@@ -36,8 +36,8 @@ pub fn edge_label_style(theme: &Theme) -> TextStyle {
 pub fn edge_label_bg_style(theme: &Theme) -> Style {
     Style {
         fill: Some(theme.edge_label_bg),
-        stroke: Some(theme.edge_label_bg),
-        stroke_width: Some(0.5),
+        stroke: Some(Color { a: 77, ..theme.edge_label_text }),
+        stroke_width: Some(1.0),
         ..Default::default()
     }
 }
@@ -117,6 +117,15 @@ pub fn resolve_entity_styles<'a>(
     class_defs: &[super::styling::ClassDef],
     style_stmts: &[super::styling::StyleStmt],
 ) -> std::collections::BTreeMap<&'a str, Style> {
+    resolve_entity_styles_with(entities, class_defs, style_stmts, apply_style_properties)
+}
+
+pub(crate) fn resolve_entity_styles_with<'a, S: Default>(
+    entities: impl Iterator<Item = (&'a str, &'a [String])>,
+    class_defs: &[super::styling::ClassDef],
+    style_stmts: &[super::styling::StyleStmt],
+    apply: impl Fn(&mut S, &[StyleProperty]),
+) -> std::collections::BTreeMap<&'a str, S> {
     let class_map: std::collections::BTreeMap<&str, &[StyleProperty]> = class_defs
         .iter()
         .map(|cd| (cd.name.as_str(), cd.styles.as_slice()))
@@ -125,22 +134,22 @@ pub fn resolve_entity_styles<'a>(
     let mut result = std::collections::BTreeMap::new();
 
     for (id, classes) in entities {
-        let mut style = Style::default();
+        let mut style = S::default();
         let mut has_custom = false;
 
         if let Some(props) = class_map.get("default") {
-            apply_style_properties(&mut style, props);
+            apply(&mut style, props);
             has_custom = true;
         }
         for class_name in classes {
             if let Some(props) = class_map.get(class_name.as_str()) {
-                apply_style_properties(&mut style, props);
+                apply(&mut style, props);
                 has_custom = true;
             }
         }
         for stmt in style_stmts {
             if stmt.ids.iter().any(|sid| sid == id) {
-                apply_style_properties(&mut style, &stmt.styles);
+                apply(&mut style, &stmt.styles);
                 has_custom = true;
             }
         }
@@ -153,6 +162,19 @@ pub fn resolve_entity_styles<'a>(
     result
 }
 
+pub(crate) const EDGE_LABEL_PAD: f64 = 4.0;
+
+/// State and flow layouts already reserve the padded caption bounds.
+pub(crate) fn render_inline_edge_label(scene: &mut Scene, bbox: BBox, label: &str, theme: &Theme) {
+    scene.push(Primitive::Rect {
+        bbox,
+        rx: 2.0,
+        ry: 2.0,
+        style: Style { fill: Some(theme.edge_label_bg), ..Default::default() },
+    });
+    render_edge_label(scene, Point::new(bbox.x, bbox.y), label, None, theme);
+}
+
 /// Render a background rect behind an edge label for readability.
 pub fn render_edge_label_bg(
     scene: &mut Scene,
@@ -160,7 +182,6 @@ pub fn render_edge_label_bg(
     label_size: (f64, f64),
     theme: &Theme,
 ) {
-    const EDGE_LABEL_PAD: f64 = 4.0;
     const EDGE_LABEL_RX: f64 = 2.0;
     scene.push(Primitive::Rect {
         bbox: BBox::new(

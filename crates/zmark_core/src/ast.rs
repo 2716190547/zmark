@@ -81,6 +81,66 @@ impl InlineGroup {
         }
         out
     }
+
+    /// Returns `(char_range, url)` for every link in this group using `plain_text()` character offsets.
+    pub fn link_char_ranges(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        let mut out = Vec::new();
+        let mut cursor = 0usize;
+        for item in &self.0 {
+            let len = match item {
+                InlineItem::Text(s) => {
+                    for (byte_range, url) in bare_url_ranges(s) {
+                        let start_c = cursor + s[..byte_range.start].chars().count();
+                        let end_c = start_c + url.chars().count();
+                        out.push((start_c..end_c, url.to_string()));
+                    }
+                    s.chars().count()
+                }
+                InlineItem::Bold(s)
+                | InlineItem::Italic(s)
+                | InlineItem::Strikethrough(s)
+                | InlineItem::Code(s) => s.chars().count(),
+                InlineItem::Link { text, url, .. } => {
+                    let len = text.chars().count();
+                    if len > 0 && !url.is_empty() {
+                        out.push((cursor..cursor + len, url.clone()));
+                    }
+                    len
+                }
+                InlineItem::Image { alt, .. } => alt.chars().count(),
+                InlineItem::LineBreak => 1,
+            };
+            cursor += len;
+        }
+        out
+    }
+}
+
+/// Returns `(byte_range, url)` for every bare `http://` or `https://` URL in `text`.
+pub fn bare_url_ranges(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut out = Vec::new();
+    let mut search = 0usize;
+    while search < text.len() {
+        let next_https = text[search..].find("https://").map(|r| (r, "https://".len()));
+        let next_http = text[search..].find("http://").map(|r| (r, "http://".len()));
+        let Some((rel, prefix_len)) = (match (next_https, next_http) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }) else {
+            break;
+        };
+        let start = search + rel;
+        let end = text[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '>' | '"' | '\''))
+            .map(|r| start + r)
+            .unwrap_or(text.len());
+        if end - start > prefix_len {
+            out.push((start..end, &text[start..end]));
+        }
+        search = end.max(start + prefix_len);
+    }
+    out
 }
 
 /// A parsed heading outline item for table of contents navigation.
@@ -641,6 +701,13 @@ fn parse_html_break_count(raw: &str) -> Option<u8> {
     (count > 0).then_some(count.min(4))
 }
 
+fn parse_html_block(raw: &str, end_offset: usize) -> Option<(BlockElement, usize)> {
+    if let Some(lines) = parse_html_break_count(raw) {
+        return Some((BlockElement::Spacer { lines }, end_offset));
+    }
+    crate::html_table::parse_html_table(raw).map(|table| (table, end_offset))
+}
+
 fn parse_single_block<'a, I>(
     ev: Event<'a>,
     range: std::ops::Range<usize>,
@@ -683,7 +750,7 @@ where
                         iter.next();
                         break;
                     }
-                    Event::Html(t) | Event::Text(t) => {
+                    Event::Html(t) | Event::Text(t) | Event::InlineHtml(t) => {
                         raw.push_str(t);
                         end_offset = sub_range.end;
                         iter.next();
@@ -694,11 +761,66 @@ where
                     }
                 }
             }
-            parse_html_break_count(&raw).map(|lines| (BlockElement::Spacer { lines }, end_offset))
+            let mut tracker = crate::html_table::HtmlTableDepthTracker::new();
+            tracker.feed(&raw);
+            if tracker.depth() > 0
+                && source
+                    .get(end_offset..)
+                    .is_some_and(crate::html_table::has_closing_table_tag)
+            {
+                let mut event_depth: usize = 0;
+                while tracker.depth() > 0 || event_depth > 0 {
+                    let Some((peek_ev, _)) = iter.peek() else {
+                        break;
+                    };
+                    if event_depth == 0
+                        && matches!(peek_ev, Event::End(_) | Event::Start(Tag::CodeBlock(_)))
+                    {
+                        break;
+                    }
+                    let (next_ev, next_range) = iter.next().unwrap();
+                    end_offset = next_range.end;
+                    match next_ev {
+                        Event::Start(_) => event_depth += 1,
+                        Event::End(_) => event_depth = event_depth.saturating_sub(1),
+                        Event::Html(t) => {
+                            if !raw.ends_with('\n') {
+                                raw.push('\n');
+                            }
+                            raw.push_str(&t);
+                            tracker.feed(&t);
+                        }
+                        Event::InlineHtml(t) => {
+                            raw.push_str(&t);
+                            tracker.feed(&t);
+                        }
+                        Event::Text(t) => {
+                            if event_depth == 0 && !raw.ends_with('\n') {
+                                raw.push('\n');
+                            }
+                            raw.push_str(&t);
+                        }
+                        Event::Code(t) => {
+                            raw.push_str("<code>");
+                            for ch in t.chars() {
+                                match ch {
+                                    '&' => raw.push_str("&amp;"),
+                                    '<' => raw.push_str("&lt;"),
+                                    '>' => raw.push_str("&gt;"),
+                                    _ => raw.push(ch),
+                                }
+                            }
+                            raw.push_str("</code>");
+                        }
+                        Event::SoftBreak => raw.push('\n'),
+                        Event::HardBreak => raw.push_str("<br/>"),
+                        _ => {}
+                    }
+                }
+            }
+            parse_html_block(&raw, end_offset)
         }
-        Event::Html(t) => {
-            parse_html_break_count(&t).map(|lines| (BlockElement::Spacer { lines }, range.end))
-        }
+        Event::Html(t) => parse_html_block(&t, range.end),
         Event::Start(Tag::CodeBlock(kind)) => {
             let is_indented = matches!(kind, CodeBlockKind::Indented);
             let raw_info = match kind {

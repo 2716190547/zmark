@@ -1,3 +1,5 @@
+use rusty_mermaid_core::Color;
+
 /// A parsed sequence diagram.
 #[derive(Debug, Clone)]
 pub struct SequenceDiagram {
@@ -30,6 +32,14 @@ pub enum SequenceItem {
     Note(Note),
     Activation(Activation),
     Fragment(Fragment),
+    Rect(RectBlock),
+}
+
+/// A colored background highlight block (`rect <color> ... end`).
+#[derive(Debug, Clone)]
+pub struct RectBlock {
+    pub color: Color,
+    pub items: Vec<SequenceItem>,
 }
 
 /// A message arrow between two participants.

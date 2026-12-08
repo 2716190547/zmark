@@ -5,19 +5,24 @@ use rusty_mermaid_core::{TextMeasure, TextStyle};
 use crate::sequence::ir::*;
 
 // Layout constants (swimlanes-inspired).
-pub(super) const ACTOR_MARGIN: f64 = 60.0;
+pub(super) const ACTOR_MARGIN: f64 = 48.0;
 pub(super) const MESSAGE_MARGIN: f64 = 40.0;
-pub(super) const ACTOR_PADDING_X: f64 = 16.0;
-pub(super) const ACTOR_PADDING_Y: f64 = 10.0;
+pub(super) const ACTOR_PADDING_X: f64 = 20.0;
+pub(super) const ACTOR_PADDING_Y: f64 = 12.0;
 pub(super) const NOTE_PADDING: f64 = 10.0;
 pub(super) const NOTE_MARGIN: f64 = 10.0;
+pub(super) const NOTE_TOP_MARGIN: f64 = 20.0;
 pub(super) const ACTIVATION_WIDTH: f64 = 10.0;
 pub(super) const FRAGMENT_PADDING: f64 = 12.0;
+pub(super) const RECT_TOP_MARGIN: f64 = 12.0;
+pub(super) const RECT_PADDING_X: f64 = 16.0;
+pub(super) const RECT_PADDING_TOP: f64 = 12.0;
+pub(super) const RECT_PADDING_BOTTOM: f64 = 16.0;
 pub(super) const SELF_MSG_WIDTH: f64 = 40.0;
 pub(super) const SELF_MSG_HEIGHT: f64 = 30.0;
 pub(super) const DIAGRAM_MARGIN: f64 = 20.0;
 const ACTOR_BOTTOM_MARGIN: f64 = 20.0;
-const MIN_ACTOR_WIDTH: f64 = 50.0;
+const MIN_ACTOR_WIDTH: f64 = 88.0;
 pub(super) const NOTE_MAX_WIDTH: f64 = 200.0;
 pub(super) const FRAGMENT_LABEL_HEIGHT: f64 = 24.0;
 
@@ -100,6 +105,16 @@ pub struct FragmentSectionLayout {
     pub label: Option<String>,
 }
 
+/// A positioned `rect <color> ... end` background highlight block.
+#[derive(Debug, Clone)]
+pub struct RectLayout {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub color: rusty_mermaid_core::Color,
+}
+
 /// Complete positioned layout for a sequence diagram.
 #[derive(Debug, Clone)]
 pub struct SequenceLayout {
@@ -114,6 +129,7 @@ pub struct SequenceLayout {
     pub activations: Vec<ActivationLayout>,
     pub notes: Vec<NoteLayout>,
     pub fragments: Vec<FragmentLayout>,
+    pub rects: Vec<RectLayout>,
 }
 
 /// Mutable state accumulated during the top-down layout pass.
@@ -125,12 +141,15 @@ struct LayoutPass<'a, T: TextMeasure> {
     messages: Vec<MessageLayout>,
     notes: Vec<NoteLayout>,
     fragments: Vec<FragmentLayout>,
+    rects: Vec<RectLayout>,
     activation_stack: BTreeMap<String, Vec<f64>>,
     activations: Vec<ActivationLayout>,
     /// Tracks the rightmost edge of any self-message label for bounds expansion.
     max_self_label_right: f64,
     /// Autonumber counter: (current_value, step). None if autonumber is off.
     msg_counter: Option<(u32, u32)>,
+    /// Avoid stacking `NOTE_TOP_MARGIN` right after `RECT_PADDING_TOP`.
+    suppress_note_top_margin: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -160,7 +179,7 @@ pub fn layout(diagram: &SequenceDiagram, text: &impl TextMeasure) -> SequenceLay
         actor_top_y,
     );
 
-    let (cursor_y, mut messages, mut activations, mut notes, mut fragments, max_self_label_right) =
+    let (cursor_y, mut messages, mut activations, mut notes, mut fragments, mut rects, max_self_label_right) =
         run_layout_pass(
             &actors,
             diagram,
@@ -177,6 +196,7 @@ pub fn layout(diagram: &SequenceDiagram, text: &impl TextMeasure) -> SequenceLay
         &mut activations,
         &mut notes,
         &mut fragments,
+        &mut rects,
         max_self_label_right,
     );
 
@@ -197,6 +217,7 @@ pub fn layout(diagram: &SequenceDiagram, text: &impl TextMeasure) -> SequenceLay
         activations,
         notes,
         fragments,
+        rects,
     }
 }
 
@@ -268,6 +289,7 @@ fn run_layout_pass(
     Vec<ActivationLayout>,
     Vec<NoteLayout>,
     Vec<FragmentLayout>,
+    Vec<RectLayout>,
     f64,
 ) {
     let mut pass = LayoutPass {
@@ -278,10 +300,12 @@ fn run_layout_pass(
         messages: Vec::new(),
         notes: Vec::new(),
         fragments: Vec::new(),
+        rects: Vec::new(),
         activation_stack: BTreeMap::new(),
         activations: Vec::new(),
         max_self_label_right: 0.0,
         msg_counter: diagram.autonumber.map(|a| (a.start, a.step)),
+        suppress_note_top_margin: false,
     };
     pass.layout_items(&diagram.items);
     pass.close_remaining_activations();
@@ -293,10 +317,12 @@ fn run_layout_pass(
         pass.activations,
         pass.notes,
         pass.fragments,
+        pass.rects,
         pass.max_self_label_right,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_bounds_shift(
     n: usize,
     actors: &mut [ActorLayout],
@@ -304,6 +330,7 @@ fn apply_bounds_shift(
     activations: &mut [ActivationLayout],
     notes: &mut [NoteLayout],
     fragments: &mut [FragmentLayout],
+    rects: &mut [RectLayout],
     max_self_label_right: f64,
 ) -> f64 {
     let actor_right = if n > 0 {
@@ -316,6 +343,14 @@ fn apply_bounds_shift(
     for note in notes.iter() {
         min_x = min_x.min(note.x);
         max_right = max_right.max(note.x + note.width);
+    }
+    for frag in fragments.iter() {
+        min_x = min_x.min(frag.x);
+        max_right = max_right.max(frag.x + frag.width);
+    }
+    for rect in rects.iter() {
+        min_x = min_x.min(rect.x);
+        max_right = max_right.max(rect.x + rect.width);
     }
     max_right = max_right.max(max_self_label_right);
     let shift = if min_x < 0.0 { -min_x } else { 0.0 };
@@ -335,6 +370,9 @@ fn apply_bounds_shift(
         }
         for frag in fragments.iter_mut() {
             frag.x += shift;
+        }
+        for rect in rects.iter_mut() {
+            rect.x += shift;
         }
         max_right += shift;
     }
@@ -442,10 +480,50 @@ fn widen_gaps_for_labels(
                     }
                 }
             }
+            SequenceItem::Message(msg) if msg.from == msg.to => {
+                if let Some(fi) = actor_idx(&msg.from, participants)
+                    && fi + 1 < participants.len()
+                {
+                    let lw = msg
+                        .label
+                        .as_deref()
+                        .map_or(0.0, |label| text.measure(label, style).width);
+                    let needed = (SELF_MSG_WIDTH + 20.0)
+                        .max(SELF_MSG_WIDTH / 2.0 + lw / 2.0 + 16.0);
+                    gaps[fi] = gaps[fi].max(needed);
+                }
+            }
+            SequenceItem::Note(note) => {
+                if let NotePosition::Over(ids) = &note.position
+                    && ids.len() >= 2
+                {
+                    let mut lo = usize::MAX;
+                    let mut hi = 0usize;
+                    let mut count = 0usize;
+                    for id in ids {
+                        if let Some(idx) = actor_idx(id, participants) {
+                            lo = lo.min(idx);
+                            hi = hi.max(idx);
+                            count += 1;
+                        }
+                    }
+                    if count >= 2 && lo < hi {
+                        let lw = text.measure(&note.text, style).width + 2.0 * NOTE_PADDING;
+                        let span = hi - lo;
+                        let per_gap = (lw - MIN_ACTOR_WIDTH).max(0.0) / span as f64;
+                        for g in &mut gaps[lo..hi] {
+                            *g = g.max(per_gap);
+                        }
+                    }
+                }
+            }
             SequenceItem::Fragment(frag) => {
                 for section in &frag.sections {
                     widen_gaps_for_labels(&section.items, participants, gaps, text, style);
                 }
+            }
+            SequenceItem::Rect(rect) => {
+                widen_gaps_for_labels(&rect.items, participants, gaps, text, style);
             }
             _ => {}
         }
@@ -476,11 +554,13 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
                 SequenceItem::Note(note) => self.layout_note(note),
                 SequenceItem::Activation(act) => self.layout_activation(act),
                 SequenceItem::Fragment(frag) => self.layout_fragment(frag),
+                SequenceItem::Rect(rect) => self.layout_rect(rect),
             }
         }
     }
 
     fn layout_message(&mut self, msg: &Message) {
+        self.suppress_note_top_margin = false;
         self.cursor_y += MESSAGE_MARGIN;
         let mut from_x = actor_center_x(&msg.from, self.actors);
         let mut to_x = actor_center_x(&msg.to, self.actors);
@@ -535,9 +615,11 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
 
         if is_self {
             self.cursor_y += SELF_MSG_HEIGHT;
+            let loop_right = from_x + SELF_MSG_WIDTH + 6.0;
+            self.max_self_label_right = self.max_self_label_right.max(loop_right);
             if let Some(label) = &msg.label {
                 let lw = self.text.measure(label, &self.style).width;
-                let right = from_x + SELF_MSG_WIDTH + 1.0 + lw;
+                let right = from_x + SELF_MSG_WIDTH / 2.0 + lw / 2.0 + 6.0;
                 self.max_self_label_right = self.max_self_label_right.max(right);
             }
         }
@@ -554,21 +636,25 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
     }
 
     fn layout_note(&mut self, note: &Note) {
-        self.cursor_y += MESSAGE_MARGIN;
+        if self.suppress_note_top_margin {
+            self.suppress_note_top_margin = false;
+        } else {
+            self.cursor_y += NOTE_TOP_MARGIN;
+        }
         let ts = self.text.measure(&note.text, &self.style);
-        let note_w = ts.width + 2.0 * NOTE_PADDING;
+        let text_w = ts.width + 2.0 * NOTE_PADDING;
         let note_h = ts.height + 2.0 * NOTE_PADDING;
 
-        let note_x = match &note.position {
+        let (note_x, note_w) = match &note.position {
             NotePosition::LeftOf(id) => {
                 let ax = actor_center_x(id, self.actors);
-                ax - note_w - NOTE_MARGIN
+                (ax - text_w - NOTE_MARGIN, text_w)
             }
             NotePosition::RightOf(id) => {
                 let ax = actor_center_x(id, self.actors);
-                ax + NOTE_MARGIN
+                (ax + NOTE_MARGIN, text_w)
             }
-            NotePosition::Over(ids) => self.note_over_x(ids, note_w),
+            NotePosition::Over(ids) => self.note_over_rect(ids, text_w),
         };
 
         self.notes.push(NoteLayout {
@@ -581,19 +667,26 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
         self.cursor_y += note_h;
     }
 
-    fn note_over_x(&self, ids: &[String], note_w: f64) -> f64 {
-        if ids.len() == 1 {
-            let ax = actor_center_x(&ids[0], self.actors);
-            return ax - note_w / 2.0;
-        }
-        let xs: Vec<f64> = ids
+    fn note_over_rect(&self, ids: &[String], text_w: f64) -> (f64, f64) {
+        let matched: Vec<&ActorLayout> = ids
             .iter()
-            .map(|id| actor_center_x(id, self.actors))
+            .filter_map(|id| self.actors.iter().find(|a| a.id == *id))
             .collect();
-        let min_x = xs.iter().copied().fold(f64::INFINITY, f64::min);
-        let max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let span_center = (min_x + max_x) / 2.0;
-        span_center - note_w / 2.0
+        if matched.is_empty() {
+            let w = text_w.max(MIN_ACTOR_WIDTH);
+            return (-w / 2.0, w);
+        }
+        let min_left = matched
+            .iter()
+            .map(|a| a.x - a.width / 2.0)
+            .fold(f64::INFINITY, f64::min);
+        let max_right = matched
+            .iter()
+            .map(|a| a.x + a.width / 2.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let span_center = (min_left + max_right) / 2.0;
+        let note_w = (max_right - min_left).max(text_w);
+        (span_center - note_w / 2.0, note_w)
     }
 
     fn layout_activation(&mut self, act: &Activation) {
@@ -607,7 +700,49 @@ impl<'a, T: TextMeasure> LayoutPass<'a, T> {
         }
     }
 
+    fn layout_rect(&mut self, rect: &RectBlock) {
+        self.cursor_y += RECT_TOP_MARGIN;
+        let rect_start_y = self.cursor_y;
+        self.cursor_y += RECT_PADDING_TOP;
+
+        // Reserve slot so outer rect paints behind nested inner rects.
+        let slot = self.rects.len();
+        let notes_before = self.notes.len();
+        self.suppress_note_top_margin = true;
+        self.layout_items(&rect.items);
+        self.suppress_note_top_margin = false;
+        self.cursor_y += RECT_PADDING_BOTTOM;
+
+        let mut left = self
+            .actors
+            .first()
+            .map(|a| a.x - a.width / 2.0 - RECT_PADDING_X)
+            .unwrap_or(DIAGRAM_MARGIN);
+        let mut right = self
+            .actors
+            .last()
+            .map(|a| a.x + a.width / 2.0 + RECT_PADDING_X)
+            .unwrap_or(DIAGRAM_MARGIN);
+
+        for note in &self.notes[notes_before..] {
+            left = left.min(note.x - RECT_PADDING_X / 2.0);
+            right = right.max(note.x + note.width + RECT_PADDING_X / 2.0);
+        }
+
+        self.rects.insert(
+            slot,
+            RectLayout {
+                x: left,
+                y: rect_start_y,
+                width: (right - left).max(0.0),
+                height: self.cursor_y - rect_start_y,
+                color: rect.color,
+            },
+        );
+    }
+
     fn layout_fragment(&mut self, frag: &Fragment) {
+        self.suppress_note_top_margin = false;
         self.cursor_y += MESSAGE_MARGIN / 2.0;
         let frag_start_y = self.cursor_y;
         self.cursor_y += FRAGMENT_LABEL_HEIGHT;

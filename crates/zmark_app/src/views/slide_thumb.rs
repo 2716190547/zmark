@@ -148,7 +148,13 @@ impl Element for SlideThumb {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let child = self.child.take()?;
-        let (target, slot) = Self::slot(self.layout, self.inset, self.gap, self.index, bounds.size);
+        let scale = f32::from(crate::views::ui_px(1., window));
+        let layout = match self.layout {
+            SlotLayout::Equal { .. } => self.layout,
+            SlotLayout::Row { width } => SlotLayout::Row { width: width * scale },
+            SlotLayout::Column { height } => SlotLayout::Column { height: height * scale },
+        };
+        let (target, slot) = Self::slot(layout, self.inset * scale, self.gap * scale, self.index, bounds.size);
         let reduce_motion = cx.reduce_motion();
         let now = Instant::now();
         let index = self.index;

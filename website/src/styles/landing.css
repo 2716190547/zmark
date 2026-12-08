@@ -288,6 +288,27 @@ a {
 	text-underline-offset: 0.2em;
 }
 
+.zm-hero-meta a.zm-hero-ver-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 0.12rem 0.52rem;
+	border-radius: 999px;
+	border: 1px solid var(--zm-border);
+	background: var(--zm-accent-soft);
+	color: var(--zm-accent-text);
+	font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+	font-size: 0.75rem;
+	font-weight: 600;
+	text-decoration: none;
+	line-height: 1.4;
+	transition: border-color 0.14s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zm-hero-meta a.zm-hero-ver-pill:hover {
+	border-color: var(--zm-accent);
+	transform: translateY(-1px);
+}
+
 /* Editorial Feature Bands */
 .zm-bands {
 	border-top: 1px solid var(--zm-border);

@@ -2,66 +2,86 @@ use zmark_app::state::format_mtime;
 use zmark_app::views::preview::should_wrap_code_block;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Phase G P1 & P2: Unit tests for should_wrap_code_block pure function per ADR 0036 §3
+/// Unit tests for `should_wrap_code_block` pure function (soft-wrap by default,
+/// preserving horizontal scroll for explicit diagram tags or fixed-layout ASCII/Unicode diagrams).
 #[test]
 fn test_should_wrap_code_block_rules_and_case_trim_insensitivity() {
-    // 1. None, empty string, or whitespace-only code blocks must retain horizontal scroll (return false)
+    let plain_prose = "1、说说项目的整体流程\n\t5、主体识别    切分完成的chunk我们可以根据部分chunk让大模型帮我们识别主体名称并且保存到milvus，为了后期的检索";
+
+    // 1. Untagged and plain-text blocks with normal prose / indented notes must soft-wrap (return true)
     assert!(
-        !should_wrap_code_block(None),
-        "None (no language specified) must NOT wrap (preserve horizontal scroll for ASCII trees)"
+        should_wrap_code_block(None, plain_prose),
+        "None (no language specified) with prose must soft-wrap"
     );
     assert!(
-        !should_wrap_code_block(Some("")),
-        "Empty string language must NOT wrap"
+        should_wrap_code_block(Some(""), plain_prose),
+        "Empty string language with prose must soft-wrap"
     );
     assert!(
-        !should_wrap_code_block(Some("   ")),
-        "Whitespace-only language must NOT wrap"
+        should_wrap_code_block(Some("   "), plain_prose),
+        "Whitespace-only language with prose must soft-wrap"
+    );
+    for lang in [
+        "text",
+        "TEXT",
+        "Text",
+        "  text  ",
+        "  TEXT  ",
+        "txt",
+        "plain",
+        "plaintext",
+    ] {
+        assert!(
+            should_wrap_code_block(Some(lang), plain_prose),
+            "'{lang}' language with prose must soft-wrap"
+        );
+    }
+
+    // 2. Untagged and 'text' blocks containing fixed-layout trees/boxes/tables must retain horizontal scroll (return false)
+    let unicode_tree = "src/\n├── main.rs\n│   └── lib.rs\n└── utils.rs";
+    let unicode_box = "┌─────┐\n│ App │\n└─────┘";
+    let ascii_tree = "root/\n|-- src/\n|   `-- main.rs\n+-- Cargo.toml";
+    let ascii_box = "+---+---+\n| a | b |\n+---+---+";
+    for diagram in [unicode_tree, unicode_box, ascii_tree, ascii_box] {
+        assert!(
+            !should_wrap_code_block(None, diagram),
+            "Untagged fixed-layout diagram must NOT wrap:\n{diagram}"
+        );
+        assert!(
+            !should_wrap_code_block(Some("text"), diagram),
+            "'text' fixed-layout diagram must NOT wrap:\n{diagram}"
+        );
+    }
+
+    // 3. Plain prose with horizontal dividers or a single inline pipe must still soft-wrap (return true)
+    assert!(
+        should_wrap_code_block(None, "标题\n─────\n正文"),
+        "Prose with horizontal box-drawing divider must soft-wrap"
+    );
+    assert!(
+        should_wrap_code_block(Some("text"), "命令 a | b 很长一段说明"),
+        "Prose with a single inline pipe must soft-wrap"
     );
 
-    // 2. Text language (case and whitespace-insensitive) must retain horizontal scroll (return false)
-    assert!(
-        !should_wrap_code_block(Some("text")),
-        "'text' language must NOT wrap (preserve horizontal scroll for ASCII trees)"
-    );
-    assert!(
-        !should_wrap_code_block(Some("TEXT")),
-        "'TEXT' (uppercase) language must NOT wrap"
-    );
-    assert!(
-        !should_wrap_code_block(Some("Text")),
-        "'Text' (titlecase) language must NOT wrap"
-    );
-    assert!(
-        !should_wrap_code_block(Some("  text  ")),
-        "'  text  ' (padded with whitespace) language must NOT wrap"
-    );
-    assert!(
-        !should_wrap_code_block(Some("  TEXT  ")),
-        "'  TEXT  ' (padded uppercase) language must NOT wrap"
-    );
+    // 4. Explicit diagram tags ('ascii', 'tree') must retain horizontal scroll (return false)
+    for lang in ["ascii", "ASCII", "tree", "  tree  "] {
+        assert!(
+            !should_wrap_code_block(Some(lang), plain_prose),
+            "Explicit '{lang}' tag must NOT wrap"
+        );
+    }
 
-    // 3. Programming languages must soft-wrap (return true)
-    assert!(
-        should_wrap_code_block(Some("python")),
-        "'python' language must wrap (whitespace_normal)"
-    );
-    assert!(
-        should_wrap_code_block(Some("rust")),
-        "'rust' language must wrap"
-    );
-    assert!(
-        should_wrap_code_block(Some("javascript")),
-        "'javascript' language must wrap"
-    );
-    assert!(
-        should_wrap_code_block(Some("  python  ")),
-        "'  python  ' (padded) language must wrap"
-    );
-    assert!(
-        should_wrap_code_block(Some("Python")),
-        "'Python' (capitalized) language must wrap"
-    );
+    // 5. Programming languages must soft-wrap (return true), even with box-drawing characters in comments
+    for lang in ["python", "rust", "javascript", "  python  ", "Python"] {
+        assert!(
+            should_wrap_code_block(Some(lang), plain_prose),
+            "'{lang}' language must soft-wrap"
+        );
+        assert!(
+            should_wrap_code_block(Some(lang), unicode_tree),
+            "'{lang}' language with box-drawing comments must still soft-wrap"
+        );
+    }
 }
 
 
