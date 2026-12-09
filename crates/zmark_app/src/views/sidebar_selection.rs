@@ -13,11 +13,13 @@ pub struct SidebarSelection {
     pub focus: Option<DocKey>,
     anchor: Option<DocKey>,
     pub rows: HashMap<DocKey, Bounds<Pixels>>,
+    pub row_clips: HashMap<DocKey, Bounds<Pixels>>,
     pub batch_bounds: Option<Bounds<Pixels>>,
     painted_key: Option<DocKey>,
     current: Option<Bounds<Pixels>>,
     from: Option<Bounds<Pixels>>,
     started: Option<Instant>,
+    last_relative_y: Option<Pixels>,
 }
 pub type SharedSelection = Arc<Mutex<SidebarSelection>>;
 impl SidebarSelection {
@@ -90,8 +92,11 @@ impl SidebarSelection {
 
 pub fn row_anchor(state: SharedSelection, key: DocKey) -> impl IntoElement {
     canvas(
-        move |bounds, _, _| {
-            state.lock().unwrap().rows.insert(key.clone(), bounds);
+        move |bounds, window, _| {
+            let clip = window.content_mask().bounds;
+            let mut state = state.lock().unwrap();
+            state.rows.insert(key.clone(), bounds);
+            state.row_clips.insert(key.clone(), clip);
         },
         |_, _, _, _| {},
     )
@@ -108,7 +113,7 @@ pub fn selection_layer(
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |_, _, window, _| {
+        move |layer_bounds, _, window, _| {
             let mut state = state.lock().unwrap();
             let old_len = state.selected.len();
             let visible: HashSet<_> = state.rows.keys().cloned().collect();
@@ -119,7 +124,18 @@ pub fn selection_layer(
             if state.selected.len() > 1 {
                 for key in &state.selected {
                     if let Some(bounds) = state.rows.get(key) {
-                        window.paint_quad(fill(*bounds, color).corner_radii(px(6.)));
+                        let clip = state.row_clips.get(key).copied();
+                        if let Some(clip_bounds) = clip {
+                            if clip_bounds.intersect(bounds).size.height <= px(0.) {
+                                continue;
+                            }
+                        }
+                        window.with_content_mask(
+                            clip.map(|bounds| ContentMask { bounds }),
+                            |window| {
+                                window.paint_quad(fill(*bounds, color).corner_radii(px(6.)));
+                            },
+                        );
                     }
                 }
                 state.current = state
@@ -130,6 +146,7 @@ pub fn selection_layer(
                 state.painted_key = state.focus.clone();
                 state.started = None;
                 state.from = None;
+                state.last_relative_y = state.current.map(|b| b.origin.y - layer_bounds.origin.y);
                 return;
             }
             if !state
@@ -147,13 +164,21 @@ pub fn selection_layer(
             let Some(target) = target else {
                 state.current = None;
                 state.painted_key = None;
+                state.last_relative_y = None;
                 return;
             };
-            if state.painted_key != state.focus {
+            let relative_y = target.origin.y - layer_bounds.origin.y;
+            let key_changed = state.painted_key != state.focus;
+            let jumped_in_tree = !key_changed
+                && state
+                    .last_relative_y
+                    .is_some_and(|prev| (relative_y - prev).abs() >= px(36.0));
+            if key_changed || jumped_in_tree {
                 state.from = state.current;
                 state.started = Some(Instant::now());
                 state.painted_key = state.focus.clone();
             }
+            state.last_relative_y = Some(relative_y);
             let delta = if reduce_motion {
                 1.0
             } else {
@@ -178,7 +203,28 @@ pub fn selection_layer(
                 target
             };
             state.current = Some(bounds);
-            window.paint_quad(fill(bounds, color).corner_radii(px(6.)));
+            let target_clip = if delta >= 1.0 {
+                state
+                    .focus
+                    .as_ref()
+                    .and_then(|key| state.row_clips.get(key).copied())
+            } else {
+                None
+            };
+            if let Some(clip_bounds) = target_clip {
+                if clip_bounds.intersect(&bounds).size.height <= px(0.) {
+                    if delta < 1.0 {
+                        window.request_animation_frame();
+                    }
+                    return;
+                }
+            }
+            window.with_content_mask(
+                target_clip.map(|bounds| ContentMask { bounds }),
+                |window| {
+                    window.paint_quad(fill(bounds, color).corner_radii(px(6.)));
+                },
+            );
             if delta < 1.0 {
                 window.request_animation_frame();
             }

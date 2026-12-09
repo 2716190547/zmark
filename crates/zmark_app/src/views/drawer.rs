@@ -127,6 +127,7 @@ pub struct DrawerSearchParams {
 
     pub folder_motions: std::collections::HashMap<PathBuf, crate::views::motion::SpringSample>,
     pub drawer_width: f32,
+    pub max_reveal_height: Option<f32>,
     pub rename_target: Option<DocKey>,
     pub rename_input: Option<Entity<SearchInput>>,
     pub on_select_directory: Option<Arc<dyn Fn(&PathBuf, bool, &mut Window, &mut App)>>,
@@ -408,7 +409,11 @@ pub fn render_drawer_with_search(
             .gap_1()
             .child(match active_tab {
                 DrawerTab::Files => {
-                    search.selection.lock().unwrap().rows.clear();
+                    {
+                        let mut sel = search.selection.lock().unwrap();
+                        sel.rows.clear();
+                        sel.row_clips.clear();
+                    }
                     let mut content = div().relative().flex().flex_col().gap_1()
                         .child(crate::views::sidebar_selection::selection_layer(search.selection.clone(), theme.control_selection_bg(), search.reduce_motion));
 
@@ -861,7 +866,7 @@ pub fn render_drawer_with_search(
                                         sample,
                                         root.path.clone(),
                                         search.drawer_width,
-                                        None,
+                                        search.max_reveal_height,
                                     ));
                                 }
                                 roots_section = roots_section.child(root_group);
@@ -1171,6 +1176,71 @@ fn fading_children(
         .into_any_element()
 }
 
+pub fn folder_has_retained_file(
+    nodes: &[FileTreeNode],
+    parent: &std::path::Path,
+    selection: &crate::views::sidebar_selection::SharedSelection,
+    hidden_paths: &[PathBuf],
+) -> bool {
+    let selected = {
+        let selection = selection.lock().unwrap();
+        if selection.selected.len() != 1 {
+            return false;
+        }
+        let Some(path) = selection.selected.iter().next().and_then(|k| k.as_path()) else {
+            return false;
+        };
+        path.clone()
+    };
+    if !selected.starts_with(parent) || hidden_paths.iter().any(|path| selected.starts_with(path)) {
+        return false;
+    }
+    fn exists(nodes: &[FileTreeNode], path: &std::path::Path) -> bool {
+        for node in nodes {
+            if !node.is_dir && node.path == path {
+                return true;
+            }
+            if node.is_dir && path.starts_with(&node.path) && exists(&node.children, path) {
+                return true;
+            }
+        }
+        false
+    }
+    exists(nodes, &selected)
+}
+
+pub fn visible_folder_rows(
+    nodes: &[FileTreeNode],
+    search_query: &str,
+    hidden_paths: &[PathBuf],
+) -> usize {
+    let q_lower = search_query.to_lowercase();
+    fn count(nodes: &[FileTreeNode], q_lower: &str, hidden_paths: &[PathBuf]) -> usize {
+        nodes
+            .iter()
+            .filter(|n| !hidden_paths.iter().any(|p| n.path.starts_with(p)))
+            .map(|n| {
+                if n.is_dir {
+                    if !q_lower.is_empty() && !dir_matches_search(n, q_lower) {
+                        0
+                    } else {
+                        1 + if n.is_expanded {
+                            count(&n.children, q_lower, hidden_paths)
+                        } else {
+                            0
+                        }
+                    }
+                } else if q_lower.is_empty() || n.name.to_lowercase().contains(q_lower) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .sum()
+    }
+    count(nodes, &q_lower, hidden_paths)
+}
+
 /// A collapsed folder keeps only the singly selected file, with its real relative path.
 /// The projection is display-only: the tree, file identity and rename target stay intact.
 fn retained_file(nodes: &[FileTreeNode], parent: &std::path::Path, params: &DrawerSearchParams) -> Option<FileTreeNode> {
@@ -1478,7 +1548,7 @@ fn render_file_tree_nodes(
                         sample,
                         node.path.clone(),
                         params.drawer_width,
-                        None,
+                        params.max_reveal_height,
                     ));
                 }
             }
@@ -1734,11 +1804,7 @@ fn render_outline_nodes(
             let toggle_key = node.key.clone();
             let on_toggle = params.on_toggle_outline.clone();
             let toggle_selector = format!("drawer_heading_toggle:{}", node.index);
-            let icon_path = if is_expanded {
-                "icons/chevron-down.svg"
-            } else {
-                "icons/chevron-right.svg"
-            };
+            let angle = std::f32::consts::FRAC_PI_2 * sample.value.clamp(-0.05, 1.18);
             div()
                 .id(("drawer_heading_toggle", node.index))
                 .debug_selector(move || toggle_selector.clone())
@@ -1759,10 +1825,11 @@ fn render_outline_nodes(
                 })
                 .child(
                     svg()
-                        .path(icon_path)
+                        .path("icons/chevron-right.svg")
                         .size(ui_rem(12.))
                         .flex_shrink_0()
-                        .text_color(chevron_color),
+                        .text_color(chevron_color)
+                        .with_transformation(Transformation::rotate(radians(angle))),
                 )
                 .into_any_element()
         } else {

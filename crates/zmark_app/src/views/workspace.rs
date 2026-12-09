@@ -130,10 +130,12 @@ fn folder_motion_ms(rows: usize) -> u64 {
 }
 
 /// Rows a folder shows when open: its children, plus those of every child folder that is open.
+#[allow(dead_code)]
 fn folder_rows(node: &crate::state::FileTreeNode) -> usize {
     folder_rows_in(&node.children)
 }
 
+#[allow(dead_code)]
 fn folder_rows_in(nodes: &[crate::state::FileTreeNode]) -> usize {
     nodes.iter().map(|n| 1 + if n.is_dir && n.is_expanded { folder_rows(n) } else { 0 }).sum()
 }
@@ -3149,7 +3151,44 @@ impl WorkspaceView {
 
     pub fn toggle_folder(&mut self, root: usize, path: &Path, cx: &mut Context<Self>) {
         let Some(expanded) = self.state.folder_expanded(path) else { return; };
-        self.folder_springs.entry(path.to_path_buf()).or_default();
+        let seed = if !expanded {
+            self.state.workspace_roots.get(root).and_then(|r| {
+                fn find_children<'a>(nodes: &'a [crate::state::FileTreeNode], target: &Path) -> Option<&'a [crate::state::FileTreeNode]> {
+                    for n in nodes {
+                        if n.is_dir && n.path == target { return Some(&n.children); }
+                        if n.is_dir && target.starts_with(&n.path) {
+                            if let Some(found) = find_children(&n.children, target) { return Some(found); }
+                        }
+                    }
+                    None
+                }
+                let children = if r.path == path { Some(r.tree.as_slice()) } else { find_children(&r.tree, path) }?;
+                if crate::views::drawer::folder_has_retained_file(
+                    children,
+                    path,
+                    &self.sidebar_selection,
+                    &self.state.preferences.sidebar_hidden_paths,
+                ) {
+                    let rows = crate::views::drawer::visible_folder_rows(
+                        children,
+                        &self.state.search_query,
+                        &self.state.preferences.sidebar_hidden_paths,
+                    );
+                    let est_h = (rows as f32 * 52.0).max(52.0);
+                    Some((52.0 / est_h).clamp(0.08, 0.65))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        let spring = self.folder_springs.entry(path.to_path_buf()).or_default();
+        if let Some(pos) = seed {
+            if !spring.is_running() {
+                spring.seed_position(pos, cx.background_executor().now());
+            }
+        }
         if self.state.toggle_root_folder(root, path) {
             if expanded && self.rename_target.as_ref().and_then(|k| k.as_path()).is_some_and(|p| p != path && p.starts_with(path)) {
                 self.finish_rename(false, cx);
@@ -4845,6 +4884,8 @@ impl Render for WorkspaceView {
         if (self.state.drawer_open || self.drawer_closing)
             && self.state.drawer_tab == crate::state::DrawerTab::Files
         {
+            let search_query = &self.state.search_query;
+            let hidden_paths = &self.state.preferences.sidebar_hidden_paths;
             let folder_targets = self
                 .state
                 .workspace_roots
@@ -4853,28 +4894,37 @@ impl Render for WorkspaceView {
                     fn paths(
                         nodes: &[crate::state::FileTreeNode],
                         springs: &HashMap<PathBuf, crate::views::motion::FolderSpring>,
+                        search_query: &str,
+                        hidden_paths: &[PathBuf],
                         out: &mut Vec<(PathBuf, (bool, usize))>,
                     ) {
                         for node in nodes.iter().filter(|node| node.is_dir) {
                             let active = node.is_expanded
                                 || springs.get(&node.path).is_some_and(|s| s.is_running());
-                            out.push((node.path.clone(), (node.is_expanded, folder_rows(node))));
+                            let rows = crate::views::drawer::visible_folder_rows(
+                                &node.children,
+                                search_query,
+                                hidden_paths,
+                            );
+                            out.push((node.path.clone(), (node.is_expanded, rows)));
                             if active {
-                                paths(&node.children, springs, out);
+                                paths(&node.children, springs, search_query, hidden_paths, out);
                             }
                         }
                     }
-                    let mut out = vec![(
-                        root.path.clone(),
-                        (root.is_expanded, folder_rows_in(&root.tree)),
-                    )];
+                    let root_rows = crate::views::drawer::visible_folder_rows(
+                        &root.tree,
+                        search_query,
+                        hidden_paths,
+                    );
+                    let mut out = vec![(root.path.clone(), (root.is_expanded, root_rows))];
                     let root_active = root.is_expanded
                         || self
                             .folder_springs
                             .get(&root.path)
                             .is_some_and(|s| s.is_running());
                     if root_active {
-                        paths(&root.tree, &self.folder_springs, &mut out);
+                        paths(&root.tree, &self.folder_springs, search_query, hidden_paths, &mut out);
                     }
                     out
                 })
@@ -5710,6 +5760,9 @@ impl Render for WorkspaceView {
                                             this.toggle_outline_node(key, cx);
                                         });
                                     });
+                                    let scroll_y = (-f32::from(self.drawer_scroll_handle.offset().y)).max(0.0);
+                                    let viewport_h = (f32::from(window.viewport_size().height) - 80.0).max(360.0);
+                                    let max_reveal_height = Some(scroll_y + viewport_h + 64.0);
                                     let os = cx.platform_info().os;
                                     let search_params = crate::views::drawer::DrawerSearchParams {
                                         search_query: self.state.search_query.clone(),
@@ -5735,6 +5788,7 @@ impl Render for WorkspaceView {
                                         on_remove_path: Some(on_remove_path),
                                         folder_motions: folder_motions.clone(),
                                         drawer_width: drawer_w,
+                                        max_reveal_height,
                                         rename_target: if self.is_renaming && self.rename_in_sidebar { self.rename_target.clone() } else { None },
                                         rename_input: self.rename_input.clone().filter(|_| self.is_renaming && self.rename_in_sidebar),
                                         on_select_directory: Some(on_select_directory),
