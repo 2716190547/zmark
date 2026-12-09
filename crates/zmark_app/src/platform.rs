@@ -15,6 +15,15 @@ pub const DEFAULT_UI_FONT: &str = if cfg!(target_os = "macos") {
     "Noto Sans, Cantarell, DejaVu Sans"
 };
 
+/// Default serif font family for editorial/book reading modes when the user keeps the default UI font.
+pub const DEFAULT_SERIF_FONT: &str = if cfg!(target_os = "macos") {
+    "Songti SC"
+} else if cfg!(target_os = "windows") {
+    "Georgia"
+} else {
+    "Noto Serif"
+};
+
 /// Default monospace font family list understood by the platform text system.
 pub const DEFAULT_MONO_FONT: &str = if cfg!(target_os = "macos") {
     "ui-monospace"
@@ -68,6 +77,25 @@ pub fn ui_font() -> &'static str {
     FONTS.read().unwrap_or_else(|e| e.into_inner()).ui
 }
 
+/// Optional preview font override for `mode`.
+///
+/// Editorial modes (`Newsprint`, `Book`) override to the platform serif family when the
+/// user keeps the default UI font. `Standard` / `Compact` (and any user-selected custom
+/// body font) return `None` so GPUI inherits the window root font instead of passing the
+/// unparsed `DEFAULT_UI_FONT` string to CoreText/DirectWrite.
+pub fn preview_reading_font_override(mode: zmark_core::config::ReadingMode) -> Option<&'static str> {
+    if mode.uses_serif_by_default() && ui_font() == DEFAULT_UI_FONT {
+        Some(DEFAULT_SERIF_FONT)
+    } else {
+        None
+    }
+}
+
+/// Font name recorded in [`TextRegionInfo`] for hit-test fallback.
+pub fn preview_reading_font(mode: zmark_core::config::ReadingMode) -> &'static str {
+    preview_reading_font_override(mode).unwrap_or_else(ui_font)
+}
+
 /// Code font chosen in Settings, used by code blocks and the source editor.
 pub fn mono_font() -> &'static str {
     FONTS.read().unwrap_or_else(|e| e.into_inner()).mono
@@ -97,6 +125,18 @@ pub const PREVIEW_LINE_HEIGHT_OFFSET: f32 = 0.15;
 /// Line height factor for preview paragraphs and code blocks.
 pub fn preview_line_height() -> f32 {
     f32::from_bits(PREVIEW_LINE_HEIGHT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Effective preview body line height adjusted for the active [`ReadingMode`].
+pub fn preview_reading_line_height(mode: zmark_core::config::ReadingMode) -> f32 {
+    use zmark_core::config::ReadingMode;
+    let base = preview_line_height();
+    match mode {
+        ReadingMode::Standard => base,
+        ReadingMode::Newsprint => (base + 0.05).min(2.1),
+        ReadingMode::Book => (base + 0.15).min(2.2),
+        ReadingMode::Compact => (base - 0.20).max(1.35),
+    }
 }
 
 /// Line height factor for list item text, one offset tighter than paragraphs.

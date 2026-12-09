@@ -2115,9 +2115,9 @@ mod outline_tree_tests {
 
     #[test]
     fn short_month_day_extracts_mm_dd_and_handles_fallbacks() {
-        assert_eq!(super::super::format_short_month_day("2026/12/09 15:49"), Some("12/09"));
-        assert_eq!(super::super::format_short_month_day("1970/01/01 00:00"), Some("01/01"));
-        assert_eq!(super::super::format_short_month_day("today"), Some("today"));
-        assert_eq!(super::super::format_short_month_day(""), None);
+        assert_eq!(super::format_short_month_day("2026/12/09 15:49"), Some("12/09"));
+        assert_eq!(super::format_short_month_day("1970/01/01 00:00"), Some("01/01"));
+        assert_eq!(super::format_short_month_day("today"), Some("today"));
+        assert_eq!(super::format_short_month_day(""), None);
     }
 }

@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use zmark_core::config::{Preferences, ThemeMode};
+use zmark_core::config::{Preferences, ReadingMode, ThemeMode};
 use zmark_core::document::{Document, DocumentStatus};
-use zmark_core::export::export_html;
+use zmark_core::export::export_html_with_options;
 use zmark_core::i18n::{get_strings, I18nStrings, SupportedLocale};
 
 use crate::editor_engine::EditorEngine;
@@ -124,6 +124,9 @@ pub struct FileTreeNode {
     pub is_expanded: bool,
     pub children: Vec<FileTreeNode>,
     pub mtime: Option<String>,
+    /// True for directories containing at least one supported text document (bounded probe);
+    /// false for files and empty/asset-only directories.
+    pub has_notes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +139,7 @@ pub struct WorkspaceRoot {
     pub entries_used: usize,
     pub files_used: usize,
     pub deferred: bool,
+    pub mtime: Option<String>,
 }
 
 impl Default for WorkspaceRoot {
@@ -149,6 +153,7 @@ impl Default for WorkspaceRoot {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         }
     }
 }
@@ -346,6 +351,7 @@ pub fn normalize_loaded_roots(paths: &[PathBuf]) -> NormalizedRoots {
             continue;
         }
 
+        let mtime = if is_missing { None } else { path_mtime(&path) };
         roots.push(WorkspaceRoot {
             path,
             tree: Vec::new(),
@@ -355,6 +361,7 @@ pub fn normalize_loaded_roots(paths: &[PathBuf]) -> NormalizedRoots {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime,
         });
     }
 
@@ -658,6 +665,16 @@ impl AppState {
         let _ = self.preferences.save_to_path(&self.preferences_path);
     }
 
+    pub fn set_reading_mode(&mut self, mode: ReadingMode) {
+        self.preferences.reading_mode = mode;
+        let _ = self.preferences.save_to_path(&self.preferences_path);
+    }
+
+    pub fn set_preview_full_width(&mut self, enabled: bool) {
+        self.preferences.preview_full_width = enabled;
+        let _ = self.preferences.save_to_path(&self.preferences_path);
+    }
+
     pub fn set_preview_width_resizable(&mut self, enabled: bool) {
         self.preferences.preview_width_resizable = enabled;
         let _ = self.preferences.save_to_path(&self.preferences_path);
@@ -947,6 +964,7 @@ impl AppState {
                             *entries_used += prev_e.saturating_sub(budget.entries_left);
                             *files_used += prev_f.saturating_sub(budget.files_left);
                             node.children = children;
+                            node.has_notes = node.children.iter().any(|c| !c.is_dir || c.has_notes);
                             if child_trunc {
                                 *is_truncated = true;
                             }
@@ -1101,6 +1119,7 @@ impl AppState {
             self.workspace_roots.len()
         };
 
+        let mtime = path_mtime(&canonical);
         self.workspace_roots.insert(
             insert_idx,
             WorkspaceRoot {
@@ -1112,6 +1131,7 @@ impl AppState {
                 entries_used: 0,
                 files_used: 0,
                 deferred: false,
+                mtime,
             },
         );
         self.preferences.workspace_roots =
@@ -1187,6 +1207,7 @@ impl AppState {
         self.workspace_roots[root_idx].deferred = false;
         self.workspace_roots[root_idx].truncated = truncated;
         self.workspace_roots[root_idx].tree = tree;
+        self.workspace_roots[root_idx].mtime = path_mtime(&root_path);
     }
 
     pub fn refresh_all_roots(&mut self) {
@@ -1255,6 +1276,7 @@ impl AppState {
             self.workspace_roots[idx].deferred = false;
             self.workspace_roots[idx].tree = tree;
             self.workspace_roots[idx].truncated = truncated;
+            self.workspace_roots[idx].mtime = path_mtime(&root_path);
 
             global_budget.entries_left = global_budget.entries_left.saturating_sub(consumed_entries);
             global_budget.files_left = global_budget.files_left.saturating_sub(consumed_files);
@@ -1321,6 +1343,7 @@ impl AppState {
                             let (children, child_trunc) =
                                 scan_root_layer(&node.path, depth + 1, budget, &empty_set, 4);
                             node.children = children;
+                            node.has_notes = node.children.iter().any(|c| !c.is_dir || c.has_notes);
                             if child_trunc {
                                 *is_truncated = true;
                             }
@@ -2086,7 +2109,12 @@ impl AppState {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str())
             .unwrap_or(self.strings.untitled);
-        export_html(&self.doc().parsed, title)
+        export_html_with_options(
+            &self.doc().parsed,
+            title,
+            self.preferences.effective_column_width(),
+            self.preferences.reading_mode,
+        )
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -2431,15 +2459,7 @@ pub fn scan_dir_for_search(
             Some(n) => n.to_string(),
             None => continue,
         };
-        if name.starts_with('.')
-            || name == "target"
-            || name == "node_modules"
-            || name == "build"
-            || name == "dist"
-            || name == "dev"
-            || name == "proc"
-            || name == "sys"
-        {
+        if is_ignored_dir_entry_name(&name) {
             continue;
         }
         let file_type = match entry.file_type() {
@@ -2491,13 +2511,23 @@ pub fn scan_dir_for_search(
                 expanded_paths.insert(p.clone());
             }
 
+            let has_notes = if depth < max_depth {
+                children.iter().any(|c| !c.is_dir || c.has_notes)
+            } else {
+                let mut probe = 64;
+                dir_contains_supported_text(&p, 3, &mut probe)
+            };
+
+            let raw_mtime = fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+            let mtime = format_mtime(raw_mtime, std::time::SystemTime::now());
             nodes.push(FileTreeNode {
                 path: p,
                 name,
                 is_dir: true,
                 is_expanded: is_matched,
                 children,
-                mtime: None,
+                mtime,
+                has_notes,
             });
         } else if file_type.is_file() {
             if zmark_core::file_ops::is_supported_text(&p) {
@@ -2521,6 +2551,7 @@ pub fn scan_dir_for_search(
                     is_expanded: false,
                     children: Vec::new(),
                     mtime,
+                    has_notes: false,
                 });
             } else {
                 if !budget.consume_entry() {
@@ -2532,6 +2563,7 @@ pub fn scan_dir_for_search(
         }
     }
 
+    sort_tree_nodes(&mut nodes);
     (nodes, dir_has_match)
 }
 
@@ -2542,6 +2574,9 @@ fn merge_node_trees(
 ) {
     for scanned_node in scanned {
         if let Some(existing_node) = existing.iter_mut().find(|n| n.path == scanned_node.path) {
+            if scanned_node.mtime.is_some() {
+                existing_node.mtime = scanned_node.mtime;
+            }
             if scanned_node.is_dir {
                 if expanded_paths.contains(&existing_node.path) || scanned_node.is_expanded {
                     existing_node.is_expanded = true;
@@ -2557,6 +2592,8 @@ fn merge_node_trees(
                 } else if !scanned_node.children.is_empty() {
                     merge_node_trees(&mut existing_node.children, scanned_node.children, expanded_paths);
                 }
+                existing_node.has_notes = scanned_node.has_notes
+                    || existing_node.children.iter().any(|c| !c.is_dir || c.has_notes);
             }
         } else {
             let parent_exists = scanned_node.path.parent().map(|p| p.exists()).unwrap_or(false);
@@ -2570,13 +2607,7 @@ fn merge_node_trees(
         }
     }
 
-    existing.sort_by(|a, b| {
-        match (a.is_dir, b.is_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-        }
-    });
+    sort_tree_nodes(existing);
 }
 
 fn expand_ancestors_for_query(nodes: &mut [FileTreeNode], query_lower: &str) -> bool {
@@ -2635,6 +2666,11 @@ fn collect_expanded_paths(nodes: &[FileTreeNode], set: &mut std::collections::Ha
 /// - Returns `None` if `mtime` is `None` or precedes `UNIX_EPOCH` (pre-epoch fallback).
 /// - Clamps future timestamps (`time > now`) to `now` to gracefully handle clock skew.
 /// - Uses native POSIX `localtime_r` on Unix with a deterministic civil calendar algorithm fallback.
+fn path_mtime(path: &Path) -> Option<String> {
+    let raw_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
+    format_mtime(raw_mtime, std::time::SystemTime::now())
+}
+
 pub fn format_mtime(mtime: Option<std::time::SystemTime>, now: std::time::SystemTime) -> Option<String> {
     use std::time::UNIX_EPOCH;
     let time = mtime?;
@@ -2700,6 +2736,74 @@ pub fn format_mtime(mtime: Option<std::time::SystemTime>, now: std::time::System
     ))
 }
 
+fn is_ignored_dir_entry_name(name: &str) -> bool {
+    name.starts_with('.')
+        || matches!(
+            name,
+            "target" | "node_modules" | "build" | "dist" | "dev" | "proc" | "sys"
+        )
+}
+
+/// Bounded read-only probe checking whether `dir` contains any supported text document.
+/// Does not consume `ScanBudget` so workspace budget limits and fairness invariants stay exact.
+fn dir_contains_supported_text(dir: &Path, max_depth: usize, probe_budget: &mut usize) -> bool {
+    if *probe_budget == 0 {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        if *probe_budget == 0 {
+            break;
+        }
+        *probe_budget -= 1;
+        let p = entry.path();
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if is_ignored_dir_entry_name(name) {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_file() {
+            if zmark_core::file_ops::is_supported_text(&p) {
+                return true;
+            }
+        } else if ft.is_dir() && max_depth > 0 {
+            subdirs.push(p);
+        }
+    }
+    for sub in subdirs {
+        if *probe_budget == 0 {
+            break;
+        }
+        if dir_contains_supported_text(&sub, max_depth - 1, probe_budget) {
+            return true;
+        }
+    }
+    false
+}
+
+fn tree_node_sort_group(node: &FileTreeNode) -> u8 {
+    if node.is_dir {
+        if node.has_notes { 0 } else { 2 }
+    } else {
+        1
+    }
+}
+
+fn sort_tree_nodes(nodes: &mut [FileTreeNode]) {
+    nodes.sort_by(|a, b| {
+        tree_node_sort_group(a)
+            .cmp(&tree_node_sort_group(b))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
 pub fn scan_root_layer(
     dir: &Path,
     depth: usize,
@@ -2723,15 +2827,7 @@ pub fn scan_root_layer(
             Some(n) => n.to_string(),
             None => continue,
         };
-        if name.starts_with('.')
-            || name == "target"
-            || name == "node_modules"
-            || name == "build"
-            || name == "dist"
-            || name == "dev"
-            || name == "proc"
-            || name == "sys"
-        {
+        if is_ignored_dir_entry_name(&name) {
             continue;
         }
         let file_type = match entry.file_type() {
@@ -2767,13 +2863,22 @@ pub fn scan_root_layer(
             if child_truncated {
                 truncated = true;
             }
+            let has_notes = if is_expanded && depth < max_depth {
+                children.iter().any(|c| !c.is_dir || c.has_notes)
+            } else {
+                let mut probe = 64;
+                dir_contains_supported_text(&p, 3, &mut probe)
+            };
+            let raw_mtime = fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+            let mtime = format_mtime(raw_mtime, std::time::SystemTime::now());
             nodes.push(FileTreeNode {
                 path: p,
                 name,
                 is_dir: true,
                 is_expanded,
                 children,
-                mtime: None,
+                mtime,
+                has_notes,
             });
         } else if file_type.is_file() {
             if zmark_core::file_ops::is_supported_text(&p) {
@@ -2792,6 +2897,7 @@ pub fn scan_root_layer(
                     is_expanded: false,
                     children: Vec::new(),
                     mtime,
+                    has_notes: false,
                 });
             } else {
                 // Ordinary non-markdown file: consumes entry quota
@@ -2803,6 +2909,7 @@ pub fn scan_root_layer(
         }
     }
 
+    sort_tree_nodes(&mut nodes);
     (nodes, truncated)
 }
 
@@ -2824,6 +2931,7 @@ mod background_search_decoupling_tests {
                 is_expanded: false,
                 children: Vec::new(),
                 mtime: None,
+                has_notes: false,
             }],
             is_expanded: true,
             is_missing: false,
@@ -2831,6 +2939,7 @@ mod background_search_decoupling_tests {
             entries_used: 1,
             files_used: 1,
             deferred: false,
+            mtime: None,
         });
 
         state.set_search_query("huge");
@@ -2870,6 +2979,7 @@ mod background_search_decoupling_tests {
             is_expanded: false,
             children: Vec::new(),
             mtime: None,
+            has_notes: false,
         });
 
         // 4. Result arrives and is applied
@@ -2912,6 +3022,7 @@ mod background_search_decoupling_tests {
             is_expanded: false,
             children: Vec::new(),
             mtime: None,
+            has_notes: false,
         });
 
         let applied = state.apply_search_result(result);

@@ -389,6 +389,7 @@ pub fn render_lightbox(
     let zoom = state.zoom;
     let is_dragging = state.is_dragging;
     let card_bg = if state.diagram_palette.is_some() { theme.diagram_surface() } else { theme.surface };
+    let tooltip_colors = theme.tooltip_colors();
 
     let backdrop = div()
         .id("diagram_lightbox_backdrop")
@@ -606,7 +607,7 @@ pub fn render_lightbox(
                                 .tooltip({
                                     let t = strings.lightbox_zoom_out.to_string();
                                     move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
                                     }
                                 })
                                 .on_mouse_down(
@@ -634,7 +635,7 @@ pub fn render_lightbox(
                                 .tooltip({
                                     let t = strings.lightbox_reset.to_string();
                                     move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
                                     }
                                 })
                                 .on_mouse_down(
@@ -663,7 +664,7 @@ pub fn render_lightbox(
                                 .tooltip({
                                     let t = strings.lightbox_zoom_in.to_string();
                                     move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
                                     }
                                 })
                                 .on_mouse_down(
@@ -726,27 +727,6 @@ pub fn render_lightbox(
         150,
         |el, delta| el.opacity(delta),
     )
-}
-
-struct HudTooltipView {
-    text: String,
-}
-
-impl Render for HudTooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(0x18181bf2))
-            .border_1()
-            .border_color(rgba(0x3f3f4640))
-            .text_size(px(11.))
-            .text_color(rgb(0xf4f4f5))
-            .font_family(crate::platform::ui_font())
-            .shadow_md()
-            .child(self.text.clone())
-    }
 }
 
 #[cfg(test)]

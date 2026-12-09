@@ -11,6 +11,13 @@ fn test_all_10_locales_have_complete_translations() {
         assert!(!t.source_mode.is_empty(), "source_mode missing in {}", tag);
         assert!(!t.split_mode.is_empty(), "split_mode missing in {}", tag);
         assert!(!t.preview_mode.is_empty(), "preview_mode missing in {}", tag);
+        assert!(!t.reading_mode_label.is_empty(), "reading_mode_label missing in {}", tag);
+        assert!(!t.reading_mode_desc.is_empty(), "reading_mode_desc missing in {}", tag);
+        assert!(!t.reading_mode_standard.is_empty(), "reading_mode_standard missing in {}", tag);
+        assert!(!t.reading_mode_newsprint.is_empty(), "reading_mode_newsprint missing in {}", tag);
+        assert!(!t.reading_mode_book.is_empty(), "reading_mode_book missing in {}", tag);
+        assert!(!t.reading_mode_compact.is_empty(), "reading_mode_compact missing in {}", tag);
+        assert!(!t.column_width_full.is_empty(), "column_width_full missing in {}", tag);
         assert!(!t.directory_drawer.is_empty(), "directory_drawer missing in {}", tag);
         assert!(!t.settings.is_empty(), "settings missing in {}", tag);
         assert!(!t.palette.is_empty(), "palette missing in {}", tag);

@@ -172,6 +172,7 @@ fn test_search_truncated_flag() {
             is_expanded: false,
             children: Vec::new(),
             mtime: None,
+            has_notes: false,
         }],
         is_expanded: true,
         is_missing: false,
@@ -179,6 +180,7 @@ fn test_search_truncated_flag() {
         entries_used: 100,
         files_used: 50,
         deferred: false,
+        mtime: None,
     });
 
     state.set_search_query("file");

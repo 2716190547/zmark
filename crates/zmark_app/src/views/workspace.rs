@@ -4631,7 +4631,7 @@ impl WorkspaceView {
         let padding = calculate_title_header_padding(
             is_macos, is_fullscreen, drawer_open, self.state.view_mode,
             f32::from(window.viewport_size().width) / zoom,
-            self.state.preferences.max_column_width,
+            self.state.preferences.effective_column_width(),
             self.editor_text_start_offset(window) / zoom,
             self.drawer_width(window) / zoom,
         );
@@ -4689,7 +4689,27 @@ impl WorkspaceView {
         let rem = f32::from(window.rem_size());
         let font_size = self.editor_font_size();
         let line_height = self.state.preferences.line_height;
-        let max_width = self.state.preferences.max_column_width * ui_scale;
+        let reading_mode = self.state.preferences.reading_mode;
+        let effective_column_width = self.state.preferences.effective_column_width();
+        let show_column_handles =
+            effective_column_width.is_some() && self.state.preferences.preview_width_resizable;
+        let viewport_size = self.preview_list.viewport_bounds().size;
+        let max_width = match effective_column_width {
+            Some(col) => col * ui_scale,
+            None => {
+                let pane_w = if viewport_size.width > px(1.0) {
+                    f32::from(viewport_size.width)
+                } else {
+                    let drawer_w = if self.state.drawer_open { self.drawer_width(window) } else { 0.0 };
+                    let canvas_w = (self.workspace_width - drawer_w).max(0.0);
+                    match self.state.view_mode {
+                        ViewMode::Split => canvas_w * (1.0 - self.split_ratio),
+                        _ => canvas_w,
+                    }
+                };
+                (pane_w - PREVIEW_COLUMN_GUTTER * ui_scale).max(40.0 * ui_scale)
+            }
+        };
         if self.editor_scrollbar_dirty.replace(false) {
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
@@ -4709,7 +4729,6 @@ impl WorkspaceView {
             self.cancel_pending_preview_seek();
             self.last_scroll_origin = Some((ScrollOrigin::Preview, std::time::Instant::now()));
         }
-        let viewport_size = self.preview_list.viewport_bounds().size;
         if self
             .preview_viewport_size
             .is_some_and(|old| old != viewport_size)
@@ -4721,6 +4740,8 @@ impl WorkspaceView {
         self.preview_viewport_size = Some(viewport_size);
         let drag_ratio = self.preview_list.active_drag_ratio();
         let (visible_range, measured_changed, layout_changed, range_changed) = if self.state.view_mode != ViewMode::Source {
+            self.preview_list.set_reading_mode(reading_mode);
+            self.preview_list.set_show_line_numbers(self.state.preferences.show_line_numbers);
             let measured_changed = self.preview_list.apply_measured(drag_ratio);
             let layout_changed = self.preview_list.ensure_layout(&parsed, max_width, font_size, line_height, rem);
             let (range, range_changed) = self.preview_list.visible_range(32.0);
@@ -5500,7 +5521,9 @@ impl WorkspaceView {
                                                 self.state.doc().parsed.clone(),
                                                 theme,
                                                 strings,
-                                                self.state.preferences.max_column_width,
+                                                effective_column_width,
+                                                reading_mode,
+                                                self.state.preferences.show_line_numbers,
                                                 ui_scale,
                                                 self.state.preferences.font_size,
                                                 &self.preview_list,
@@ -5518,7 +5541,7 @@ impl WorkspaceView {
                                                 block_editor.clone(),
                                                 block_motions.clone(),
                                             ))
-                                            .when(self.state.preferences.preview_width_resizable, |el| {
+                                            .when(show_column_handles, |el| {
                                                 el.child(self.render_column_resize_handles(cx))
                                             })
                                             .child(self.render_preview_scrollbar()))
@@ -5653,7 +5676,9 @@ impl WorkspaceView {
                                                             self.state.doc().parsed.clone(),
                                                             theme,
                                                             strings,
-                                                            self.state.preferences.max_column_width,
+                                                            effective_column_width,
+                                                            reading_mode,
+                                                            self.state.preferences.show_line_numbers,
                                                             ui_scale,
                                                             self.state.preferences.font_size,
                                                             &self.preview_list,
@@ -5671,7 +5696,7 @@ impl WorkspaceView {
                                                             block_editor.clone(),
                                                             block_motions.clone(),
                                                         ))
-                                                        .when(self.state.preferences.preview_width_resizable, |el| {
+                                                        .when(show_column_handles, |el| {
                                                 el.child(self.render_column_resize_handles(cx))
                                             })
                                                         .child(self.render_preview_scrollbar()))
@@ -5831,7 +5856,9 @@ impl Render for WorkspaceView {
                     cx.notify();
                 }
                 if this.is_resizing_column {
-                    if !this.state.preferences.preview_width_resizable {
+                    if this.state.preferences.preview_full_width
+                        || !this.state.preferences.preview_width_resizable
+                    {
                         this.is_resizing_column = false;
                     } else if event.pressed_button == Some(MouseButton::Left) {
                         if let Some(bounds) = this.preview_content_bounds {
@@ -6411,7 +6438,7 @@ pub fn adaptive_header_padding(is_macos: bool, is_fullscreen: bool, drawer_open:
 /// Computes the exact title left padding according to Phase H specification:
 /// - Collapsed drawer: maintains traffic light clearance (76px normal on macOS)
 /// - Source / Split mode: aligns title with the measured editor text start
-/// - Preview mode: aligns title with centered reading column
+/// - Preview mode: aligns title with centered reading column (or full-width 32px margin when off)
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_title_header_padding(
     is_macos: bool,
@@ -6419,7 +6446,7 @@ pub fn calculate_title_header_padding(
     drawer_open: bool,
     view_mode: ViewMode,
     viewport_width: f32,
-    max_column_width: f32,
+    max_column_width: Option<f32>,
     editor_text_start: f32,
     drawer_width: f32,
 ) -> f32 {
@@ -6429,9 +6456,13 @@ pub fn calculate_title_header_padding(
         match view_mode {
             ViewMode::Source | ViewMode::Split => editor_text_start - 8.0,
             ViewMode::Preview => {
-                let available_w = (viewport_width - drawer_width).max(0.0);
-                let col_w = max_column_width;
-                let left_margin = ((available_w - col_w) * 0.5).max(32.0);
+                let left_margin = match max_column_width {
+                    Some(col_w) => {
+                        let available_w = (viewport_width - drawer_width).max(0.0);
+                        ((available_w - col_w) * 0.5).max(32.0)
+                    }
+                    None => 32.0,
+                };
                 (left_margin - 8.0).max(8.0)
             }
         }

@@ -65,11 +65,14 @@ pub struct PreviewCallbacks {
     pub on_open_link: Option<OnOpenLinkCallback>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_preview_pane_with_callbacks(
     parsed: Arc<ParsedDocument>,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
-    max_column_width: f32,
+    max_column_width: Option<f32>,
+    reading_mode: zmark_core::config::ReadingMode,
+    show_line_numbers: bool,
     ui_scale: f32,
     font_size: f32,
     scroll_state: &PreviewScrollState,
@@ -99,11 +102,21 @@ pub fn render_preview_pane_with_callbacks(
     let total = scroll_state.total_height();
     let scroll_handle = scroll_state.scroll_handle().clone();
     let pane_width = f32::from(scroll_handle.bounds().size.width) / ui_scale;
-    let media_width = if pane_width > 1.0 { pane_width - 64.0 } else { max_column_width }
-        .min(max_column_width).max(1.0);
+    let avail_width = if pane_width > 1.0 {
+        pane_width - 64.0
+    } else {
+        max_column_width.unwrap_or(zmark_core::config::DEFAULT_COLUMN_WIDTH)
+    };
+    let media_width = match max_column_width {
+        Some(max_col) => avail_width.min(max_col),
+        None => avail_width,
+    }
+    .max(1.0);
     let wheel_cb = callbacks.on_wheel.clone();
     regions.lock().unwrap().clear();
 
+    let preview_font_override = crate::platform::preview_reading_font_override(reading_mode);
+    let preview_font = preview_font_override.unwrap_or_else(crate::platform::ui_font);
     let mut pane = div()
         .flex_1()
         .w_full()
@@ -112,6 +125,7 @@ pub fn render_preview_pane_with_callbacks(
         .h_full()
         .flex()
         .flex_col()
+        .when_some(preview_font_override, |el, family| el.font_family(family))
         .bg(theme.reading_surface());
 
     if let Some(on_right_pane) = callbacks.on_right_click.clone() {
@@ -199,8 +213,9 @@ pub fn render_preview_pane_with_callbacks(
         let block_container = div()
             .relative()
             .w_full()
-            .max_w(ui_rem(max_column_width))
-            .mx_auto()
+            .when_some(max_column_width, |el, max_col| {
+                el.max_w(ui_rem(max_col)).mx_auto()
+            })
             .child(
                 canvas(
                     move |bounds, _window, _cx| bounds_for_canvas.set(bounds),
@@ -240,6 +255,9 @@ pub fn render_preview_pane_with_callbacks(
                     "0",
                     media_width,
                     reduce_motion,
+                    reading_mode,
+                    show_line_numbers,
+                    preview_font,
                 ),
             });
 
@@ -247,7 +265,12 @@ pub fn render_preview_pane_with_callbacks(
         let mut item = div()
             .w_full()
             .px_8()
-            .pb_4()
+            .pb(ui_rem(match reading_mode {
+                zmark_core::config::ReadingMode::Standard
+                | zmark_core::config::ReadingMode::Newsprint => 16.0,
+                zmark_core::config::ReadingMode::Book => 20.0,
+                zmark_core::config::ReadingMode::Compact => 8.0,
+            }))
             .child(block_container);
 
         if let Some(ref on_right_click) = item_callbacks.on_right_click {
@@ -501,9 +524,12 @@ pub fn render_preview_pane_with_callbacks(
                 .text_color(theme.text_muted)
                 .id("preview_syntax_failure_badge")
                 .debug_selector(|| "preview_syntax_failure_badge".into())
-                .tooltip(move |_window, cx| {
-                    let t = tooltip_text.clone();
-                    cx.new(|_| CodeTooltipView { text: t }).into()
+                .tooltip({
+                    let tooltip_colors = theme.tooltip_colors();
+                    move |_window, cx| {
+                        let t = tooltip_text.clone();
+                        cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+                    }
                 })
                 .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
                     if let Some(ref sel_cb) = on_sel_down {
@@ -691,6 +717,32 @@ pub fn heading_spacing(level: u8) -> (f32, f32) {
     }
 }
 
+/// Top/bottom heading margins adjusted for the active [`ReadingMode`].
+pub fn heading_spacing_for_mode(level: u8, mode: zmark_core::config::ReadingMode) -> (f32, f32) {
+    use zmark_core::config::ReadingMode;
+    match mode {
+        ReadingMode::Standard => heading_spacing(level),
+        ReadingMode::Newsprint => match level {
+            1 => (36.0, 14.0),
+            2 => (28.0, 10.0),
+            3 => (20.0, 6.0),
+            _ => (14.0, 4.0),
+        },
+        ReadingMode::Book => match level {
+            1 => (40.0, 14.0),
+            2 => (30.0, 10.0),
+            3 => (22.0, 8.0),
+            _ => (14.0, 4.0),
+        },
+        ReadingMode::Compact => match level {
+            1 => (20.0, 6.0),
+            2 => (16.0, 4.0),
+            3 => (12.0, 4.0),
+            _ => (8.0, 2.0),
+        },
+    }
+}
+
 fn intersect_selection(
     selected: Option<&std::ops::Range<usize>>,
     start: usize,
@@ -706,6 +758,7 @@ fn intersect_selection(
     (local_start < local_end).then_some(local_start..local_end)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_block_element(
     block: &BlockElement,
     theme: &ThemeColors,
@@ -728,30 +781,35 @@ fn render_block_element(
     path: &str,
     media_width: f32,
     reduce_motion: bool,
+    reading_mode: zmark_core::config::ReadingMode,
+    show_line_numbers: bool,
+    preview_font: &'static str,
 ) -> AnyElement {
+    use zmark_core::config::ReadingMode;
+    let centers_media = reading_mode.centers_media();
+    let body_line_height = crate::platform::preview_reading_line_height(reading_mode);
     match block {
         BlockElement::Heading { level, content } => {
-            let (size_mult, border_bottom) = match level {
-                1 => (1.8, true),
-                2 => (1.45, true),
-                3 => (1.25, false),
-                _ => (1.1, false),
+            let size_mult = match (reading_mode, level) {
+                (ReadingMode::Compact, 1) => 1.55,
+                (ReadingMode::Compact, 2) => 1.3,
+                (ReadingMode::Compact, 3) => 1.15,
+                (ReadingMode::Compact, _) => 1.05,
+                (_, 1) => 1.8,
+                (_, 2) => 1.45,
+                (_, 3) => 1.25,
+                (_, _) => 1.1,
             };
-            let (pt, pb) = heading_spacing(*level);
+            let is_centered_heading =
+                reading_mode == ReadingMode::Newsprint && (*level == 1 || *level == 2);
+            let show_short_h1_rule = reading_mode == ReadingMode::Newsprint && *level == 1;
+            let show_full_border = matches!(
+                reading_mode,
+                ReadingMode::Standard | ReadingMode::Compact
+            ) && (*level == 1 || *level == 2);
+            let (pt, pb) = heading_spacing_for_mode(*level, reading_mode);
 
             let font_size = base_font_size * size_mult;
-            let mut el = div()
-                .w_full()
-                .min_w(ui_rem(0.))
-                .text_size(ui_rem(font_size))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme.text_primary)
-                .pt(ui_rem(pt))
-                .pb(ui_rem(pb));
-
-            if border_bottom {
-                el = el.border_b_1().border_color(theme.heading_rule());
-            }
 
             let seg = flat.segments.iter().find(|s| s.child_path == path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
@@ -762,29 +820,104 @@ fn render_block_element(
                 && (extends_past_end
                     || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(content, theme, font_size, el_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
-            el = el.child(inlines_el);
+            let (inlines_el, text_layout) = render_styled_inlines(
+                content,
+                theme,
+                font_size,
+                el_range,
+                selection_bg,
+                seg_extends,
+                images,
+                on_image_recovery,
+                on_open_lightbox,
+                reduce_motion,
+                centers_media,
+            );
 
-            with_text_probe(
-                el,
-                TextRegionInfo {
-                    block_ix,
-                    text: content.plain_text(),
-                    font_name: crate::platform::ui_font(),
-                    font_size,
-                    line_height_factor: 1.75,
-                    padding_left: 0.0,
-                    padding_top: pt,
-                    padding_right: 0.0,
-                    flat_char_offset,
-                    content_key: None,
-                    fence_open_line: None,
-                    links: content.link_char_ranges(),
-                },
-                text_layout,
-                regions,
-            )
-            .into_any_element()
+            if is_centered_heading {
+                // Center the heading box via flex layout rather than `text_center()` so
+                // `TextLayout::bounds().origin.x` matches the centered glyph origin and
+                // selection quads / hit-testing remain pixel-accurate.
+                let text_box = with_text_probe(
+                    div()
+                        .max_w_full()
+                        .text_size(ui_rem(font_size))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text_primary)
+                        .child(inlines_el),
+                    TextRegionInfo {
+                        block_ix,
+                        text: content.plain_text(),
+                        font_name: preview_font,
+                        font_size,
+                        line_height_factor: 1.75,
+                        padding_left: 0.0,
+                        padding_top: 0.0,
+                        padding_right: 0.0,
+                        flat_char_offset,
+                        content_key: None,
+                        fence_open_line: None,
+                        links: content.link_char_ranges(),
+                    },
+                    text_layout,
+                    regions,
+                );
+                div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .pt(ui_rem(pt))
+                    .pb(ui_rem(pb))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(text_box)
+                    .when(show_short_h1_rule, |el| {
+                        el.child(
+                            div()
+                                .w(ui_rem(48.))
+                                .h(px(1.))
+                                .mt(ui_rem(10.))
+                                .bg(theme.heading_rule()),
+                        )
+                    })
+                    .into_any_element()
+            } else {
+                let mut el = div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .text_size(ui_rem(font_size))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.text_primary)
+                    .pt(ui_rem(pt))
+                    .pb(ui_rem(pb));
+
+                if show_full_border {
+                    el = el.border_b_1().border_color(theme.heading_rule());
+                }
+
+                el = el.child(inlines_el);
+
+                with_text_probe(
+                    el,
+                    TextRegionInfo {
+                        block_ix,
+                        text: content.plain_text(),
+                        font_name: preview_font,
+                        font_size,
+                        line_height_factor: 1.75,
+                        padding_left: 0.0,
+                        padding_top: pt,
+                        padding_right: 0.0,
+                        flat_char_offset,
+                        content_key: None,
+                        fence_open_line: None,
+                        links: content.link_char_ranges(),
+                    },
+                    text_layout,
+                    regions,
+                )
+                .into_any_element()
+            }
         }
         BlockElement::Paragraph(content) => {
             let seg = flat.segments.iter().find(|s| s.child_path == path);
@@ -796,12 +929,24 @@ fn render_block_element(
                 && (extends_past_end
                     || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, el_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
+            let (inlines_el, text_layout) = render_styled_inlines(
+                content,
+                theme,
+                base_font_size,
+                el_range,
+                selection_bg,
+                seg_extends,
+                images,
+                on_image_recovery,
+                on_open_lightbox,
+                reduce_motion,
+                centers_media,
+            );
             let el = div()
                 .w_full()
                 .min_w(ui_rem(0.))
                 .text_size(ui_rem(base_font_size))
-                .line_height(relative(crate::platform::preview_line_height()))
+                .line_height(relative(body_line_height))
                 .text_color(theme.text_primary)
                 .child(inlines_el);
 
@@ -810,9 +955,9 @@ fn render_block_element(
                 TextRegionInfo {
                     block_ix,
                     text: content.plain_text(),
-                    font_name: crate::platform::ui_font(),
+                    font_name: preview_font,
                     font_size: base_font_size,
-                    line_height_factor: crate::platform::preview_line_height(),
+                    line_height_factor: body_line_height,
                     padding_left: 0.0,
                     padding_top: 0.0,
                     padding_right: 0.0,
@@ -866,6 +1011,7 @@ fn render_block_element(
                     &syntax_cache,
                     code_blocks.iter().find(|b| b.child_path == occurrence_path),
                     reduce_motion,
+                    show_line_numbers,
                 )
             }
         }
@@ -896,19 +1042,54 @@ fn render_block_element(
                     &child_path,
                     media_width - 28.0,
                     reduce_motion,
+                    reading_mode,
+                    show_line_numbers,
+                    preview_font,
                 ));
             }
 
-            div()
-                .w_full()
-                .min_w(ui_rem(0.))
-                .border_l(px(3.))
-                .border_color(theme.blockquote_border())
-                .bg(theme.blockquote_bg())
-                .pl(ui_rem(14.))
-                .pr(ui_rem(12.))
-                .py(ui_rem(10.))
-                .rounded_r_md()
+            let quote = match reading_mode {
+                ReadingMode::Standard => div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .border_l(px(3.))
+                    .border_color(theme.blockquote_border())
+                    .bg(theme.blockquote_bg())
+                    .pl(ui_rem(14.))
+                    .pr(ui_rem(12.))
+                    .py(ui_rem(10.))
+                    .rounded_r_md(),
+                ReadingMode::Newsprint => div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .border_l(px(2.))
+                    .border_color(theme.blockquote_border())
+                    .bg(theme.blockquote_bg().opacity(0.45))
+                    .italic()
+                    .pl(ui_rem(16.))
+                    .pr(ui_rem(12.))
+                    .py(ui_rem(8.))
+                    .rounded_r_sm(),
+                ReadingMode::Book => div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .border_l(px(2.))
+                    .border_color(theme.blockquote_border())
+                    .pl(ui_rem(16.))
+                    .pr(ui_rem(10.))
+                    .py(ui_rem(4.)),
+                ReadingMode::Compact => div()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .border_l(px(3.))
+                    .border_color(theme.blockquote_border())
+                    .bg(theme.blockquote_bg())
+                    .pl(ui_rem(10.))
+                    .pr(ui_rem(10.))
+                    .py(ui_rem(6.))
+                    .rounded_r_sm(),
+            };
+            quote
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -939,6 +1120,9 @@ fn render_block_element(
             path,
             media_width,
             reduce_motion,
+            reading_mode,
+            show_line_numbers,
+            preview_font,
         ),
         BlockElement::Table { headers, rows } => {
             let (col_layout, min_table_w) = compute_table_column_layout(headers, rows);
@@ -954,7 +1138,7 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
                 header_cells.push(
                     with_text_probe(
                         table_cell_box(div(), min_w, weight)
@@ -966,7 +1150,7 @@ fn render_block_element(
                         TextRegionInfo {
                             block_ix,
                             text: text.clone(),
-                            font_name: crate::platform::ui_font(),
+                            font_name: preview_font,
                             font_size: base_font_size * 0.95,
                             line_height_factor: 1.75,
                             padding_left: 12.0,
@@ -996,7 +1180,7 @@ fn render_block_element(
                     let cell_start = cur_offset;
                     let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
                     cells.push(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
@@ -1007,7 +1191,7 @@ fn render_block_element(
                             TextRegionInfo {
                                 block_ix,
                                 text: text.clone(),
-                                font_name: crate::platform::ui_font(),
+                                font_name: preview_font,
                                 font_size: base_font_size * 0.95,
                                 line_height_factor: 1.75,
                                 padding_left: 12.0,
@@ -1072,15 +1256,31 @@ fn render_block_element(
             .w_full()
             .h(ui_rem((*lines as f32) * 14.0))
             .into_any_element(),
-        BlockElement::Rule => div()
-            .w_full()
-            .my_4()
-            .border_b_1()
-            .border_color(theme.heading_rule())
-            .into_any_element(),
+        BlockElement::Rule => match reading_mode {
+            ReadingMode::Book => div()
+                .w_full()
+                .my_6()
+                .flex()
+                .justify_center()
+                .child(div().w(ui_rem(120.)).h(px(1.)).bg(theme.heading_rule()))
+                .into_any_element(),
+            ReadingMode::Compact => div()
+                .w_full()
+                .my_2()
+                .border_b_1()
+                .border_color(theme.heading_rule())
+                .into_any_element(),
+            ReadingMode::Standard | ReadingMode::Newsprint => div()
+                .w_full()
+                .my_4()
+                .border_b_1()
+                .border_color(theme.heading_rule())
+                .into_any_element(),
+        },
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_styled_inlines(
     group: &InlineGroup,
     theme: &ThemeColors,
@@ -1092,6 +1292,7 @@ fn render_styled_inlines(
     on_image_recovery: Option<&OnImageRecoveryCallback>,
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
     reduce_motion: bool,
+    centers_media: bool,
 ) -> (AnyElement, Option<TextLayout>) {
     if !group.0.iter().any(|item| matches!(item, InlineItem::Image { .. })) {
         let styled = render_styled_text_only(group, theme, font_size, selected_char_range, selection_bg, extends_past_end);
@@ -1131,7 +1332,11 @@ fn render_styled_inlines(
                                 .debug_selector(|| format!("local_image_container:{url}"))
                                 .relative().w_full().max_w(ui_rem(max_display_width))
                                 .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
-                                .tooltip(move |_, cx| cx.new(|_| CodeTooltipView { text: description.clone() }).into());
+                                .when(centers_media, |el| el.mx_auto())
+                                .tooltip({
+                                    let tooltip_colors = theme.tooltip_colors();
+                                    move |_, cx| cx.new(|_| crate::views::TooltipView::new(description.clone(), tooltip_colors)).into()
+                                });
                             // Percentage-sized Img otherwise falls back to intrinsic SVG height.
                             container.style().aspect_ratio = Some(ratio);
                             if let Some(open) = on_open_lightbox {
@@ -1185,6 +1390,7 @@ fn render_styled_inlines(
                                     let (ratio, max_display_width) = image_display_box(width, height);
                                     let mut placeholder = div().relative().w_full().max_w(ui_rem(max_display_width))
                                         .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
+                                        .when(centers_media, |el| el.mx_auto())
                                         .rounded_md().bg(theme.hover_bg())
                                         .debug_selector(|| format!("local_image_status:{url}"));
                                     placeholder.style().aspect_ratio = Some(ratio);
@@ -1785,7 +1991,8 @@ fn render_mermaid_container(
             .hover(|s| s.bg(theme.hover_bg()))
             .tooltip({
                 let t = strings.mermaid_zoom_hint.to_string();
-                move |_window, cx| cx.new(|_| CodeTooltipView { text: t.clone() }).into()
+                let tooltip_colors = theme.tooltip_colors();
+                move |_window, cx| cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
             })
             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
                 cx.stop_propagation(); // 防冒泡到外层容器
@@ -1833,27 +2040,7 @@ fn render_mermaid_diagram(
         open: on_open_lightbox.cloned(), width: media_width }.into_any_element()
 }
 
-struct CodeTooltipView {
-    text: String,
-}
-
-impl Render for CodeTooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(0x18181bf2))
-            .border_1()
-            .border_color(rgba(0x3f3f4640))
-            .text_size(ui_rem(11.))
-            .text_color(rgb(0xf4f4f5))
-            .font_family(crate::platform::ui_font())
-            .shadow_md()
-            .child(self.text.clone())
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn render_list_element(
     ordered: bool,
     items: &[zmark_core::ast::ListItem],
@@ -1878,7 +2065,14 @@ fn render_list_element(
     path: &str,
     media_width: f32,
     reduce_motion: bool,
+    reading_mode: zmark_core::config::ReadingMode,
+    show_line_numbers: bool,
+    preview_font: &'static str,
 ) -> AnyElement {
+    let list_line_height = (crate::platform::preview_reading_line_height(reading_mode)
+        - crate::platform::PREVIEW_LINE_HEIGHT_OFFSET)
+        .max(1.3);
+    let centers_media = reading_mode.centers_media();
     let mut item_elements = Vec::with_capacity(items.len());
 
     for (idx, item) in items.iter().enumerate() {
@@ -1959,22 +2153,22 @@ fn render_list_element(
                     let seg_extends = child_range.is_some()
                         && (extends_past_end
                             || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
-                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion, centers_media);
                     first_child_el = Some(
                         with_text_probe(
                             div()
                                 .flex_1()
                                 .min_w(ui_rem(0.))
                                 .text_size(ui_rem(base_font_size))
-                                .line_height(relative(crate::platform::preview_list_line_height()))
+                                .line_height(relative(list_line_height))
                                 .text_color(theme.text_primary)
                                 .child(inlines_el),
                             TextRegionInfo {
                                 block_ix,
                                 text: content_text,
-                                font_name: crate::platform::ui_font(),
+                                font_name: preview_font,
                                 font_size: base_font_size,
-                                line_height_factor: crate::platform::preview_list_line_height(),
+                                line_height_factor: list_line_height,
                                 padding_left: 0.0,
                                 padding_top: 0.0,
                                 padding_right: 0.0,
@@ -2011,6 +2205,9 @@ fn render_list_element(
                         &child_path,
                     media_width - 28.0,
                     reduce_motion,
+                    reading_mode,
+                    show_line_numbers,
+                    preview_font,
                     );
                     first_child_el = Some(
                         div()
@@ -2046,6 +2243,9 @@ fn render_list_element(
                         &child_path,
                     media_width - 28.0,
                     reduce_motion,
+                    reading_mode,
+                    show_line_numbers,
+                    preview_font,
                     )
                 } else {
                     render_block_element(
@@ -2070,6 +2270,9 @@ fn render_list_element(
                         &child_path,
                     media_width - 28.0,
                     reduce_motion,
+                    reading_mode,
+                    show_line_numbers,
+                    preview_font,
                     )
                 };
                 subsequent_child_els.push(
@@ -2101,12 +2304,18 @@ fn render_list_element(
         );
     }
 
+    let list_gap = match reading_mode {
+        zmark_core::config::ReadingMode::Compact => 3.0,
+        zmark_core::config::ReadingMode::Book => 8.0,
+        _ => 6.0,
+    };
+
     div()
         .w_full()
         .min_w(ui_rem(0.))
         .flex()
         .flex_col()
-        .gap_1p5()
+        .gap(ui_rem(list_gap))
         .children(item_elements)
         .into_any_element()
 }
@@ -2227,6 +2436,19 @@ pub fn should_wrap_code_block(lang: Option<&str>, code: &str) -> bool {
     }
 }
 
+pub fn code_block_line_count(code: &str) -> usize {
+    if code.is_empty() {
+        1
+    } else {
+        let trimmed = code
+            .strip_suffix("\r\n")
+            .or_else(|| code.strip_suffix('\n'))
+            .unwrap_or(code);
+        trimmed.split('\n').count()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_code_block(
     lang: Option<&str>,
     code: &std::sync::Arc<str>,
@@ -2244,6 +2466,7 @@ fn render_code_block(
     syntax_cache: &Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
     occurrence: Option<&zmark_core::ast::ParsedCodeBlock>,
     reduce_motion: bool,
+    show_line_numbers: bool,
 ) -> AnyElement {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     code.as_ref().hash(&mut hasher);
@@ -2252,7 +2475,15 @@ fn render_code_block(
 
     let on_copy_cb = on_copy.cloned();
     let code_to_copy = code.clone();
-    let code_text = if code.is_empty() { " ".to_string() } else { code.to_string() };
+    let display_code = code
+        .strip_suffix("\r\n")
+        .or_else(|| code.strip_suffix('\n'))
+        .unwrap_or(code.as_ref());
+    let code_text = if display_code.is_empty() {
+        " ".to_string()
+    } else {
+        display_code.to_string()
+    };
 
     let canonical_lang = zmark_core::syntax::resolve_canonical_language(lang);
     let key = zmark_core::syntax::CodeKey::new(canonical_lang, code.clone());
@@ -2271,15 +2502,17 @@ fn render_code_block(
         });
     let syntax_highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = spans
         .iter()
-        .filter(|s| s.range.start < s.range.end && s.range.end <= code_text.len())
-        .map(|s| {
-            (
-                s.range.clone(),
-                HighlightStyle {
-                    color: Some(theme.syntax_color_for_role(s.role)),
-                    ..Default::default()
-                },
-            )
+        .filter_map(|s| {
+            let end = s.range.end.min(code_text.len());
+            (s.range.start < end).then(|| {
+                (
+                    s.range.start..end,
+                    HighlightStyle {
+                        color: Some(theme.syntax_color_for_role(s.role)),
+                        ..Default::default()
+                    },
+                )
+            })
         })
         .collect();
 
@@ -2304,6 +2537,7 @@ fn render_code_block(
         extends_past_end,
     );
     let text_layout = Some(selectable.layout().clone());
+    let gutter_layout = selectable.layout().clone();
 
     let code_font_size = base_font_size;
     // Short fence language shown in the block's lower-right corner, e.g. "rust".
@@ -2311,11 +2545,84 @@ fn render_code_block(
         .and_then(|l| l.split(|c: char| c.is_whitespace() || c == ',').next())
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty() && l != "text");
+    let gutter_el = show_line_numbers.then(|| {
+        let gutter_color = theme.code_gutter_color();
+        let gutter_divider_color = theme.table_row_border();
+        let line_count = code_block_line_count(code.as_ref());
+        let digits = line_count.to_string().len();
+        let gutter_digits_w = (digits as f32) * (code_font_size * 0.52) + 1.0;
+        div()
+            .debug_selector(move || format!("code_block_gutter_{}", hash))
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .pl(ui_rem(10.))
+            .pr(ui_rem(10.))
+            .py(ui_rem(14.))
+            .cursor_default()
+            .child(
+                canvas(
+                    |_bounds, _window, _cx| {},
+                    move |bounds, _prepaint, window, cx| {
+                        let line_height = gutter_layout.line_height();
+                        let lines = gutter_layout.line_layouts();
+                        if lines.is_empty() || line_height <= px(0.) {
+                            return;
+                        }
+                        let clip = window.content_mask().bounds;
+                        let num_font_size = crate::views::ui_px(code_font_size * 0.85, window);
+                        let num_font = gpui::font(crate::platform::mono_font());
+                        let mut y = gutter_layout.bounds().origin.y;
+                        for (idx, wrapped) in lines.iter().take(line_count).enumerate() {
+                            let sub_count = wrapped.wrap_boundaries().len() + 1;
+                            if y + line_height >= clip.top() && y <= clip.bottom() {
+                                let label: SharedString = (idx + 1).to_string().into();
+                                let run = TextRun {
+                                    len: label.len(),
+                                    font: num_font.clone(),
+                                    color: gutter_color,
+                                    background_color: None,
+                                    underline: None,
+                                    strikethrough: None,
+                                };
+                                let shaped = window.text_system().shape_line(
+                                    label,
+                                    num_font_size,
+                                    &[run],
+                                    None,
+                                );
+                                let _ = shaped.paint(
+                                    point(bounds.origin.x, y),
+                                    line_height,
+                                    TextAlign::Right,
+                                    Some(bounds.size.width),
+                                    window,
+                                    cx,
+                                );
+                            }
+                            y += line_height * (sub_count as f32);
+                        }
+                    },
+                )
+                .w(ui_rem(gutter_digits_w))
+                .flex_1(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(1.))
+                    .bg(gutter_divider_color),
+            )
+    });
     let mut content = div()
         .id(SharedString::from(format!("code_content_scroll_{}", hash)))
-        .w_full()
+        .flex_1()
         .min_w(ui_rem(0.))
-        .p_3()
+        .p(ui_rem(14.))
         .text_size(ui_rem(code_font_size))
         .font_family(crate::platform::mono_font())
         .line_height(relative(crate::platform::preview_line_height()))
@@ -2336,9 +2643,9 @@ fn render_code_block(
             font_name: crate::platform::mono_font(),
             font_size: code_font_size,
             line_height_factor: crate::platform::preview_line_height(),
-            padding_left: 12.0,
-            padding_top: 12.0,
-            padding_right: 12.0,
+            padding_left: 14.0,
+            padding_top: 14.0,
+            padding_right: 14.0,
             flat_char_offset: base_char_offset,
             content_key,
             fence_open_line: occurrence.map(|b| b.fence_open_line),
@@ -2366,14 +2673,16 @@ fn render_code_block(
         .hover(|s| s.bg(theme.hover_bg()))
         .tooltip({
             let is_copied = is_copied;
+            let tooltip_colors = theme.tooltip_colors();
             move |_window, cx| {
-                cx.new(|_| CodeTooltipView {
-                    text: if is_copied {
+                cx.new(|_| crate::views::TooltipView::new(
+                    if is_copied {
                         strings.copied.to_string()
                     } else {
                         strings.copy_code.to_string()
                     },
-                })
+                    tooltip_colors,
+                ))
                 .into()
             }
         })
@@ -2421,15 +2730,19 @@ fn render_code_block(
         .relative()
         .w_full()
         .min_w(ui_rem(0.))
+        .flex()
+        .flex_row()
+        .items_stretch()
         .rounded_md()
         .bg(theme.code_bg)
+        .when_some(gutter_el, |el, gutter| el.child(gutter))
         .child(content)
         .child(copy_btn)
         .when_some(lang_label, |el, label| {
             el.child(
                 div()
                     .absolute()
-                    .bottom(ui_rem(6.))
+                    .bottom(ui_rem(4.))
                     .right(ui_rem(10.))
                     .text_size(ui_rem(11.))
                     .font_family(crate::platform::mono_font())

@@ -157,6 +157,7 @@ impl WorkspaceView {
 
             let click_key = key.clone();
             let drop_key = key.clone();
+            let tooltip_colors = theme.tooltip_colors();
             div()
                 .id(("doc_tab", ix))
                 .group(group)
@@ -177,7 +178,7 @@ impl WorkspaceView {
                 .map(|el| if is_active { el.bg(selected_bg).font_weight(FontWeight::MEDIUM) } else { el.hover(|s| s.bg(hover_bg)) })
                 .tooltip(move |_window, cx| {
                     let t = tooltip.clone();
-                    cx.new(|_| TooltipView { text: t }).into()
+                    cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
                 })
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if this.workspace_shortcut_blocked() {

@@ -82,6 +82,14 @@ pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window,
     window.set_rem_size(rem_size);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipColors {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub text: Hsla,
+    pub subtitle: Hsla,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThemeColors {
     #[allow(dead_code)]
@@ -289,6 +297,23 @@ impl ThemeColors {
         self.text_primary.opacity(0.04)
     }
 
+    /// Soft, theme-adaptive colors for sidebar hover tooltips.
+    pub fn tooltip_colors(&self) -> TooltipColors {
+        let base_bg = if self.is_dark {
+            self.surface.lighten(0.05)
+        } else {
+            self.reading_surface()
+        };
+        let text = readable(self.text_muted, [base_bg], 4.5);
+        let subtitle = readable(self.text_muted, [base_bg], 3.5).opacity(0.82);
+        TooltipColors {
+            bg: base_bg.opacity(0.96),
+            border: self.border,
+            text,
+            subtitle,
+        }
+    }
+
     /// Reading blocks use warm fills and a sage quote rail on light paper.
     pub fn blockquote_border(&self) -> Hsla {
         if self.uses_light_paper() { self.accent.opacity(0.76) } else { self.text_primary.opacity(0.15) }
@@ -309,6 +334,10 @@ impl ThemeColors {
     pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
         let canvas = [self.reading_surface()];
         (readable(self.text_muted, canvas, 4.5), readable(self.accent, canvas, 4.5))
+    }
+
+    pub fn code_gutter_color(&self) -> Hsla {
+        readable(self.text_muted, [self.code_bg], 3.5).opacity(0.48)
     }
 
     pub fn table_border(&self) -> Hsla {

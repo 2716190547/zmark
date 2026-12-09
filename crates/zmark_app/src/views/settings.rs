@@ -798,6 +798,21 @@ impl Render for SettingsWindowView {
             });
         });
 
+        let view_rm_mode = cx.entity().clone();
+        let on_set_reading_mode =
+            Arc::new(move |mode: zmark_core::config::ReadingMode, _window: &mut Window, cx: &mut App| {
+                view_rm_mode.update(cx, |this, cx| {
+                    this.preferences.reading_mode = mode;
+                    if let Some(ws) = this.workspace.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            ws.state.set_reading_mode(mode);
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                });
+            });
+
         let view_pw = cx.entity().clone();
         let on_toggle_preview_width_resizable =
             Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
@@ -873,20 +888,37 @@ impl Render for SettingsWindowView {
         });
 
         let view_cw = cx.entity().clone();
-        let on_set_column_width = Arc::new(move |w: f32, _window: &mut Window, cx: &mut App| {
-            view_cw.update(cx, |this, cx| {
-                let clamped = Preferences::sanitize_column_width(w);
-                this.preferences.max_column_width = clamped;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_column_width(clamped);
-                        ws.state.save_preferences();
-                        cx.notify();
-                    });
-                }
-                cx.notify();
+        let on_set_column_width =
+            Arc::new(move |width: Option<f32>, _window: &mut Window, cx: &mut App| {
+                view_cw.update(cx, |this, cx| {
+                    match width {
+                        Some(w) => {
+                            let clamped = Preferences::sanitize_column_width(w);
+                            this.preferences.preview_full_width = false;
+                            this.preferences.max_column_width = clamped;
+                            if let Some(ws) = this.workspace.upgrade() {
+                                ws.update(cx, |ws, cx| {
+                                    ws.state.preferences.preview_full_width = false;
+                                    ws.state.set_column_width(clamped);
+                                    ws.state.save_preferences();
+                                    cx.notify();
+                                });
+                            }
+                        }
+                        None => {
+                            this.preferences.preview_full_width = true;
+                            if let Some(ws) = this.workspace.upgrade() {
+                                ws.update(cx, |ws, cx| {
+                                    ws.state.set_preview_full_width(true);
+                                    ws.is_resizing_column = false;
+                                    cx.notify();
+                                });
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
             });
-        });
 
         let ui_zoom = self.preferences.ui_zoom;
         let settings = cx.weak_entity();
@@ -916,6 +948,7 @@ impl Render for SettingsWindowView {
                 ].map(|(id, icon, tooltip, value)| {
                     let settings = settings.clone();
                     let disabled = Preferences::sanitize_ui_zoom(value) == ui_zoom;
+                    let tooltip_colors = theme.tooltip_colors();
                     let button = Button::new(id)
                         .custom(zoom_button_style)
                         .xsmall()
@@ -927,12 +960,11 @@ impl Render for SettingsWindowView {
                         } else {
                             theme.text_primary
                         })
-                        .tooltip(tooltip)
                         .disabled(disabled)
                         .on_click(move |_, _, cx| {
                             let _ = settings.update(cx, |view, cx| view.set_ui_zoom(value, cx));
                         });
-                    if let Some(path) = icon {
+                    let button = if let Some(path) = icon {
                         button
                             .w(ui_rem(tk::CONTROL_H))
                             .accessibility_label(tooltip)
@@ -942,7 +974,15 @@ impl Render for SettingsWindowView {
                             .w(ui_rem(tk::CONTROL_H * 2.))
                             .font_weight(FontWeight::MEDIUM)
                             .label(format!("{ui_zoom}%"))
-                    }
+                    };
+                    div()
+                        .id(SharedString::from(format!("settings_zoom_tip_{id}")))
+                        .h_full()
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::views::TooltipView::new(tooltip, tooltip_colors))
+                                .into()
+                        })
+                        .child(button)
                 })),
             &theme,
         );
@@ -1106,6 +1146,7 @@ impl Render for SettingsWindowView {
                             current_mode,
                             &current_palette,
                             effective_dark,
+                            self.preferences.reading_mode,
                             self.preferences.reduce_motion,
                             self.preferences.mermaid_default_colors,
                             &theme,
@@ -1124,6 +1165,7 @@ impl Render for SettingsWindowView {
                             },
                             on_set_mode,
                             on_set_palette,
+                            on_set_reading_mode,
                             on_toggle_mermaid_colors,
                             on_toggle_reduce_motion,
                             zoom_controls,
@@ -1135,6 +1177,7 @@ impl Render for SettingsWindowView {
                             self.preferences.show_line_numbers,
                             self.preferences.show_tab_bar,
                             self.preferences.preview_inline_edit,
+                            self.preferences.preview_full_width,
                             self.preferences.preview_width_resizable,
                             tab_size,
                             line_height,
@@ -1823,11 +1866,13 @@ fn render_font_group(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_appearance_tab(
     font_selects: Option<(Entity<FontSelectState>, Entity<FontSelectState>)>,
     current_mode: ThemeMode,
     current_palette: &str,
     effective_dark: bool,
+    reading_mode: zmark_core::config::ReadingMode,
     reduce_motion: bool,
     mermaid_default_colors: bool,
     theme: &ThemeColors,
@@ -1835,13 +1880,22 @@ fn render_appearance_tab(
     custom: CustomThemeEditorProps<'_>,
     on_set_mode: Arc<dyn Fn(ThemeMode, &mut Window, &mut App)>,
     on_set_palette: Arc<dyn Fn(&'static str, &mut Window, &mut App)>,
+    on_set_reading_mode: Arc<dyn Fn(zmark_core::config::ReadingMode, &mut Window, &mut App)>,
     on_toggle_mermaid_colors: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     zoom_controls: impl IntoElement,
 ) -> impl IntoElement {
+    use zmark_core::config::ReadingMode;
     let m1 = on_set_mode.clone();
     let m2 = on_set_mode.clone();
     let m3 = on_set_mode;
+    let reading_modes = [
+        (ReadingMode::Standard, "standard", strings.reading_mode_standard),
+        (ReadingMode::Newsprint, "newsprint", strings.reading_mode_newsprint),
+        (ReadingMode::Book, "book", strings.reading_mode_book),
+        (ReadingMode::Compact, "compact", strings.reading_mode_compact),
+    ];
+    let reading_mode_active = reading_modes.iter().position(|(m, _, _)| *m == reading_mode);
     let is_custom_active = current_palette == CUSTOM_PALETTE_ID;
     let resolved_custom = ThemeColors::from_custom_palette(
         custom.custom_theme.variant(custom.editing_dark),
@@ -1910,6 +1964,24 @@ fn render_appearance_tab(
             vec![
                 zoom_controls.into_any_element(),
                 render_setting_row(
+                    strings.reading_mode_label,
+                    Some(strings.reading_mode_desc.into()),
+                    render_segmented("seg_reading_mode", reading_mode_active, 4, theme)
+                        .w(ui_rem(272.))
+                        .children(reading_modes.into_iter().map(|(mode_opt, key, label)| {
+                            let on_set = on_set_reading_mode.clone();
+                            render_segment(
+                                format!("reading_mode_{key}").into(),
+                                label,
+                                reading_mode == mode_opt,
+                                theme,
+                                move |_, window, cx| on_set(mode_opt, window, cx),
+                            )
+                        })),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
                     strings.mermaid_default_colors,
                     None,
                     render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
@@ -1946,12 +2018,14 @@ fn render_appearance_tab(
         })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_editor_save_tab(
     auto_save: bool,
     auto_save_on_blur: bool,
     show_line_numbers: bool,
     show_tab_bar: bool,
     preview_inline_edit: bool,
+    preview_full_width: bool,
     preview_width_resizable: bool,
     tab_size: usize,
     line_height: f32,
@@ -1966,7 +2040,7 @@ fn render_editor_save_tab(
     on_toggle_preview_width_resizable: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_set_tab_size: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_set_line_height: Arc<dyn Fn(f32, &mut Window, &mut App)>,
-    on_set_column_width: Arc<dyn Fn(f32, &mut Window, &mut App)>,
+    on_set_column_width: Arc<dyn Fn(Option<f32>, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let t_as = on_toggle_auto_save;
     let t_asb = on_toggle_auto_save_on_blur;
@@ -1976,6 +2050,100 @@ fn render_editor_save_tab(
     let t_pw = on_toggle_preview_width_resizable;
     let t_ts2 = on_set_tab_size.clone();
     let t_ts4 = on_set_tab_size;
+
+    let col_presets = [640.0f32, 760.0, 960.0, 1200.0];
+    let col_active = if preview_full_width {
+        Some(4)
+    } else {
+        col_presets.iter().position(|v| (column_width - v).abs() < 0.5)
+    };
+    let on_set_full = on_set_column_width.clone();
+
+    let mut typography_rows = vec![
+        render_setting_row(
+            strings.tab_size_label,
+            None,
+            render_segmented("seg_tab_size", [2usize, 4].iter().position(|v| *v == tab_size), 2, theme)
+                .w(ui_rem(168.))
+                .child(render_segment(
+                    "tab_size_2".into(),
+                    "2",
+                    tab_size == 2,
+                    theme,
+                    move |_, window, cx| t_ts2(2, window, cx),
+                ))
+                .child(render_segment(
+                    "tab_size_4".into(),
+                    "4",
+                    tab_size == 4,
+                    theme,
+                    move |_, window, cx| t_ts4(4, window, cx),
+                )),
+            theme,
+        )
+        .into_any_element(),
+        render_setting_row(
+            strings.line_height_label,
+            None,
+            render_segmented("seg_line_height", [1.3f32, 1.4, 1.5, 1.6, 1.7].iter().position(|v| (line_height - v).abs() < 0.05), 5, theme)
+                .w(ui_rem(272.))
+                .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
+                    let on_set = on_set_line_height.clone();
+                    render_segment(
+                        format!("line_height_{lh_opt:.1}").into(),
+                        format!("{lh_opt:.1}"),
+                        (line_height - lh_opt).abs() < 0.05,
+                        theme,
+                        move |_, window, cx| on_set(lh_opt, window, cx),
+                    )
+                })),
+            theme,
+        )
+        .into_any_element(),
+        render_setting_row(
+            strings.column_width,
+            Some(strings.column_width_desc.into()),
+            render_segmented("seg_column_width", col_active, 5, theme)
+                .w(ui_rem(272.))
+                .children(col_presets.into_iter().map(|w_opt| {
+                    let on_set = on_set_column_width.clone();
+                    render_segment(
+                        format!("column_width_{w_opt:.0}").into(),
+                        format!("{w_opt:.0}"),
+                        !preview_full_width && (column_width - w_opt).abs() < 0.5,
+                        theme,
+                        move |_, window, cx| on_set(Some(w_opt), window, cx),
+                    )
+                }))
+                .child(render_segment(
+                    "column_width_full".into(),
+                    strings.column_width_full,
+                    preview_full_width,
+                    theme,
+                    move |_, window, cx| on_set_full(None, window, cx),
+                )),
+            theme,
+        )
+        .into_any_element(),
+    ];
+    if !preview_full_width {
+        typography_rows.push(
+            render_setting_row(
+                strings.preview_width_resizable_label,
+                Some(strings.preview_width_resizable_desc.into()),
+                render_ios_toggle(
+                    "toggle_preview_width_resizable",
+                    preview_width_resizable,
+                    theme,
+                    move |_, window, cx| {
+                        t_pw(!preview_width_resizable, window, cx);
+                    },
+                ),
+                theme,
+            )
+            .into_any_element(),
+        );
+    }
 
     div()
         .flex()
@@ -2032,84 +2200,7 @@ fn render_editor_save_tab(
             ],
             theme,
         ))
-        .child(render_setting_group(
-            None,
-            vec![
-                render_setting_row(
-                    strings.tab_size_label,
-                    None,
-                    render_segmented("seg_tab_size", [2usize, 4].iter().position(|v| *v == tab_size), 2, theme)
-                        .w(ui_rem(168.))
-                        .child(render_segment(
-                            "tab_size_2".into(),
-                            "2",
-                            tab_size == 2,
-                            theme,
-                            move |_, window, cx| t_ts2(2, window, cx),
-                        ))
-                        .child(render_segment(
-                            "tab_size_4".into(),
-                            "4",
-                            tab_size == 4,
-                            theme,
-                            move |_, window, cx| t_ts4(4, window, cx),
-                        )),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    strings.line_height_label,
-                    None,
-                    render_segmented("seg_line_height", [1.3f32, 1.4, 1.5, 1.6, 1.7].iter().position(|v| (line_height - v).abs() < 0.05), 5, theme)
-                        .w(ui_rem(260.))
-                        .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
-                            let on_set = on_set_line_height.clone();
-                            render_segment(
-                                format!("line_height_{lh_opt:.1}").into(),
-                                format!("{lh_opt:.1}"),
-                                (line_height - lh_opt).abs() < 0.05,
-                                theme,
-                                move |_, window, cx| on_set(lh_opt, window, cx),
-                            )
-                        })),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    strings.column_width,
-                    Some(strings.column_width_desc.into()),
-                    render_segmented("seg_column_width", [640.0f32, 760.0, 960.0, 1200.0].iter().position(|v| (column_width - v).abs() < 0.5), 4, theme)
-                        .w(ui_rem(240.))
-                        .children([640.0f32, 760.0, 960.0, 1200.0].into_iter().map(|w_opt| {
-                            let on_set = on_set_column_width.clone();
-                            render_segment(
-                                format!("column_width_{w_opt:.0}").into(),
-                                format!("{w_opt:.0}"),
-                                (column_width - w_opt).abs() < 0.5,
-                                theme,
-                                move |_, window, cx| on_set(w_opt, window, cx),
-                            )
-                        })),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    strings.preview_width_resizable_label,
-                    Some(strings.preview_width_resizable_desc.into()),
-                    render_ios_toggle(
-                        "toggle_preview_width_resizable",
-                        preview_width_resizable,
-                        theme,
-                        move |_, window, cx| {
-                            t_pw(!preview_width_resizable, window, cx);
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-        ))
+        .child(render_setting_group(None, typography_rows, theme))
 }
 
 fn render_language_tab(
@@ -2341,11 +2432,15 @@ fn render_shortcuts_tab(
                                                         .text_color(pill_text)
                                                         .cursor_pointer()
                                                         .hover(|s| s.bg(theme.control_hover_bg()))
-                                                        .tooltip(move |_, cx| {
-                                                            cx.new(|_| crate::views::workspace::TooltipView {
-                                                                text: edit_hint.to_string(),
-                                                            })
-                                                            .into()
+                                                        .tooltip({
+                                                            let tooltip_colors = theme.tooltip_colors();
+                                                            move |_, cx| {
+                                                                cx.new(|_| crate::views::TooltipView::new(
+                                                                    edit_hint,
+                                                                    tooltip_colors,
+                                                                ))
+                                                                .into()
+                                                            }
                                                         })
                                                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                                             cx.stop_propagation();

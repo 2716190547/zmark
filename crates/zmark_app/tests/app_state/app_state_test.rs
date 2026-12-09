@@ -84,13 +84,26 @@ fn test_export_standalone_html_from_app_state() {
     fs::write(&file, "# Test Heading\n\n- [x] Done item").unwrap();
 
     let doc = Document::from_file(file).unwrap();
-    let state = AppState::new_isolated(doc);
+    let mut state = AppState::new_isolated(doc);
 
     let html = state.export_standalone_html();
     assert!(html.starts_with("<!DOCTYPE html>"));
     assert!(html.contains("<title>spec.md</title>"));
     assert!(html.contains("<h1>Test Heading</h1>"));
     assert!(html.contains("type=\"checkbox\" checked disabled"));
+    assert!(html.contains("max-width: 760px;"));
+
+    state.set_preview_full_width(true);
+    let full_html = state.export_standalone_html();
+    assert!(full_html.contains("max-width: none;"));
+
+    state.set_preview_full_width(false);
+    state.set_column_width(960.0);
+    state.set_reading_mode(zmark_core::config::ReadingMode::Newsprint);
+    let newsprint_html = state.export_standalone_html();
+    assert!(newsprint_html.contains("max-width: 960px;"));
+    assert!(newsprint_html.contains("text-align: center;"));
+    assert!(newsprint_html.contains("width: 48px;"));
 }
 
 #[test]

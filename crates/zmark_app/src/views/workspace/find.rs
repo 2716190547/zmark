@@ -278,6 +278,7 @@ impl WorkspaceView {
                     count
                 )),
         );
+        let tooltip_colors = theme.tooltip_colors();
         for (id, icon, label, action) in [
             (
                 "find_previous",
@@ -308,10 +309,8 @@ impl WorkspaceView {
                     .rounded(ui_rem(4.))
                     .cursor_pointer()
                     .tooltip(move |_, cx| {
-                        cx.new(|_| TooltipView {
-                            text: label.to_owned(),
-                        })
-                        .into()
+                        cx.new(|_| crate::views::TooltipView::new(label.to_owned(), tooltip_colors))
+                            .into()
                     })
                     .on_mouse_down(
                         MouseButton::Left,

@@ -437,6 +437,35 @@ fn default_line_height() -> f32 {
     1.6
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingMode {
+    #[default]
+    Standard,
+    Newsprint,
+    Book,
+    Compact,
+}
+
+impl ReadingMode {
+    pub const ALL: [Self; 4] = [
+        Self::Standard,
+        Self::Newsprint,
+        Self::Book,
+        Self::Compact,
+    ];
+
+    /// Editorial modes default to a serif family when the user keeps the platform default font.
+    pub const fn uses_serif_by_default(self) -> bool {
+        matches!(self, Self::Newsprint | Self::Book)
+    }
+
+    /// Editorial modes center standalone images and diagrams inside the reading column.
+    pub const fn centers_media(self) -> bool {
+        matches!(self, Self::Newsprint | Self::Book)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SavedViewMode {
@@ -490,6 +519,12 @@ pub struct Preferences {
     /// Click a preview block to edit its source in place (off: the preview is read-only).
     #[serde(default)]
     pub preview_inline_edit: bool,
+    /// Preview typography preset (`standard`, `newsprint`, `book`, or `compact`).
+    #[serde(default)]
+    pub reading_mode: ReadingMode,
+    /// Expand preview content to the full pane width instead of capping at `max_column_width`.
+    #[serde(default)]
+    pub preview_full_width: bool,
     /// Allow dragging the preview column edges to adjust reading width.
     #[serde(default = "default_true")]
     pub preview_width_resizable: bool,
@@ -549,6 +584,8 @@ impl Default for Preferences {
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
+            reading_mode: ReadingMode::Standard,
+            preview_full_width: false,
             preview_width_resizable: true,
             include_beta_updates: false,
             config_version: CURRENT_CONFIG_VERSION,
@@ -634,6 +671,12 @@ impl Preferences {
         } else {
             val.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         }
+    }
+
+    /// Returns the active preview column width cap, or `None` when full-width is selected.
+    pub fn effective_column_width(&self) -> Option<f32> {
+        (!self.preview_full_width)
+            .then_some(Self::sanitize_column_width(self.max_column_width))
     }
 
     pub fn sanitize_drawer_width(val: f32) -> f32 {

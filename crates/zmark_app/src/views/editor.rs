@@ -1051,6 +1051,7 @@ pub fn render_editor_pane(
                         .join("\n");
                     let on_click = on_click_line.clone();
                     let target_vis = visual_lines.iter().position(|vl| vl.physical_line_idx == first.source_line - 1).unwrap_or(0);
+                    let tooltip_colors = theme.tooltip_colors();
                     el.child(
                         div()
                             .id("editor_syntax_failure_badge")
@@ -1069,7 +1070,7 @@ pub fn render_editor_pane(
                             .text_color(theme.text_muted)
                             .tooltip(move |_window, cx| {
                                 let t = tooltip_text.clone();
-                                cx.new(|_| crate::views::workspace::TooltipView { text: t }).into()
+                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
                             })
                             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
                                 cx.stop_propagation();
