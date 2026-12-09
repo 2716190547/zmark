@@ -226,7 +226,7 @@ impl ThemeColors {
                 h: 212.0 / 360.0,
                 s: 0.78,
                 l: 0.56,
-                a: if self.id == "solarized" { 0.26 } else { 0.34 },
+                a: 0.36,
             }
         } else {
             Hsla { h: 212.0 / 360.0, s: 0.85, l: 0.56, a: 0.30 }
@@ -258,11 +258,7 @@ impl ThemeColors {
                 } else {
                     native_bg.s.clamp(0.55, 0.88)
                 };
-                let a = if self.is_dark {
-                    if self.id == "solarized" { 0.26 } else { 0.34 }
-                } else {
-                    0.30
-                };
+                let a = if self.is_dark { 0.36 } else { 0.30 };
                 return Hsla { h: native_bg.h, s, l: 0.56, a };
             }
             return native_bg;

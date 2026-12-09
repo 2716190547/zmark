@@ -51,16 +51,16 @@ fn test_default_palette_neutral_colors() {
     assert_ne!(palette.label_bg, zmark_core::mermaid::DiagramColor::rgb(0xf5, 0xf4, 0xee));
     let sel_light = light.selection_bg();
     assert!(
-        sel_light.h >= 25.0 / 360.0 && sel_light.h <= 45.0 / 360.0,
-        "Default light selection_bg must have warm hue per Phase H"
+        sel_light.h >= 200.0 / 360.0 && sel_light.h <= 225.0 / 360.0,
+        "Default light selection_bg must have cool selection blue hue"
     );
     assert!(
-        sel_light.s >= 0.30,
-        "Default light selection_bg must have warm saturation per Phase H"
+        sel_light.s >= 0.70,
+        "Default light selection_bg must have crisp saturation"
     );
     assert!(
-        sel_light.a >= 0.10 && sel_light.a <= 0.45,
-        "Default light selection_bg must have subtle warm opacity per Phase H"
+        sel_light.a >= 0.20 && sel_light.a <= 0.40,
+        "Default light selection_bg must have translucent opacity"
     );
     assert_eq!(
         light.selection_text(),
@@ -261,35 +261,21 @@ fn test_ticket_g0_selection_tokens() {
             let hov_bg = theme.hover_bg();
             let sel_txt = theme.selection_text();
 
-            if palette.id == "default" || palette.id == "claude" {
-                assert!(
-                    sel_bg.h >= 25.0 / 360.0 && sel_bg.h <= 45.0 / 360.0,
-                    "selection_bg must have warm hue between 25° and 45° for {} (is_dark={}), got {}",
-                    palette.id, is_dark, sel_bg.h * 360.0
-                );
-                assert!(
-                    sel_bg.s >= 0.30,
-                    "selection_bg must have warm saturation >= 0.30 for {} (is_dark={}), got {}",
-                    palette.id, is_dark, sel_bg.s
-                );
-                let (lo, hi) = if is_dark { (0.20, 0.35) } else { (0.10, 0.45) };
-                assert!(
-                    sel_bg.a >= lo && sel_bg.a <= hi,
-                    "selection_bg opacity out of range for {} (is_dark={}), got {}",
-                    palette.id, is_dark, sel_bg.a
-                );
-            } else {
-                let expected = if is_dark {
-                    theme.accent.opacity(if palette.id == "solarized" { 0.26 } else { 0.30 })
-                } else {
-                    theme.accent.opacity(0.30)
-                };
-                assert_eq!(
-                    sel_bg, expected,
-                    "selection_bg mismatch for {} (is_dark={})",
-                    palette.id, is_dark
-                );
-            }
+            assert!(
+                sel_bg.h >= 200.0 / 360.0 && sel_bg.h <= 225.0 / 360.0,
+                "selection_bg must have cool selection blue hue between 200° and 225° for {} (is_dark={}), got {}",
+                palette.id, is_dark, sel_bg.h * 360.0
+            );
+            assert!(
+                sel_bg.s >= 0.70,
+                "selection_bg must have crisp saturation >= 0.70 for {} (is_dark={}), got {}",
+                palette.id, is_dark, sel_bg.s
+            );
+            assert!(
+                sel_bg.a >= 0.20 && sel_bg.a <= 0.40,
+                "selection_bg opacity out of range for {} (is_dark={}), got {}",
+                palette.id, is_dark, sel_bg.a
+            );
             assert_eq!(
                 hov_bg,
                 theme.text_primary.opacity(0.04),

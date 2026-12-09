@@ -152,13 +152,13 @@ async fn control_scrolled_paragraph(cx: &mut TestAppContext) {
         md.push_str(&format!("## Heading {}\n\nParagraph body number {} stays short.\n\n", i, i));
     }
     h.set_doc(cx, &md);
+    obs::reset();
     cx.update(|_w, cx| {
-        h.view.update(cx, |ws, _cx| {
+        h.view.update(cx, |ws, cx| {
             ws.preview_list.scroll_to(gpui::ListOffset { item_ix: 10, offset_in_item: px(0.) });
+            cx.notify();
         });
     });
-    cx.run_until_parked();
-    obs::reset();
     draw(cx);
 
     // Pick the last rendered paragraph: with the larger heading margins the
