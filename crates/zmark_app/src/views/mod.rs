@@ -7,7 +7,11 @@ pub mod settings;
 pub mod workspace;
 
 pub mod sidebar_selection;
+pub mod sidebar_view;
 pub mod slide_thumb;
+pub mod tooltip;
+
+pub(crate) use tooltip::TooltipView;
 
 pub(crate) const BASE_REM_SIZE: f32 = 16.0;
 
