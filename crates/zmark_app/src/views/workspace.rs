@@ -4664,7 +4664,16 @@ impl WorkspaceView {
         }
         crate::views::preview::release_evicted_diagram_images(window, cx);
         let image_view = cx.entity().clone();
-        cx.defer(move |cx| image_view.update(cx, |this, cx| this.process_local_images(cx)));
+        cx.defer(move |cx| image_view.update(cx, |this, cx| {
+            let vp = this.preview_list.viewport_bounds().size;
+            if this.preview_viewport_size.is_some_and(|old| old != vp) {
+                this.cancel_pending_preview_seek();
+                this.preview_list.cancel_scrollbar_drag();
+                this.cancel_synced_scroll();
+                cx.notify();
+            }
+            this.process_local_images(cx);
+        }));
         let ui_scale = self.state.preferences.ui_scale();
         // A newly mounted Input may not yet have a focus path when it takes focus.
         if !self.source_accepts_input(window, cx) {

@@ -514,6 +514,7 @@ fn direct_bitmap_is_pinned_by_lightbox_then_released_when_hidden(cx: &mut TestAp
         ws.state.editor.select_all();
         ws.state.editor.insert_text("image removed");
         ws.parse_now_and_refresh();
+        cx.notify();
         Arc::downgrade(&image)
     }));
     draw(cx);
@@ -521,6 +522,7 @@ fn direct_bitmap_is_pinned_by_lightbox_then_released_when_hidden(cx: &mut TestAp
     cx.update(|window, cx| view.update(cx, |ws, cx| {
         let image = ws.lightbox_local_image.as_ref().unwrap().clone();
         ws.close_lightbox(window, cx);
+        cx.notify();
         assert!(!window.has_image_atlas_entry(image.render.as_ref().unwrap()));
     }));
     draw(cx);
