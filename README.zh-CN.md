@@ -98,6 +98,8 @@ ZMark/
 
 **稳定版 `v0.2.20`** 新增 Mermaid `%%{init}%%` 主题变量与时序图 `rect`/跨参与者 `Note`、常见 HTML `<table>` 原生渲染、基于 GPUI `StyledText` 的精准预览选区与链接命中、视图模式与侧边栏目录展开状态持久化、macOS 原生菜单栏与 Linux CSD/SSD 窗口控制自适应，并同步更新支持自动读取版本号的官网。[版本更新说明](docs/releases/v0.2.20.md)
 
+**Beta `v0.2.21-beta.1`** 新增 4 种预览阅读模式（标准 / 报纸 / 书籍 / 紧凑）与「满宽」阅读栏宽选项（导出 HTML 同步生效）、预览代码块行号开关、冷色紧贴选区高亮与双击选词/三击选段、独立缓存的侧栏与平滑文件夹展开动画，以及统一的主题自适应悬停提示卡。[Beta 更新说明](docs/releases/v0.2.21-beta.1.md)
+
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
 | 平台 | 架构 | 安装包格式 | 安装说明 |

@@ -98,6 +98,8 @@ ZMark/
 
 **Stable release `v0.2.20`** adds Mermaid `%%{init}%%` theme variables, sequence `rect` regions, spanning `Note over`, HTML `<table>` rendering, `StyledText`-accurate preview selection/link hit-testing, persistent view mode & sidebar folder expansion, a native macOS menu bar, adaptive Linux CSD/SSD window chrome, and an updated auto-versioned website. [Release Notes](docs/releases/v0.2.20.md)
 
+**Beta `v0.2.21-beta.1`** adds four preview reading modes (*Standard*, *Newsprint*, *Book*, *Compact*) and a *Full* column-width option (synced to HTML export), toggles preview code block line numbers via **Show line numbers**, introduces a tight cool-palette preview selection layer with word/paragraph click selection, isolates sidebar/canvas rendering with smooth folder reveal animations, and unifies theme-adaptive tooltips. [Beta release notes](docs/releases/v0.2.21-beta.1.md)
+
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
 | Platform | Architecture | Package | Install Instructions |
