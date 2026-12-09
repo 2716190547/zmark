@@ -123,6 +123,7 @@ const FOLDER_MOTION_PER_ROW_MS: u64 = 8;
 const FOLDER_MOTION_MIN_MS: u64 = 160;
 const FOLDER_MOTION_MAX_MS: u64 = 450;
 
+#[allow(dead_code)]
 fn folder_motion_ms(rows: usize) -> u64 {
     (FOLDER_MOTION_BASE_MS + FOLDER_MOTION_PER_ROW_MS * rows as u64)
         .clamp(FOLDER_MOTION_MIN_MS, FOLDER_MOTION_MAX_MS)
@@ -171,7 +172,10 @@ pub struct WorkspaceView {
     pub rename_target: Option<crate::state::DocKey>,
     pub rename_in_sidebar: bool,
     pub selected_directory: Option<PathBuf>,
-    pub folder_transitions: HashMap<PathBuf, gpui_base::motion::TransitionState<f32>>,
+    pub folder_springs: HashMap<PathBuf, crate::views::motion::FolderSpring>,
+    pub collapsed_outline_nodes: HashMap<crate::state::DocKey, std::collections::HashSet<crate::views::drawer::OutlineNodeKey>>,
+    pub outline_springs: HashMap<crate::views::drawer::OutlineNodeKey, crate::views::motion::FolderSpring>,
+    outline_transition_doc: Option<crate::state::DocKey>,
     /// Native input states are created when this view is first mounted in a window.
     pub rename_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub workspace_width: f32,
@@ -383,7 +387,10 @@ impl WorkspaceView {
             find: find::FindState::default(),
             sidebar_undo: None,
             sidebar_undo_task: None,
-            folder_transitions: HashMap::new(),
+            folder_springs: HashMap::new(),
+            collapsed_outline_nodes: HashMap::new(),
+            outline_springs: HashMap::new(),
+            outline_transition_doc: None,
             rename_input: None,
             workspace_width: 1200.0,
             auto_save_tasks: HashMap::new(),
@@ -2004,6 +2011,167 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Jumps to a heading from the outline sidebar across Source, Split, and Preview modes.
+    pub fn jump_to_heading(&mut self, block_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pending_preview_seek();
+        self.end_preview_scroll_drag();
+        self.cancel_synced_scroll();
+
+        let target_line = self
+            .state
+            .doc()
+            .parsed
+            .anchors
+            .get(block_idx)
+            .filter(|a| a.block_index == block_idx)
+            .or_else(|| {
+                self.state
+                    .doc()
+                    .parsed
+                    .anchors
+                    .iter()
+                    .find(|a| a.block_index == block_idx)
+            })
+            .map(|a| a.source_line_start.saturating_sub(1));
+
+        match self.state.view_mode {
+            ViewMode::Source => {
+                if let Some(phys_line) = target_line {
+                    self.cancel_source_composition();
+                    self.state.editor.set_cursor(phys_line, 0);
+                    self.scroll_editor_to_physical_line(phys_line, window, cx);
+                }
+            }
+            ViewMode::Preview => {
+                let target = self
+                    .preview_list
+                    .offset_for_block(block_idx, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.animate_preview_scroll_to(target, window, cx);
+            }
+            ViewMode::Split => {
+                if let Some(phys_line) = target_line {
+                    self.cancel_source_composition();
+                    self.state.editor.set_cursor(phys_line, 0);
+                }
+                let target = self
+                    .preview_list
+                    .offset_for_block(block_idx, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.animate_preview_scroll_to(target, window, cx);
+                if self.state.doc().is_parse_stale() {
+                    if let Some(phys_line) = target_line {
+                        self.scroll_editor_to_physical_line_immediate(phys_line, window, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn editor_target_for_physical_line(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+    ) -> Option<(usize, f32, f32)> {
+        let visual_lines = self.compute_visual_lines(window);
+        if visual_lines.is_empty() {
+            return None;
+        }
+        let target_vis_idx = visual_lines
+            .iter()
+            .position(|vl| vl.physical_line_idx >= phys_line)
+            .unwrap_or(visual_lines.len() - 1);
+        let (_, editor_max, _) = self.editor_scroll_metrics();
+        let row_h = crate::views::editor::calculate_line_row_height(
+            self.editor_font_size(),
+            self.state.preferences.line_height,
+        )
+        .max(1.0);
+        let target_y = (target_vis_idx as f32 * row_h).clamp(0.0, editor_max);
+        Some((target_vis_idx, editor_max, target_y))
+    }
+
+    fn scroll_editor_to_physical_line_immediate(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target_vis_idx, editor_max, target_y)) =
+            self.editor_target_for_physical_line(phys_line, window)
+        else {
+            cx.notify();
+            return;
+        };
+        if editor_max <= 0.5 {
+            self.editor_scroll_handle
+                .scroll_to_item_strict(target_vis_idx, ScrollStrategy::Top);
+            cx.notify();
+        } else {
+            self.apply_editor_outline_scroll(target_y, cx);
+        }
+    }
+
+    fn scroll_editor_to_physical_line(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target_vis_idx, editor_max, target_y)) =
+            self.editor_target_for_physical_line(phys_line, window)
+        else {
+            cx.notify();
+            return;
+        };
+        if editor_max <= 0.5 {
+            self.editor_scroll_handle
+                .scroll_to_item_strict(target_vis_idx, ScrollStrategy::Top);
+            cx.notify();
+        } else {
+            self.animate_editor_scroll_to(target_y, window, cx);
+        }
+    }
+
+    fn animate_editor_scroll_to(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let (start, _, _) = self.editor_scroll_metrics();
+        let ms = outline_scroll_duration_ms(target - start);
+        if self.state.preferences.reduce_motion || ms == 0 {
+            self.apply_editor_outline_scroll(target, cx);
+            return;
+        }
+        let began = std::time::Instant::now();
+        let view = cx.entity().downgrade();
+        let handle = window.window_handle();
+        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
+            app.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
+            let offset = start + (target - start) * outline_scroll_ease(t);
+            let alive = handle
+                .update(app, |_, _window, app| {
+                    view.update(app, |this, cx| {
+                        this.apply_editor_outline_scroll(offset, cx);
+                        if t >= 1.0 {
+                            this.outline_scroll_task = None;
+                        }
+                    })
+                    .is_ok()
+                })
+                .unwrap_or(false);
+            if !alive || t >= 1.0 {
+                break;
+            }
+        }));
+    }
+
+    fn apply_editor_outline_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
+        let handle = self.editor_scroll_handle.0.borrow().base_handle.clone();
+        let max_y = f32::from(handle.max_offset().y).max(0.0);
+        let clamped = offset.clamp(0.0, max_y);
+        handle.set_offset(point(handle.offset().x, px(-clamped)));
+        cx.notify();
+    }
+
     fn preview_scroll_to_ratio(&mut self, ratio: f32, window: &mut Window, cx: &mut Context<Self>) {
         let ratio = ratio.clamp(0.0, 1.0);
         self.cancel_pending_preview_seek();
@@ -2970,7 +3138,7 @@ impl WorkspaceView {
         if let Some(path) = &self.selected_directory {
             if let Some(mapped) = zmark_core::file_ops::remap_path(path, old, new) { self.selected_directory = Some(mapped); }
         }
-        self.folder_transitions.retain(|path, _| !path.starts_with(old));
+        self.folder_springs.retain(|path, _| !path.starts_with(old));
         self.local_image_task = None;
         self.local_images.lock().unwrap().refresh();
         self.syntax_cancel_flag.store(true, Ordering::Relaxed);
@@ -2981,7 +3149,7 @@ impl WorkspaceView {
 
     pub fn toggle_folder(&mut self, root: usize, path: &Path, cx: &mut Context<Self>) {
         let Some(expanded) = self.state.folder_expanded(path) else { return; };
-        self.folder_transitions.entry(path.to_path_buf()).or_default();
+        self.folder_springs.entry(path.to_path_buf()).or_default();
         if self.state.toggle_root_folder(root, path) {
             if expanded && self.rename_target.as_ref().and_then(|k| k.as_path()).is_some_and(|p| p != path && p.starts_with(path)) {
                 self.finish_rename(false, cx);
@@ -2989,6 +3157,22 @@ impl WorkspaceView {
             self.state.persist_expanded_folders();
             cx.notify();
         }
+    }
+
+    pub fn toggle_outline_node(
+        &mut self,
+        key: &crate::views::drawer::OutlineNodeKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active_key) = self.state.active.clone() else {
+            return;
+        };
+        self.outline_springs.entry(key.clone()).or_default();
+        let set = self.collapsed_outline_nodes.entry(active_key).or_default();
+        if !set.insert(key.clone()) {
+            set.remove(key);
+        }
+        cx.notify();
     }
 
     pub fn trigger_save(&mut self, cx: &mut Context<Self>) {
@@ -3941,6 +4125,7 @@ impl WorkspaceView {
                             .into_any_element()
                     } else {
                         let tooltip = tooltip_text.clone();
+                        let tooltip_colors = theme.tooltip_colors();
                         div()
                             .id("canvas_document_title")
                             .flex()
@@ -3953,7 +4138,7 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .tooltip(move |_window, cx| {
                                 let t = tooltip.clone();
-                                cx.new(|_| TooltipView { text: t }).into()
+                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -4656,22 +4841,52 @@ impl Render for WorkspaceView {
             });
         }
 
-        let folder_targets = self.state.workspace_roots.iter().flat_map(|root| {
-            fn paths(nodes: &[crate::state::FileTreeNode], out: &mut Vec<(PathBuf, (bool, usize))>) {
-                for node in nodes.iter().filter(|node| node.is_dir) { out.push((node.path.clone(), (node.is_expanded, folder_rows(node)))); paths(&node.children, out); }
+        let mut folder_motions = HashMap::new();
+        if (self.state.drawer_open || self.drawer_closing)
+            && self.state.drawer_tab == crate::state::DrawerTab::Files
+        {
+            let folder_targets = self
+                .state
+                .workspace_roots
+                .iter()
+                .flat_map(|root| {
+                    fn paths(
+                        nodes: &[crate::state::FileTreeNode],
+                        springs: &HashMap<PathBuf, crate::views::motion::FolderSpring>,
+                        out: &mut Vec<(PathBuf, (bool, usize))>,
+                    ) {
+                        for node in nodes.iter().filter(|node| node.is_dir) {
+                            let active = node.is_expanded
+                                || springs.get(&node.path).is_some_and(|s| s.is_running());
+                            out.push((node.path.clone(), (node.is_expanded, folder_rows(node))));
+                            if active {
+                                paths(&node.children, springs, out);
+                            }
+                        }
+                    }
+                    let mut out = vec![(
+                        root.path.clone(),
+                        (root.is_expanded, folder_rows_in(&root.tree)),
+                    )];
+                    let root_active = root.is_expanded
+                        || self
+                            .folder_springs
+                            .get(&root.path)
+                            .is_some_and(|s| s.is_running());
+                    if root_active {
+                        paths(&root.tree, &self.folder_springs, &mut out);
+                    }
+                    out
+                })
+                .collect::<HashMap<_, _>>();
+            self.folder_springs
+                .retain(|path, _| folder_targets.contains_key(path));
+            for (path, (expanded, rows)) in folder_targets {
+                let spring = self.folder_springs.entry(path.clone()).or_default();
+                let target = if expanded { 1.0 } else { 0.0 };
+                let sample = spring.sample(target, rows, window, cx);
+                folder_motions.insert(path, sample);
             }
-            let mut out = vec![(root.path.clone(), (root.is_expanded, folder_rows_in(&root.tree)))];
-            paths(&root.tree, &mut out);
-            out
-        }).collect::<HashMap<_, _>>();
-        self.folder_transitions.retain(|path, _| folder_targets.contains_key(path));
-        let mut folder_values = HashMap::new();
-        for (path, (expanded, rows)) in folder_targets {
-            let transition = self.folder_transitions.entry(path.clone()).or_default();
-            let target = if expanded { 1.0 } else { 0.0 };
-            let policy = gpui_base::motion::Transition::new(std::time::Duration::from_millis(folder_motion_ms(rows))).ease(gpui::ease_out_quint());
-            let value = transition.sample(target, policy, window, cx);
-            folder_values.insert(path, value.value);
         }
         if !self.sidebar_selection.lock().unwrap().initialized {
             if let Some(key) = self.state.active.clone() {
@@ -4690,6 +4905,55 @@ impl Render for WorkspaceView {
         );
         let dirty_generation = self.dirty_pulse_generation;
         let reduce_motion = self.state.preferences.reduce_motion;
+        if self.outline_transition_doc != self.state.active {
+            self.outline_springs.clear();
+            self.outline_transition_doc = self.state.active.clone();
+        }
+        let outline_headings = if (self.state.drawer_open || self.drawer_closing)
+            && self.state.drawer_tab == crate::state::DrawerTab::Outline
+        {
+            self.state.doc().parsed.headings()
+        } else {
+            Vec::new()
+        };
+        let collapsed_outline = self
+            .state
+            .active
+            .as_ref()
+            .and_then(|k| self.collapsed_outline_nodes.get(k))
+            .cloned()
+            .unwrap_or_default();
+        let mut outline_motions = HashMap::new();
+        if !outline_headings.is_empty() {
+            let outline_tree = crate::views::drawer::build_outline_tree(&outline_headings);
+            let mut parent_states = Vec::new();
+            crate::views::drawer::collect_outline_parent_states(
+                &outline_tree,
+                &collapsed_outline,
+                &mut parent_states,
+            );
+            let valid_keys: std::collections::HashSet<_> =
+                parent_states.iter().map(|(k, _, _)| k.clone()).collect();
+            self.outline_springs.retain(|k, _| valid_keys.contains(k));
+            for (key, expanded, rows) in parent_states {
+                let target = if expanded { 1.0 } else { 0.0 };
+                let sample = if reduce_motion {
+                    crate::views::motion::SpringSample {
+                        value: target,
+                        velocity: 0.0,
+                        running: false,
+                    }
+                } else {
+                    self.outline_springs
+                        .entry(key.clone())
+                        .or_default()
+                        .sample(target, rows, window, cx)
+                };
+                outline_motions.insert(key, sample);
+            }
+        } else {
+            self.outline_springs.clear();
+        }
         let export_notice_closing = self.export_notice_closing;
         let export_notice_generation = self.export_notice_generation;
         let theme = &self.state.theme;
@@ -4797,14 +5061,7 @@ impl Render for WorkspaceView {
         let on_select_heading =
             Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
                 view_heading.update(cx, |this, cx| {
-                    this.cancel_pending_preview_seek();
-                    this.end_preview_scroll_drag();
-                    this.cancel_synced_scroll();
-                    let target = this
-                        .preview_list
-                        .offset_for_block(block_idx, 0.0)
-                        .clamp(0.0, this.preview_list.max_scroll());
-                    this.animate_preview_scroll_to(target, window, cx);
+                    this.jump_to_heading(block_idx, window, cx);
                 });
             });
 
@@ -5447,6 +5704,12 @@ impl Render for WorkspaceView {
                                             if let Some(paths) = this.sidebar_undo.clone() { this.persist_sidebar_hidden(paths,false,cx); }
                                         });
                                     });
+                                    let outline_view = cx.entity().clone();
+                                    let on_toggle_outline = Arc::new(move |key: &crate::views::drawer::OutlineNodeKey, _: &mut Window, cx: &mut App| {
+                                        outline_view.update(cx, |this, cx| {
+                                            this.toggle_outline_node(key, cx);
+                                        });
+                                    });
                                     let os = cx.platform_info().os;
                                     let search_params = crate::views::drawer::DrawerSearchParams {
                                         search_query: self.state.search_query.clone(),
@@ -5470,7 +5733,8 @@ impl Render for WorkspaceView {
                                         undo_available: self.sidebar_undo.as_ref().is_some_and(|paths| !paths.is_empty()),
                                         on_undo: Some(on_undo),
                                         on_remove_path: Some(on_remove_path),
-                                        folder_values: folder_values.clone(),
+                                        folder_motions: folder_motions.clone(),
+                                        drawer_width: drawer_w,
                                         rename_target: if self.is_renaming && self.rename_in_sidebar { self.rename_target.clone() } else { None },
                                         rename_input: self.rename_input.clone().filter(|_| self.is_renaming && self.rename_in_sidebar),
                                         on_select_directory: Some(on_select_directory),
@@ -5490,6 +5754,9 @@ impl Render for WorkspaceView {
                                             zmark_core::config::ShortcutActionId::NewDraft,
                                             os,
                                         ),
+                                        collapsed_outline: collapsed_outline.clone(),
+                                        outline_motions: outline_motions.clone(),
+                                        on_toggle_outline: Some(on_toggle_outline),
                                     };
                                     crate::views::drawer::render_drawer_with_search(
                                         is_fullscreen,
@@ -5498,7 +5765,7 @@ impl Render for WorkspaceView {
                                         &loose_docs,
                                         &self.state.open_docs,
                                         self.state.active.as_ref(),
-                                        &self.state.doc().parsed.headings(),
+                                        &outline_headings,
                                         theme,
                                         strings,
                                         &self.drawer_scroll_handle,
@@ -6056,6 +6323,9 @@ impl Render for WorkspaceView {
                                                             .h_full()
                                                             .relative()
                                                             .min_w(ui_rem(0.))
+                                                            .on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, _cx| {
+                                                                this.cancel_pending_preview_seek();
+                                                            }))
                                                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                                                                 window.focus(&this.focus_handle, cx);
                                                                 this.search_focused = false;
@@ -6380,29 +6650,6 @@ impl Render for WorkspaceView {
     }
 }
 
-// Floating tooltip micro-capsule with dark frosted styling
-#[derive(Clone)]
-pub(crate) struct TooltipView {
-    pub(crate) text: String,
-}
-
-impl Render for TooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(0x18181bf2))
-            .border_1()
-            .border_color(rgba(0x3f3f4640))
-            .text_size(ui_rem(11.))
-            .text_color(rgb(0xf4f4f5))
-            .font_family(crate::platform::ui_font())
-            .shadow_md()
-            .child(self.text.clone())
-    }
-}
-
 // Minimalist vector icon button helper with tooltips and hover capsule
 fn render_icon_button<F>(
     id: impl Into<ElementId>,
@@ -6416,11 +6663,12 @@ where
     F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 {
     let text = tooltip_text.into();
+    let tooltip_colors = theme.tooltip_colors();
     let base = div()
         .id(id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| TooltipView { text: t }).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))
@@ -6704,12 +6952,13 @@ where
     F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 {
     let text = tooltip_text.into();
+    let tooltip_colors = theme.tooltip_colors();
     let (bg_color, text_color) = mode_tab_colors(active, theme);
     let base = div()
         .id(tab_id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| TooltipView { text: t }).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))
