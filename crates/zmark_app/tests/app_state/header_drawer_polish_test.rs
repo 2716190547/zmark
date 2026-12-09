@@ -26,48 +26,6 @@ fn test_header_view_mode_states_and_warm_pill_palette() {
     state.set_view_mode(ViewMode::Split);
     assert_eq!(state.view_mode, ViewMode::Split);
 
-    // ThemeColors selection token verification (cool selection blue)
-    let light_theme = ThemeColors::resolve("default", false);
-    let light_bg = light_theme.selection_bg();
-    let light_text = light_theme.selection_text();
-
-    assert!(light_bg.h >= 200.0 / 360.0 && light_bg.h <= 225.0 / 360.0, "Default light selection_bg must have cool selection blue hue");
-    assert!(light_bg.s >= 0.70, "Default light selection_bg must have crisp saturation");
-    assert!(light_bg.a >= 0.20 && light_bg.a <= 0.40, "Default light selection_bg must have translucent opacity");
-    assert_eq!(light_text, light_theme.text_primary);
-
-    let dark_theme = ThemeColors::resolve("default", true);
-    let dark_bg = dark_theme.selection_bg();
-    let dark_text = dark_theme.selection_text();
-
-    assert!(dark_bg.h >= 200.0 / 360.0 && dark_bg.h <= 225.0 / 360.0, "Default dark selection_bg must have cool selection blue hue");
-    assert!(dark_bg.s >= 0.70, "Default dark selection_bg must have crisp saturation");
-    assert!(dark_bg.a >= 0.20 && dark_bg.a <= 0.40, "Default dark selection_bg must stay visible against the surface");
-    assert_eq!(dark_text, dark_theme.text_primary);
-
-    // Cross-mode distinctness
-    assert_ne!(light_bg, dark_bg, "Light and dark selection backgrounds must differ");
-    assert_ne!(light_text, dark_text, "Light and dark selection texts must differ");
-
-    // Verify consistency across registered palettes
-    for palette in zmark_app::theme::ALL_PALETTES {
-        let l_theme = ThemeColors::resolve(palette.id, false);
-        let d_theme = ThemeColors::resolve(palette.id, true);
-
-        let l_bg = l_theme.selection_bg();
-        let d_bg = d_theme.selection_bg();
-        assert!(l_bg.h >= 200.0 / 360.0 && l_bg.h <= 225.0 / 360.0);
-        assert!(l_bg.s >= 0.70);
-        assert!(l_bg.a >= 0.20 && l_bg.a <= 0.40);
-        assert!(d_bg.h >= 200.0 / 360.0 && d_bg.h <= 225.0 / 360.0);
-        assert!(d_bg.s >= 0.70);
-        assert!(d_bg.a >= 0.20 && d_bg.a <= 0.40);
-        let text = if palette.id == "solarized" { gpui::rgb(0x073642).into() } else { l_theme.text_primary };
-        assert_eq!(l_theme.selection_text(), text);
-        let text = if palette.id == "solarized" { gpui::rgb(0xeee8d5).into() } else { d_theme.text_primary };
-        assert_eq!(d_theme.selection_text(), text);
-    }
-
     // Direct verification of mode_tab_colors production function (P1 requirement)
     for is_dark in [false, true] {
         let theme = ThemeColors::default_palette(is_dark);

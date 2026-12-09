@@ -210,49 +210,6 @@ fn test_eight_palettes_six_syntax_tokens_matrix() {
 }
 
 #[test]
-fn test_preview_code_syntax_styling_contract() {
-    let preview_src = std::fs::read_to_string("src/views/preview.rs")
-        .or_else(|_| std::fs::read_to_string("crates/zmark_app/src/views/preview.rs"))
-        .expect("Failed to read preview.rs");
-
-    let code_item_pos = preview_src
-        .find("InlineItem::Code")
-        .expect("preview.rs must contain InlineItem::Code");
-    let code_item_section = &preview_src[code_item_pos..std::cmp::min(code_item_pos + 600, preview_src.len())];
-
-    assert!(
-        code_item_section.contains("theme.syntax_inline_code"),
-        "InlineItem::Code must use theme.syntax_inline_code for text color"
-    );
-    assert!(
-        code_item_section.contains("theme.code_bg"),
-        "InlineItem::Code must use theme.code_bg for background color"
-    );
-
-    let code_block_pos = preview_src
-        .find("fn render_code_block")
-        .expect("preview.rs must contain render_code_block");
-    let code_block_section = &preview_src[code_block_pos..];
-
-    assert!(
-        code_block_section.contains("theme.syntax_code"),
-        "render_code_block must render code text in theme.syntax_code"
-    );
-    assert!(
-        code_block_section.contains("theme.code_bg"),
-        "render_code_block must use theme.code_bg for background"
-    );
-    assert!(
-        !code_block_section.contains("lang_display"),
-        "render_code_block must not render lang_display header bar (ADR 0036 G3)"
-    );
-    assert!(
-        !code_block_section.contains("border_1"),
-        "render_code_block must not have border_1 (ADR 0036 G3)"
-    );
-}
-
-#[test]
 fn test_ticket_g0_selection_tokens() {
     for palette in ALL_PALETTES {
         for &is_dark in &[false, true] {

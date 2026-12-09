@@ -445,11 +445,12 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
 
     // Test selection overlay: simulate selection over xmlns attribute (char offset 9..14 in code block)
     cx.update(|_window, cx| {
-        view.update(cx, |this, _cx| {
+        view.update(cx, |this, cx| {
             this.preview_selection = Some(zmark_app::views::preview::PreviewSelectionRange {
                 anchor: zmark_app::views::preview::PreviewCharPosition { block_ix: 1, char_offset: 9 },
                 head: zmark_app::views::preview::PreviewCharPosition { block_ix: 1, char_offset: 14 },
             });
+            cx.notify();
         });
     });
 

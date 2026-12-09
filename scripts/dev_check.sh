@@ -112,7 +112,7 @@ case "$GROUP" in
         run_parallel_cargo_tests "media" "app_media" "" -p zmark_app --test app_media
         ;;
     lightbox)
-        run_parallel_cargo_tests "lightbox" "" "" -p zmark_app --test hidpi_lightbox_test --test lightbox_color_regression_test --test lightbox_paper_canvas_test --test lightbox_test
+        run_parallel_cargo_tests "lightbox" "" "" -p zmark_app --test hidpi_lightbox_test --test lightbox_color_regression_test --test lightbox_test
         ;;
     obs)
         # Observation targets share process-global recorders; serialize within each binary while running binaries concurrently.

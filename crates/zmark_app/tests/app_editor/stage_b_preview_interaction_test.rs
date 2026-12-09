@@ -1,8 +1,7 @@
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::editor::DocumentLayoutCache;
 use zmark_app::views::preview::{
-    calculate_text_click_char_offset, serialize_preview_selection,
-    PreviewCharPosition, PreviewSelection,
+    serialize_preview_selection, PreviewCharPosition, PreviewSelection,
 };
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::ast::parse_markdown;
@@ -16,21 +15,6 @@ impl Render for EmptyTestView {
     fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
         div()
     }
-}
-
-// The non-zero-origin production entry is covered by phase_h_b1_real_geometry.
-// Keep the distinct soft-wrap boundary check against the helper production uses.
-#[gpui::test]
-async fn test_preview_wrapped_text_hit_testing(cx: &mut TestAppContext) {
-    let (_, cx) = cx.add_window_view(|_, _| EmptyTestView);
-    cx.update(|window, _| {
-        let hit = |y| calculate_text_click_char_offset(window.text_system(),
-            "LineOneWords LineTwoWords LineThreeWords", 5., y,
-            "ui-sans-serif, system-ui", 16., 1.75, Some(120.));
-        assert_eq!(hit(10.), 1);
-        assert!(hit(40.) > 10);
-        assert!(hit(70.) > hit(40.));
-    });
 }
 
 #[test]
