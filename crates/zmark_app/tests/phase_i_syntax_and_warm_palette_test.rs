@@ -461,10 +461,15 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
     let selected_xmlns = selected_highlights.iter().find(|(r, _)| r.start == 9 && r.end == 14);
     let (_sel_range, sel_style) = selected_xmlns.expect("xmlns highlight must exist under selection");
     let actual_theme = view.read_with(cx, |workspace, _| workspace.state.theme.clone());
-    assert_eq!(sel_style.background_color, Some(actual_theme.selection_bg()),
-        "Selection background must follow the current native selection token");
-    assert_eq!(sel_style.color, Some(actual_theme.text_selection_foreground()),
-        "Selected code must use the native foreground while keeping its exact range");
+    assert_eq!(sel_style.background_color, None,
+        "Option A selection renders behind text without splitting StyledText background_color");
+    assert_eq!(sel_style.color, Some(actual_theme.syntax_attribute),
+        "Selected code must preserve its syntax color");
+    assert_eq!(
+        obs::last_code_selection(),
+        Some((Some(9..14), actual_theme.preview_selection_bg(true))),
+        "Code block selection quad must match the exact byte range and preview_selection_bg"
+    );
 }
 
 /// Test 9: Real Workspace Editor Render & Token Kind Observation

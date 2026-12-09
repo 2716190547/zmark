@@ -210,32 +210,56 @@ impl ThemeColors {
     }
 
     /// Adaptive selection background:
-    /// In default and claude palettes, slightly warm-tinted selection background per Phase H specification.
-    /// Other light palettes keep a neutral translucent tint. Other dark palettes tint the
-    /// selection with their accent: a 7% text-colour wash had only 1.1-1.4:1 contrast against
-    /// the surface and was nearly invisible.
+    /// Crisp cool selection blue across all palettes when native macOS selection is unset.
     pub fn selection_bg(&self) -> Hsla {
         if let Some((_, background, _)) = self.native_selection { return background; }
-        match self.id {
-            "default" => {
-                if self.is_dark {
-                    Hsla { h: 32.0 / 360.0, s: 0.35, l: 0.60, a: 0.26 }
-                } else {
-                    Hsla { h: 38.0 / 360.0, s: 0.70, l: 0.52, a: 0.40 }
-                }
+        if self.is_dark {
+            Hsla {
+                h: 212.0 / 360.0,
+                s: 0.78,
+                l: 0.56,
+                a: if self.id == "solarized" { 0.26 } else { 0.34 },
             }
-            "claude" => {
-                if self.is_dark {
-                    Hsla { h: 35.0 / 360.0, s: 0.45, l: 0.60, a: 0.26 }
-                } else {
-                    Hsla { h: 35.0 / 360.0, s: 0.75, l: 0.52, a: 0.40 }
-                }
-            }
-            _ if self.is_dark => self
-                .accent
-                .opacity(if self.id == "solarized" { 0.26 } else { 0.30 }),
-            _ => self.accent.opacity(0.30),
+        } else {
+            Hsla { h: 212.0 / 360.0, s: 0.85, l: 0.56, a: 0.30 }
         }
+    }
+
+    pub fn inactive_selection_bg(&self) -> Hsla {
+        if self.is_dark {
+            Hsla { h: 212.0 / 360.0, s: 0.10, l: 0.65, a: 0.20 }
+        } else {
+            Hsla { h: 212.0 / 360.0, s: 0.08, l: 0.50, a: 0.20 }
+        }
+    }
+
+    /// Preview selection background rendered behind text without overriding syntax colors.
+    pub fn preview_selection_bg(&self, focused: bool) -> Hsla {
+        if !focused {
+            return self.inactive_selection_bg();
+        }
+        if let Some((active, native_bg, _)) = self.native_selection {
+            if !active {
+                return self.inactive_selection_bg();
+            }
+            if native_bg.a > 0.85 {
+                let s = if native_bg.s < 0.15 {
+                    native_bg.s
+                } else if self.is_dark {
+                    native_bg.s.clamp(0.55, 0.80)
+                } else {
+                    native_bg.s.clamp(0.55, 0.88)
+                };
+                let a = if self.is_dark {
+                    if self.id == "solarized" { 0.26 } else { 0.34 }
+                } else {
+                    0.30
+                };
+                return Hsla { h: native_bg.h, s, l: 0.56, a };
+            }
+            return native_bg;
+        }
+        self.selection_bg()
     }
 
     /// Shared control selection, independent of document text selection.

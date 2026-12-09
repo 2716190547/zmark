@@ -142,9 +142,9 @@ fn test_mermaid_zoom_button_styling_contrast() {
     let light_hover = light_theme.hover_bg();
     let light_text = light_theme.selection_text();
 
-    assert!(light_bg.h >= 25.0 / 360.0 && light_bg.h <= 45.0 / 360.0, "selection_bg must have warm hue");
-    assert!(light_bg.s >= 0.30, "selection_bg must have warm saturation");
-    assert!(light_bg.a >= 0.10 && light_bg.a <= 0.45, "selection_bg must have subtle warm opacity per Phase H");
+    assert!(light_bg.h >= 200.0 / 360.0 && light_bg.h <= 225.0 / 360.0, "selection_bg must have cool selection blue hue");
+    assert!(light_bg.s >= 0.70, "selection_bg must have crisp saturation");
+    assert!(light_bg.a >= 0.20 && light_bg.a <= 0.40, "selection_bg must have translucent opacity");
     assert_eq!(light_hover, light_theme.text_primary.opacity(0.04));
     assert_eq!(light_text, light_theme.text_primary);
     assert_eq!(light_text.a, 1.0, "selection_text must be opaque");
@@ -155,9 +155,9 @@ fn test_mermaid_zoom_button_styling_contrast() {
     let dark_hover = dark_theme.hover_bg();
     let dark_text = dark_theme.selection_text();
 
-    assert!(dark_bg.h >= 25.0 / 360.0 && dark_bg.h <= 45.0 / 360.0, "selection_bg must have warm hue");
-    assert!(dark_bg.s >= 0.30, "selection_bg must have warm saturation");
-    assert!(dark_bg.a >= 0.20 && dark_bg.a <= 0.35, "dark selection_bg must stay visible against the surface");
+    assert!(dark_bg.h >= 200.0 / 360.0 && dark_bg.h <= 225.0 / 360.0, "selection_bg must have cool selection blue hue");
+    assert!(dark_bg.s >= 0.70, "selection_bg must have crisp saturation");
+    assert!(dark_bg.a >= 0.20 && dark_bg.a <= 0.40, "dark selection_bg must stay visible against the surface");
     assert_eq!(dark_hover, dark_theme.text_primary.opacity(0.04));
     assert_eq!(dark_text, dark_theme.text_primary);
     assert_eq!(dark_text.a, 1.0, "selection_text must be opaque");

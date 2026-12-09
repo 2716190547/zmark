@@ -384,6 +384,7 @@ impl WorkspaceView {
         ix: usize,
         offset: usize,
         click_count: usize,
+        shift: bool,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -391,16 +392,56 @@ impl WorkspaceView {
         if self.lightbox.is_open {
             return;
         }
-        let ix = self.exit_block_edit(cx).map_or(ix, |shift| shift.apply(ix));
-        let pos = crate::views::preview::PreviewCharPosition::new(ix, offset);
-        self.preview_selection = Some(crate::views::preview::PreviewSelection::new(pos, pos));
+        let ix = self.exit_block_edit(cx).map_or(ix, |shift_map| shift_map.apply(ix));
         self.is_preview_selecting = true;
         self.preview_focused = true;
         self.preview_autoscroll_accum = 0.0;
         window.focus(&self.focus_handle, cx);
         self.preview_mouse_window_pos = Some(window.mouse_position());
         self.trigger_preview_autoscroll_if_needed(cx);
-        self.pending_block_click = (click_count == 1 && self.block_click_edits(ix)).then_some((ix, offset, position));
+
+        if shift {
+            if let Some(existing) = self.preview_selection {
+                let head = crate::views::preview::PreviewCharPosition::new(ix, offset);
+                self.preview_selection = Some(crate::views::preview::PreviewSelection::new(existing.anchor, head));
+                self.preview_selection_granularity = 1;
+                self.preview_selection_anchor_range = None;
+                self.pending_block_click = None;
+                cx.notify();
+                return;
+            }
+        }
+
+        if click_count >= 2 {
+            let range = self
+                .state
+                .doc()
+                .parsed
+                .blocks
+                .get(ix)
+                .map(|block| {
+                    if click_count >= 3 {
+                        crate::views::preview::preview_paragraph_range_in_block(block, offset)
+                    } else {
+                        crate::views::preview::preview_word_range_in_block(block, offset)
+                    }
+                })
+                .unwrap_or(offset..offset);
+            let start = crate::views::preview::PreviewCharPosition::new(ix, range.start);
+            let end = crate::views::preview::PreviewCharPosition::new(ix, range.end);
+            self.preview_selection = Some(crate::views::preview::PreviewSelection::new(start, end));
+            self.preview_selection_granularity = click_count.clamp(2, 3);
+            self.preview_selection_anchor_range = Some((start, end));
+            self.pending_block_click = None;
+            cx.notify();
+            return;
+        }
+
+        let pos = crate::views::preview::PreviewCharPosition::new(ix, offset);
+        self.preview_selection = Some(crate::views::preview::PreviewSelection::new(pos, pos));
+        self.preview_selection_granularity = 1;
+        self.preview_selection_anchor_range = None;
+        self.pending_block_click = self.block_click_edits(ix).then_some((ix, offset, position));
         cx.notify();
     }
 

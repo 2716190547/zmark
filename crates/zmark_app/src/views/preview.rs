@@ -38,8 +38,8 @@ pub type OnToggleTaskCallback = Arc<dyn Fn(std::ops::Range<usize>, bool, &mut Wi
 pub type OnImageRecoveryCallback = Arc<dyn Fn(std::ops::Range<usize>, String, crate::local_images::RecoveryCandidate, &mut Window, &mut App) + Send + Sync>;
 pub type OnSelectHeadingCallback = Arc<dyn Fn(usize, &mut Window, &mut App) + Send + Sync>;
 pub type OnPreviewAutoscrollCallback = Arc<dyn Fn(f32, &mut Window, &mut App) + Send + Sync>;
-/// A press on block `ix`: rendered char offset, click count, window position.
-pub type OnBlockPressCallback = Arc<dyn Fn(usize, usize, usize, Point<Pixels>, &mut Window, &mut App) + Send + Sync>;
+/// A press on block `ix`: rendered char offset, click count, shift held, window position.
+pub type OnBlockPressCallback = Arc<dyn Fn(usize, usize, usize, bool, Point<Pixels>, &mut Window, &mut App) + Send + Sync>;
 pub type OnPreviewWheelCallback = Arc<dyn Fn(&ScrollEvent, &mut Window, &mut App) + Send + Sync>;
 pub type OnOpenLinkCallback = Arc<dyn Fn(String, &mut Window, &mut App) + Send + Sync>;
 /// Right-click in the preview pane: `(block_ix, block_char_offset, position, hit_url)`.
@@ -78,6 +78,7 @@ pub fn render_preview_pane_with_callbacks(
     callbacks: PreviewCallbacks,
     selection: Option<PreviewSelection>,
     is_selecting: bool,
+    selection_active: bool,
     regions: Arc<RegionsRegistry>,
     syntax_cache: Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
     failures: &[crate::syntax::VisibleSyntaxFailure],
@@ -185,11 +186,13 @@ pub fn render_preview_pane_with_callbacks(
     let item_toc = toc_headings;
     let item_images = images.clone();
     let motion_for_build = block_motions.clone();
+    let selection_bg = item_theme.preview_selection_bg(selection_active);
     let render_block = move |ix: usize| -> Option<AnyElement> {
         let Some(block) = item_parsed.blocks.get(ix) else { return None; };
         let flat = zmark_core::ast::flatten_block(block, "0");
         let block_char_len = flat.text.chars().count();
         let selected_char_range = selection.and_then(|s| s.char_range_for_block(ix, block_char_len));
+        let block_extends_past_end = selection.is_some_and(|s| s.normalized().1.block_ix > ix);
 
         let block_bounds_cell = Arc::new(std::cell::Cell::new(Bounds::default()));
         let bounds_for_canvas = block_bounds_cell.clone();
@@ -226,6 +229,8 @@ pub fn render_preview_pane_with_callbacks(
                     item_callbacks.on_image_recovery.as_ref(),
                     item_callbacks.on_toggle_task.as_ref(),
                     selected_char_range,
+                    selection_bg,
+                    block_extends_past_end,
                     ix,
                     item_regions.clone(),
                     item_syntax_cache.clone(),
@@ -283,6 +288,7 @@ pub fn render_preview_pane_with_callbacks(
             let regions_down = item_regions.clone();
             let regions_move = item_regions.clone();
             let on_open_link = item_callbacks.on_open_link.clone();
+            let parsed_for_down = item_parsed.clone();
 
             item = item
                 .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
@@ -321,7 +327,39 @@ pub fn render_preview_pane_with_callbacks(
                     };
                     cx.stop_propagation();
                     if let Some(ref press) = on_block_press {
-                        press(ix, offset, event.click_count, event.position, window, cx);
+                        press(ix, offset, event.click_count, event.modifiers.shift, event.position, window, cx);
+                        return;
+                    }
+                    if event.click_count >= 3 {
+                        let range = preview_paragraph_range_in_block(
+                            &parsed_for_down.blocks[ix],
+                            offset,
+                        );
+                        on_sel_down(
+                            Some(PreviewSelection::new(
+                                PreviewCharPosition::new(ix, range.start),
+                                PreviewCharPosition::new(ix, range.end),
+                            )),
+                            true,
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    if event.click_count == 2 {
+                        let range = preview_word_range_in_block(
+                            &parsed_for_down.blocks[ix],
+                            offset,
+                        );
+                        on_sel_down(
+                            Some(PreviewSelection::new(
+                                PreviewCharPosition::new(ix, range.start),
+                                PreviewCharPosition::new(ix, range.end),
+                            )),
+                            true,
+                            window,
+                            cx,
+                        );
                         return;
                     }
                     let pos = PreviewCharPosition::new(ix, offset);
@@ -679,6 +717,8 @@ fn render_block_element(
     on_image_recovery: Option<&OnImageRecoveryCallback>,
     on_toggle_task: Option<&OnToggleTaskCallback>,
     selected_char_range: Option<std::ops::Range<usize>>,
+    selection_bg: Hsla,
+    extends_past_end: bool,
     block_ix: usize,
     regions: Arc<RegionsRegistry>,
     syntax_cache: Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
@@ -718,8 +758,11 @@ fn render_block_element(
             let el_range = seg.and_then(|s| {
                 intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
             });
+            let seg_extends = el_range.is_some()
+                && (extends_past_end
+                    || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(content, theme, font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+            let (inlines_el, text_layout) = render_styled_inlines(content, theme, font_size, el_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
             el = el.child(inlines_el);
 
             with_text_probe(
@@ -749,8 +792,11 @@ fn render_block_element(
             let el_range = seg.and_then(|s| {
                 intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
             });
+            let seg_extends = el_range.is_some()
+                && (extends_past_end
+                    || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, el_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+            let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, el_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
             let el = div()
                 .w_full()
                 .min_w(ui_rem(0.))
@@ -812,6 +858,8 @@ fn render_block_element(
                     copied_code_hash,
                     on_copy,
                     el_range,
+                    selection_bg,
+                    extends_past_end,
                     block_ix,
                     flat_char_offset,
                     regions,
@@ -837,6 +885,8 @@ fn render_block_element(
                     on_image_recovery,
                     on_toggle_task,
                     selected_char_range.clone(),
+                    selection_bg,
+                    extends_past_end,
                     block_ix,
                     regions.clone(),
                     syntax_cache.clone(),
@@ -878,6 +928,8 @@ fn render_block_element(
             on_image_recovery,
             on_toggle_task,
             selected_char_range,
+            selection_bg,
+            extends_past_end,
             block_ix,
             regions,
             syntax_cache.clone(),
@@ -902,7 +954,7 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion);
                 header_cells.push(
                     with_text_probe(
                         table_cell_box(div(), min_w, weight)
@@ -944,7 +996,7 @@ fn render_block_element(
                     let cell_start = cur_offset;
                     let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion);
                     cells.push(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
@@ -1034,13 +1086,15 @@ fn render_styled_inlines(
     theme: &ThemeColors,
     font_size: f32,
     selected_char_range: Option<std::ops::Range<usize>>,
+    selection_bg: Hsla,
+    extends_past_end: bool,
     images: &crate::local_images::SharedImages,
     on_image_recovery: Option<&OnImageRecoveryCallback>,
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
     reduce_motion: bool,
 ) -> (AnyElement, Option<TextLayout>) {
     if !group.0.iter().any(|item| matches!(item, InlineItem::Image { .. })) {
-        let styled = render_styled_text_only(group, theme, font_size, selected_char_range);
+        let styled = render_styled_text_only(group, theme, font_size, selected_char_range, selection_bg, extends_past_end);
         let layout = styled.layout().clone();
         return (styled.into_any_element(), Some(layout));
     }
@@ -1154,7 +1208,7 @@ fn render_styled_inlines(
                         }
                     }
                 }
-                _ => render_styled_text_only(&single, theme, font_size, local_selection).into_any_element(),
+                _ => render_styled_text_only(&single, theme, font_size, local_selection, selection_bg, false).into_any_element(),
             }
         })).into_any_element();
     (el, None)
@@ -1165,7 +1219,9 @@ pub fn render_styled_text_only(
     theme: &ThemeColors,
     _font_size: f32,
     selected_char_range: Option<std::ops::Range<usize>>,
-) -> StyledText {
+    selection_bg: Hsla,
+    extends_past_end: bool,
+) -> SelectableStyledText {
     let mut text = String::new();
     let mut highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = Vec::new();
 
@@ -1247,20 +1303,24 @@ pub fn render_styled_text_only(
     #[cfg(feature = "test-observation")]
     obs::log_highlight(&text, &selected_char_range);
 
-    if let Some(char_range) = selected_char_range {
-        let byte_range = char_range_to_byte_range(&text, char_range);
-        highlights = apply_system_selection_to_highlights(&text, &highlights, byte_range, theme.selection_bg(), theme.text_selection_foreground());
-    }
+    let selection_byte_range = selected_char_range
+        .map(|char_range| char_range_to_byte_range(&text, char_range))
+        .filter(|r| r.start < r.end);
 
     if text.is_empty() {
         text.push(' ');
     }
 
-    StyledText::new(text).with_highlights(highlights)
+    SelectableStyledText::new(
+        StyledText::new(text).with_highlights(highlights),
+        selection_byte_range,
+        selection_bg,
+        extends_past_end,
+    )
 }
 
 pub mod obs {
-    use gpui::{Bounds, HighlightStyle, Pixels};
+    use gpui::{Bounds, HighlightStyle, Hsla, Pixels};
     #[cfg(feature = "test-observation")]
     use std::sync::{Mutex, OnceLock};
 
@@ -1270,6 +1330,8 @@ pub mod obs {
     type RangeLog = Mutex<Vec<(String, Option<std::ops::Range<usize>>)>>;
     #[cfg(feature = "test-observation")]
     type CodeHighlightsLog = Mutex<Vec<(String, Vec<(std::ops::Range<usize>, HighlightStyle)>)>>;
+    #[cfg(feature = "test-observation")]
+    type CodeSelectionLog = Mutex<Vec<(String, Option<std::ops::Range<usize>>, Hsla)>>;
     #[cfg(feature = "test-observation")]
     type EditorTokensLog = Mutex<Vec<(usize, Vec<crate::views::editor::MarkdownToken>)>>;
 
@@ -1289,6 +1351,11 @@ pub mod obs {
         L.get_or_init(Default::default)
     }
     #[cfg(feature = "test-observation")]
+    fn code_selection_log() -> &'static CodeSelectionLog {
+        static L: OnceLock<CodeSelectionLog> = OnceLock::new();
+        L.get_or_init(Default::default)
+    }
+    #[cfg(feature = "test-observation")]
     fn editor_tokens_log() -> &'static EditorTokensLog {
         static L: OnceLock<EditorTokensLog> = OnceLock::new();
         L.get_or_init(Default::default)
@@ -1300,6 +1367,7 @@ pub mod obs {
         bounds_log().lock().unwrap().clear();
         range_log().lock().unwrap().clear();
         code_highlights_log().lock().unwrap().clear();
+        code_selection_log().lock().unwrap().clear();
         editor_tokens_log().lock().unwrap().clear();
     }
     #[allow(dead_code)]
@@ -1347,6 +1415,18 @@ pub mod obs {
     #[cfg(not(feature = "test-observation"))]
     #[inline(always)]
     pub fn last_code_highlights() -> Option<Vec<(std::ops::Range<usize>, HighlightStyle)>> {
+        None
+    }
+
+    #[allow(dead_code)]
+    #[cfg(feature = "test-observation")]
+    pub fn last_code_selection() -> Option<(Option<std::ops::Range<usize>>, Hsla)> {
+        code_selection_log().lock().unwrap().last().map(|(_, r, bg)| (r.clone(), *bg))
+    }
+    #[allow(dead_code)]
+    #[cfg(not(feature = "test-observation"))]
+    #[inline(always)]
+    pub fn last_code_selection() -> Option<(Option<std::ops::Range<usize>>, Hsla)> {
         None
     }
 
@@ -1403,6 +1483,16 @@ pub mod obs {
     #[cfg(not(feature = "test-observation"))]
     #[inline(always)]
     pub(crate) fn log_code_highlights(_code: &str, _highlights: &[(std::ops::Range<usize>, HighlightStyle)]) {}
+
+    #[allow(dead_code)]
+    #[cfg(feature = "test-observation")]
+    pub(crate) fn log_code_selection(code: &str, range: Option<std::ops::Range<usize>>, bg: Hsla) {
+        code_selection_log().lock().unwrap().push((code.to_string(), range, bg));
+    }
+    #[allow(dead_code)]
+    #[cfg(not(feature = "test-observation"))]
+    #[inline(always)]
+    pub(crate) fn log_code_selection(_code: &str, _range: Option<std::ops::Range<usize>>, _bg: Hsla) {}
 
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
@@ -1777,6 +1867,8 @@ fn render_list_element(
     on_image_recovery: Option<&OnImageRecoveryCallback>,
     on_toggle_task: Option<&OnToggleTaskCallback>,
     selected_char_range: Option<std::ops::Range<usize>>,
+    selection_bg: Hsla,
+    extends_past_end: bool,
     block_ix: usize,
     regions: Arc<RegionsRegistry>,
     syntax_cache: Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
@@ -1864,7 +1956,10 @@ fn render_list_element(
             if ci == 0 {
                 if let zmark_core::ast::BlockElement::Paragraph(content) = child {
                     let content_text = content.plain_text();
-                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, images, on_image_recovery, on_open_lightbox, reduce_motion);
+                    let seg_extends = child_range.is_some()
+                        && (extends_past_end
+                            || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
+                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion);
                     first_child_el = Some(
                         with_text_probe(
                             div()
@@ -1905,6 +2000,8 @@ fn render_list_element(
                         on_image_recovery,
                         on_toggle_task,
                         selected_char_range.clone(),
+                        selection_bg,
+                        extends_past_end,
                         block_ix,
                         regions.clone(),
                         syntax_cache.clone(),
@@ -1938,6 +2035,8 @@ fn render_list_element(
                         on_image_recovery,
                         on_toggle_task,
                         selected_char_range.clone(),
+                        selection_bg,
+                        extends_past_end,
                         block_ix,
                         regions.clone(),
                         syntax_cache.clone(),
@@ -1960,6 +2059,8 @@ fn render_list_element(
                         on_image_recovery,
                         on_toggle_task,
                         selected_char_range.clone(),
+                        selection_bg,
+                        extends_past_end,
                         block_ix,
                         regions.clone(),
                         syntax_cache.clone(),
@@ -2135,6 +2236,8 @@ fn render_code_block(
     copied_code_hash: Option<(u64, std::time::Instant)>,
     on_copy: Option<&OnCopyCallback>,
     selected_char_range: Option<std::ops::Range<usize>>,
+    selection_bg: Hsla,
+    extends_past_end: bool,
     block_ix: usize,
     base_char_offset: usize,
     regions: Arc<RegionsRegistry>,
@@ -2180,26 +2283,27 @@ fn render_code_block(
         })
         .collect();
 
-    let highlights = if let Some(char_range) = selected_char_range {
-        let byte_range = char_range_to_byte_range(&code_text, char_range);
-        if byte_range.start < byte_range.end {
-            apply_system_selection_to_highlights(&code_text, &syntax_highlights, byte_range, theme.selection_bg(), theme.text_selection_foreground())
-        } else {
-            syntax_highlights
-        }
-    } else {
-        syntax_highlights
-    };
+    let selection_byte_range = selected_char_range
+        .map(|char_range| char_range_to_byte_range(&code_text, char_range))
+        .filter(|r| r.start < r.end);
 
     #[cfg(feature = "test-observation")]
-    obs::log_code_highlights(&code_text, &highlights);
+    obs::log_code_highlights(&code_text, &syntax_highlights);
+    #[cfg(feature = "test-observation")]
+    obs::log_code_selection(&code_text, selection_byte_range.clone(), selection_bg);
 
-    let styled_text = if highlights.is_empty() {
+    let styled_text = if syntax_highlights.is_empty() {
         StyledText::new(code_text)
     } else {
-        StyledText::new(code_text).with_highlights(highlights)
+        StyledText::new(code_text).with_highlights(syntax_highlights)
     };
-    let text_layout = Some(styled_text.layout().clone());
+    let selectable = SelectableStyledText::new(
+        styled_text,
+        selection_byte_range,
+        selection_bg,
+        extends_past_end,
+    );
+    let text_layout = Some(selectable.layout().clone());
 
     let code_font_size = base_font_size;
     // Short fence language shown in the block's lower-right corner, e.g. "rust".
@@ -2216,7 +2320,7 @@ fn render_code_block(
         .font_family(crate::platform::mono_font())
         .line_height(relative(crate::platform::preview_line_height()))
         .text_color(theme.syntax_code)
-        .child(styled_text);
+        .child(selectable);
 
     if should_wrap {
         content = content.whitespace_normal();

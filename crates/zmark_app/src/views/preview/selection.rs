@@ -95,6 +95,7 @@ pub fn char_range_to_byte_range(s: &str, char_range: std::ops::Range<usize>) -> 
     start..end
 }
 
+#[allow(dead_code)]
 pub fn apply_selection_to_highlights(
     text: &str,
     existing_highlights: &[(std::ops::Range<usize>, HighlightStyle)],
@@ -166,6 +167,7 @@ pub fn apply_selection_to_highlights(
     result
 }
 
+#[allow(dead_code)]
 pub fn apply_system_selection_to_highlights(
     text: &str,
     existing: &[(std::ops::Range<usize>, HighlightStyle)],
@@ -353,7 +355,7 @@ pub(crate) fn with_text_probe(
     .left_0()
     .size_full();
 
-    el.relative().child(probe)
+    el.relative().cursor_text().child(probe)
 }
 
 pub(crate) fn with_text_probe_stateful(
@@ -397,7 +399,326 @@ pub(crate) fn with_text_probe_stateful(
     .left_0()
     .size_full();
 
-    el.relative().child(probe)
+    el.relative().cursor_text().child(probe)
+}
+
+pub struct SelectableStyledText {
+    styled: StyledText,
+    selection_byte_range: Option<std::ops::Range<usize>>,
+    selection_bg: Hsla,
+    extends_past_end: bool,
+}
+
+impl SelectableStyledText {
+    pub fn new(
+        styled: StyledText,
+        selection_byte_range: Option<std::ops::Range<usize>>,
+        selection_bg: Hsla,
+        extends_past_end: bool,
+    ) -> Self {
+        Self {
+            styled,
+            selection_byte_range,
+            selection_bg,
+            extends_past_end,
+        }
+    }
+
+    pub fn layout(&self) -> &TextLayout {
+        self.styled.layout()
+    }
+}
+
+impl IntoElement for SelectableStyledText {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for SelectableStyledText {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.styled.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.styled.prepaint(id, inspector_id, bounds, state, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(ref range) = self.selection_byte_range {
+            if range.start < range.end {
+                let layout = self.styled.layout();
+                let _ = layout.paint_background(window, cx);
+                paint_selection_quads(layout, range.clone(), self.selection_bg, self.extends_past_end, window);
+                let _ = layout.paint_foreground(window, cx);
+                return;
+            }
+        }
+        self.styled.paint(id, inspector_id, bounds, state, prepaint, window, cx);
+    }
+}
+
+struct VisualSelLine {
+    visual_row_index: usize,
+    x0: Pixels,
+    x1: Pixels,
+    line_y: Pixels,
+    line_bottom: Pixels,
+    tight_top: Pixels,
+    tight_bottom: Pixels,
+}
+
+fn paint_selection_quads(
+    layout: &TextLayout,
+    byte_range: std::ops::Range<usize>,
+    color: Hsla,
+    extends_past_end: bool,
+    window: &mut Window,
+) {
+    let bounds = layout.bounds();
+    let line_height = layout.line_height();
+    let lines = layout.line_layouts();
+    if lines.is_empty() || line_height <= px(0.) {
+        return;
+    }
+
+    let mut sel_lines: Vec<VisualSelLine> = Vec::new();
+    let mut hard_line_byte_start: usize = 0;
+    let mut hard_line_y = bounds.origin.y;
+    let mut visual_row_index: usize = 0;
+
+    for (hard_idx, wrapped) in lines.iter().enumerate() {
+        let unwrapped = &wrapped.unwrapped_layout;
+        let hard_len = wrapped.len();
+        let hard_byte_end = hard_line_byte_start + hard_len;
+        let font_size = wrapped.font_size();
+        let metrics_h = wrapped.ascent() + wrapped.descent();
+        let target_h = metrics_h.max(font_size * 1.32).min(line_height);
+        let wrap_bounds = wrapped.wrap_boundaries();
+        let sub_count = wrap_bounds.len() + 1;
+
+        for sub_ix in 0..sub_count {
+            let (sub_byte_start, sub_x_start) = if sub_ix == 0 {
+                (0usize, px(0.))
+            } else {
+                let b = &wrap_bounds[sub_ix - 1];
+                let g = &unwrapped.runs[b.run_ix].glyphs[b.glyph_ix];
+                (g.index, g.position.x)
+            };
+            let (sub_byte_end, sub_x_end) = if sub_ix + 1 == sub_count {
+                (hard_len, unwrapped.width)
+            } else {
+                let b = &wrap_bounds[sub_ix];
+                let g = &unwrapped.runs[b.run_ix].glyphs[b.glyph_ix];
+                (g.index, g.position.x)
+            };
+
+            let sub_y = hard_line_y + line_height * (sub_ix as f32);
+            let g_start = hard_line_byte_start + sub_byte_start;
+            let g_end = hard_line_byte_start + sub_byte_end;
+            let is_last_sub = sub_ix + 1 == sub_count;
+            let is_very_last_line = is_last_sub && hard_idx + 1 == lines.len();
+            let has_trailing_nl = is_last_sub && byte_range.start <= hard_byte_end && byte_range.end > hard_byte_end;
+            let has_block_tail = is_very_last_line && extends_past_end && byte_range.start <= hard_byte_end && byte_range.end >= hard_byte_end;
+            let intersects_chars = byte_range.start < g_end && byte_range.end > g_start;
+
+            if intersects_chars || has_trailing_nl || has_block_tail {
+                let (x0, mut x1) = if intersects_chars {
+                    let local_s = byte_range.start.max(g_start) - hard_line_byte_start;
+                    let local_e = byte_range.end.min(g_end) - hard_line_byte_start;
+                    let x0 = bounds.origin.x + (unwrapped.x_for_index(local_s) - sub_x_start);
+                    let x1 = bounds.origin.x + if local_e == sub_byte_end {
+                        sub_x_end - sub_x_start
+                    } else {
+                        unwrapped.x_for_index(local_e) - sub_x_start
+                    };
+                    (x0, x1)
+                } else {
+                    (bounds.origin.x, bounds.origin.x)
+                };
+
+                if has_trailing_nl || has_block_tail {
+                    x1 = (x1 + font_size * 0.35).min(bounds.right());
+                }
+
+                if x1 > x0 {
+                    let center_y = sub_y + line_height * 0.5;
+                    let tight_top = (center_y - target_h * 0.5).max(sub_y);
+                    let tight_bottom = (center_y + target_h * 0.5).min(sub_y + line_height);
+                    sel_lines.push(VisualSelLine {
+                        visual_row_index,
+                        x0,
+                        x1,
+                        line_y: sub_y,
+                        line_bottom: sub_y + line_height,
+                        tight_top,
+                        tight_bottom,
+                    });
+                }
+            }
+
+            visual_row_index += 1;
+        }
+
+        hard_line_y += line_height * (sub_count as f32);
+        hard_line_byte_start = hard_byte_end + 1;
+    }
+
+    for i in 0..sel_lines.len() {
+        let prev_connected = i > 0 && sel_lines[i - 1].visual_row_index + 1 == sel_lines[i].visual_row_index;
+        let next_connected = i + 1 < sel_lines.len() && sel_lines[i].visual_row_index + 1 == sel_lines[i + 1].visual_row_index;
+        let top = if prev_connected { sel_lines[i].line_y } else { sel_lines[i].tight_top };
+        let bottom = if next_connected { sel_lines[i].line_bottom } else { sel_lines[i].tight_bottom };
+        window.paint_quad(fill(
+            Bounds::from_corners(point(sel_lines[i].x0, top), point(sel_lines[i].x1, bottom)),
+            color,
+        ));
+    }
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{4E00}'..='\u{9FFF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{3040}'..='\u{30FF}'
+            | '\u{AC00}'..='\u{D7AF}'
+    )
+}
+
+fn segment_bounds_for_offset(
+    flat: &zmark_core::ast::FlattenResult,
+    total_chars: usize,
+    offset: usize,
+) -> std::ops::Range<usize> {
+    if flat.segments.is_empty() {
+        return 0..total_chars;
+    }
+    if let Some(seg) = flat
+        .segments
+        .iter()
+        .find(|s| offset >= s.char_range.start && offset < s.char_range.end)
+        .or_else(|| {
+            flat.segments
+                .iter()
+                .find(|s| offset == s.char_range.end)
+        })
+    {
+        return seg.char_range.start.min(total_chars)..seg.char_range.end.min(total_chars);
+    }
+    flat.segments
+        .iter()
+        .min_by_key(|s| {
+            if offset < s.char_range.start {
+                s.char_range.start - offset
+            } else {
+                offset.saturating_sub(s.char_range.end)
+            }
+        })
+        .map(|s| s.char_range.start.min(total_chars)..s.char_range.end.min(total_chars))
+        .unwrap_or(0..total_chars)
+}
+
+pub fn preview_word_range_in_block(block: &BlockElement, char_offset: usize) -> std::ops::Range<usize> {
+    let flat = zmark_core::ast::flatten_block(block, "0");
+    let chars: Vec<char> = flat.text.chars().collect();
+    let seg = segment_bounds_for_offset(&flat, chars.len(), char_offset);
+    if seg.start >= seg.end {
+        return seg.start..seg.start;
+    }
+    let at = char_offset.clamp(seg.start, seg.end - 1);
+    let ch = chars[at];
+    let kind = |c: char| -> u8 {
+        if c == '\n' || c == '\t' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            2
+        } else if is_cjk_char(c) {
+            3
+        } else if c.is_alphanumeric() {
+            4
+        } else {
+            5
+        }
+    };
+    let k = kind(ch);
+    if k == 0 {
+        return at..(at + 1);
+    }
+    let mut start = at;
+    let mut end = at + 1;
+    let same_class = |other: char| -> bool {
+        if k == 5 {
+            other == ch
+        } else {
+            kind(other) == k
+        }
+    };
+    while start > seg.start && same_class(chars[start - 1]) {
+        start -= 1;
+    }
+    while end < seg.end && same_class(chars[end]) {
+        end += 1;
+    }
+    start..end
+}
+
+pub fn preview_paragraph_range_in_block(block: &BlockElement, char_offset: usize) -> std::ops::Range<usize> {
+    let flat = zmark_core::ast::flatten_block(block, "0");
+    let chars: Vec<char> = flat.text.chars().collect();
+    let seg = segment_bounds_for_offset(&flat, chars.len(), char_offset);
+    if seg.start >= seg.end {
+        return seg.start..seg.start;
+    }
+    let at = char_offset.clamp(seg.start, seg.end - 1);
+    let mut start = at;
+    while start > seg.start && chars[start - 1] != '\n' {
+        start -= 1;
+    }
+    let mut end = at;
+    while end < seg.end && chars[end] != '\n' {
+        end += 1;
+    }
+    start..end
 }
 
 fn shape_single_line(

@@ -209,6 +209,8 @@ pub struct WorkspaceView {
     pub preview_focused: bool,
     pub search_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub preview_selection: Option<crate::views::preview::PreviewSelectionRange>,
+    pub(crate) preview_selection_granularity: usize,
+    pub(crate) preview_selection_anchor_range: Option<(crate::views::preview::PreviewCharPosition, crate::views::preview::PreviewCharPosition)>,
     pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
     pub preview_autoscroll_task: Option<gpui::Task<()>>,
@@ -417,6 +419,8 @@ impl WorkspaceView {
             preview_focused: false,
             search_input: None,
             preview_selection: None,
+            preview_selection_granularity: 1,
+            preview_selection_anchor_range: None,
             pending_preview_link: None,
             is_preview_selecting: false,
             preview_autoscroll_task: None,
@@ -2292,7 +2296,7 @@ impl WorkspaceView {
         }
         self.last_preview_sync_offset = self.preview_list.offset();
 
-        if let Some(sel) = self.preview_selection {
+        if self.preview_selection.is_some() {
             let reg = self.rendered_regions.lock().unwrap();
             if let Some(head) = crate::views::preview::hit_test_point_across_all_regions(
                 &reg,
@@ -2300,15 +2304,52 @@ impl WorkspaceView {
                 mouse_pos,
                 &self.state.doc().parsed.blocks,
             ) {
-                self.preview_selection = Some(crate::views::preview::PreviewSelection::new(
-                    sel.anchor, head,
-                ));
+                if let Some(next) = self.extend_preview_selection_to(head) {
+                    self.preview_selection = Some(next);
+                }
             }
         }
     }
 
+    pub(crate) fn extend_preview_selection_to(
+        &self,
+        head: crate::views::preview::PreviewCharPosition,
+    ) -> Option<crate::views::preview::PreviewSelection> {
+        if self.preview_selection_granularity > 1 {
+            if let Some((a_start, a_end)) = self.preview_selection_anchor_range {
+                let range = self
+                    .state
+                    .doc()
+                    .parsed
+                    .blocks
+                    .get(head.block_ix)
+                    .map(|block| {
+                        if self.preview_selection_granularity == 2 {
+                            crate::views::preview::preview_word_range_in_block(block, head.char_offset)
+                        } else {
+                            crate::views::preview::preview_paragraph_range_in_block(block, head.char_offset)
+                        }
+                    })
+                    .unwrap_or(head.char_offset..head.char_offset);
+                let h_start = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.start);
+                let h_end = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.end);
+                return if head < a_start {
+                    Some(crate::views::preview::PreviewSelection::new(a_end, h_start))
+                } else if head > a_end {
+                    Some(crate::views::preview::PreviewSelection::new(a_start, h_end))
+                } else {
+                    Some(crate::views::preview::PreviewSelection::new(a_start, a_end))
+                };
+            }
+        }
+        self.preview_selection
+            .map(|sel| crate::views::preview::PreviewSelection::new(sel.anchor, head))
+    }
+
     fn end_preview_selection(&mut self) {
         self.is_preview_selecting = false;
+        self.preview_selection_granularity = 1;
+        self.preview_selection_anchor_range = None;
         self.preview_autoscroll_task = None;
         self.preview_autoscroll_accum = 0.0;
         self.preview_mouse_window_pos = None;
@@ -5784,6 +5825,7 @@ impl Render for WorkspaceView {
                                     let view = view_for_sel.clone();
                                     view.update(app, |this, cx| {
                                         if this.lightbox.is_open { return; }
+                                        let was_selecting = this.is_preview_selecting;
                                         let mut sel = sel;
                                         // A press outside the open block closes it; the hit was
                                         // made on the parse before the edit, so shift it.
@@ -5795,19 +5837,42 @@ impl Render for WorkspaceView {
                                                 ));
                                             }
                                         }
-                                        if is_selecting || sel.is_none() {
-                                            this.preview_selection = sel;
+                                        if is_selecting && !was_selecting {
+                                            this.preview_selection_granularity = 1;
+                                            this.preview_selection_anchor_range = None;
+                                        } else if is_selecting && was_selecting && this.preview_selection_granularity > 1 {
+                                            if let Some(incoming) = sel {
+                                                sel = this.extend_preview_selection_to(incoming.head);
+                                            }
                                         }
-                                        this.is_preview_selecting = is_selecting;
-                                        if is_selecting {
-                                            this.preview_focused = true;
-                                            this.preview_autoscroll_accum = 0.0;
-                                            window.focus(&this.focus_handle, cx);
+                                        if is_selecting
+                                            && was_selecting
+                                            && sel == this.preview_selection
+                                            && this.preview_focused
+                                            && this.block_edit.is_none()
+                                        {
                                             this.preview_mouse_window_pos = Some(window.mouse_position());
                                             this.trigger_preview_autoscroll_if_needed(cx);
-                                        } else {
-                                            this.end_preview_selection();
+                                            return;
                                         }
+                                        if !is_selecting {
+                                            let changed = was_selecting || (sel.is_none() && this.preview_selection.is_some());
+                                            if sel.is_none() {
+                                                this.preview_selection = None;
+                                            }
+                                            this.end_preview_selection();
+                                            if changed {
+                                                cx.notify();
+                                            }
+                                            return;
+                                        }
+                                        this.preview_selection = sel;
+                                        this.is_preview_selecting = true;
+                                        this.preview_focused = true;
+                                        this.preview_autoscroll_accum = 0.0;
+                                        window.focus(&this.focus_handle, cx);
+                                        this.preview_mouse_window_pos = Some(window.mouse_position());
+                                        this.trigger_preview_autoscroll_if_needed(cx);
                                         cx.notify();
                                     });
                                 });
@@ -5899,9 +5964,9 @@ impl Render for WorkspaceView {
 
                                 let press_view = cx.entity().clone();
                                 let on_block_press: crate::views::preview::OnBlockPressCallback =
-                                    Arc::new(move |ix, offset, clicks, position, window, app| {
+                                    Arc::new(move |ix, offset, clicks, shift, position, window, app| {
                                         press_view.update(app, |this, cx| {
-                                            this.preview_block_press(ix, offset, clicks, position, window, cx);
+                                            this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
                                         });
                                     });
 
@@ -6067,6 +6132,7 @@ impl Render for WorkspaceView {
                                                         preview_callbacks.clone(),
                                                         self.preview_selection,
                                                         self.is_preview_selecting,
+                                                        window.is_window_active() && !self.search_focused,
                                                         self.rendered_regions.clone(),
                                                         self.syntax_cache.clone(),
                                                         &preview_failures,
@@ -6219,6 +6285,7 @@ impl Render for WorkspaceView {
                                                                     preview_callbacks,
                                                                     self.preview_selection,
                                                                     self.is_preview_selecting,
+                                                                    window.is_window_active() && self.preview_focused && !self.search_focused,
                                                                     self.rendered_regions.clone(),
                                                                     self.syntax_cache.clone(),
                                                                     &preview_failures,
