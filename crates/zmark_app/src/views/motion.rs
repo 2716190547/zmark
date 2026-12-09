@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     ease_out_quint, point, px, relative, size, Animation, AnimationExt, AnyElement, App,
     AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, SpringConfig, SpringState,
-    Style, Window,
+    InspectorElementId, IntoElement, LayoutId, Pixels, SharedString, Style, Window,
 };
 
 /// Advances the dirty pulse only on a clean -> dirty transition.
@@ -46,7 +45,12 @@ pub fn animated<E: IntoElement + 'static>(
     }
 }
 
-const SPRING_EPSILON: f32 = 0.002;
+const FOLDER_EASING: gpui_base::motion::Easing = gpui_base::motion::Easing::CubicBezier {
+    x1: 0.32,
+    y1: 0.72,
+    x2: 0.0,
+    y2: 1.0,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SpringSample {
@@ -57,9 +61,12 @@ pub struct SpringSample {
 
 #[derive(Clone, Copy, Debug)]
 struct FolderSpringInner {
-    state: SpringState,
+    from: f32,
     target: f32,
-    updated_at: Instant,
+    started_at: Instant,
+    duration: Duration,
+    last_value: f32,
+    running: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -67,27 +74,29 @@ pub struct FolderSpring {
     inner: Option<FolderSpringInner>,
 }
 
-fn spring_config_for(response_ms: u64, damping_ratio: f32) -> SpringConfig {
-    let omega = std::f32::consts::TAU / (response_ms.max(1) as f32 / 1000.0);
-    SpringConfig::new(omega * omega, 2.0 * damping_ratio * omega, 1.0)
+fn folder_transition_duration(target: f32, rows: usize) -> Duration {
+    let ms = if target >= 0.5 {
+        (175 + rows as u64 * 4).clamp(190, 260)
+    } else {
+        (145 + rows as u64 * 3).clamp(155, 220)
+    };
+    Duration::from_millis(ms)
 }
 
 impl FolderSpring {
     pub fn is_running(&self) -> bool {
-        self.inner.is_some_and(|inner| {
-            (inner.state.position - inner.target).abs() > SPRING_EPSILON
-                || inner.state.velocity.abs() > 0.0
-        })
+        self.inner.is_some_and(|inner| inner.running)
     }
 
     pub fn seed_position(&mut self, position: f32, now: Instant) {
+        let clamped = position.clamp(0.0, 1.0);
         self.inner = Some(FolderSpringInner {
-            state: SpringState {
-                position,
-                velocity: 0.0,
-            },
-            target: position,
-            updated_at: now,
+            from: clamped,
+            target: clamped,
+            started_at: now,
+            duration: Duration::ZERO,
+            last_value: clamped,
+            running: false,
         });
     }
 
@@ -99,14 +108,15 @@ impl FolderSpring {
         cx: &mut App,
     ) -> SpringSample {
         let now = cx.background_executor().now();
+        let target = target.clamp(0.0, 1.0);
         let Some(inner) = &mut self.inner else {
             self.inner = Some(FolderSpringInner {
-                state: SpringState {
-                    position: target,
-                    velocity: 0.0,
-                },
+                from: target,
                 target,
-                updated_at: now,
+                started_at: now,
+                duration: Duration::ZERO,
+                last_value: target,
+                running: false,
             });
             return SpringSample {
                 value: target,
@@ -116,12 +126,12 @@ impl FolderSpring {
         };
 
         if cx.reduce_motion() {
-            inner.state = SpringState {
-                position: target,
-                velocity: 0.0,
-            };
+            inner.from = target;
             inner.target = target;
-            inner.updated_at = now;
+            inner.started_at = now;
+            inner.duration = Duration::ZERO;
+            inner.last_value = target;
+            inner.running = false;
             return SpringSample {
                 value: target,
                 velocity: 0.0,
@@ -129,56 +139,51 @@ impl FolderSpring {
             };
         }
 
-        if (inner.state.position - target).abs() == 0.0
-            && inner.state.velocity == 0.0
-            && inner.target == target
-        {
-            return SpringSample {
-                value: target,
-                velocity: 0.0,
-                running: false,
-            };
-        }
-
-        let config_for = |tgt: f32| {
-            if tgt >= 0.5 {
-                let response_ms = (250 + rows as u64 * 5).clamp(260, 340);
-                spring_config_for(response_ms, 0.66)
-            } else {
-                let response_ms = (185 + rows as u64 * 3).clamp(185, 250);
-                spring_config_for(response_ms, 0.90)
+        let eval = |state: &FolderSpringInner| -> (f32, bool) {
+            if !state.running || state.duration.is_zero() {
+                return (state.target, false);
             }
+            let elapsed = now.saturating_duration_since(state.started_at);
+            if elapsed >= state.duration {
+                return (state.target, false);
+            }
+            let t = (elapsed.as_secs_f32() / state.duration.as_secs_f32()).clamp(0.0, 1.0);
+            let k = FOLDER_EASING.sample(t).clamp(0.0, 1.0);
+            (state.from + (state.target - state.from) * k, true)
         };
 
-        let elapsed = now.saturating_duration_since(inner.updated_at).as_secs_f32();
-        let prev_config = config_for(inner.target);
-        let stepped = prev_config.step(inner.state, inner.target, elapsed);
-
-        let target_config = config_for(target);
-        let snap_closed =
-            target <= 0.0 && stepped.position <= SPRING_EPSILON && stepped.velocity <= 0.0;
-        if snap_closed || target_config.is_settled(stepped, target, SPRING_EPSILON) {
-            inner.state = SpringState {
-                position: target,
-                velocity: 0.0,
-            };
+        let (current, still_running) = eval(inner);
+        if (inner.target - target).abs() > 1e-4 {
+            let distance = (target - current).abs().clamp(0.25, 1.0);
+            let base = folder_transition_duration(target, rows);
+            inner.from = current;
             inner.target = target;
-            inner.updated_at = now;
+            inner.started_at = now;
+            inner.duration = base.mul_f32(distance);
+            inner.last_value = current;
+            inner.running = (target - current).abs() > 1e-4;
+            if inner.running {
+                window.request_animation_frame();
+            }
             return SpringSample {
-                value: target,
+                value: current,
                 velocity: 0.0,
-                running: false,
+                running: inner.running,
             };
         }
 
-        inner.state = stepped;
-        inner.target = target;
-        inner.updated_at = now;
-        window.request_animation_frame();
+        inner.last_value = current;
+        inner.running = still_running;
+        if still_running {
+            window.request_animation_frame();
+        } else {
+            inner.from = target;
+            inner.duration = Duration::ZERO;
+        }
         SpringSample {
-            value: stepped.position,
-            velocity: stepped.velocity,
-            running: true,
+            value: current,
+            velocity: 0.0,
+            running: still_running,
         }
     }
 }
@@ -207,7 +212,7 @@ pub fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
 }
 
 /// Measured vertical reveal that computes child height in `request_layout` so
-/// frame 0 never collapses to 0px, and supports spring overshoot + slide offset.
+/// frame 0 never collapses to 0px, with a subtle vertical slide offset.
 pub struct FolderReveal {
     id: ElementId,
     progress: f32,
@@ -274,11 +279,8 @@ impl Element for FolderReveal {
         let effective_h = self
             .max_animated_height
             .map_or(natural_h, |cap| natural_h.min(cap));
-        let displayed_h = if self.progress <= 1.0 {
-            (effective_h * self.progress.max(0.0)).max(0.0)
-        } else {
-            effective_h + ((self.progress - 1.0) * effective_h).min(12.0)
-        };
+        let progress = self.progress.clamp(0.0, 1.0);
+        let displayed_h = (effective_h * progress).max(0.0);
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
         style.size.height = px(displayed_h).into();
@@ -302,11 +304,8 @@ impl Element for FolderReveal {
             window,
             cx,
         );
-        let y_offset = if self.progress <= 1.0 {
-            px(-8.0 * (1.0 - self.progress.max(0.0)))
-        } else {
-            px(((self.progress - 1.0) * 65.0).min(4.5))
-        };
+        let progress = self.progress.clamp(0.0, 1.0);
+        let y_offset = px(-6.0 * (1.0 - progress));
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.child.prepaint_at(
                 point(bounds.origin.x, bounds.origin.y + y_offset),

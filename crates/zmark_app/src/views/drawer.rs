@@ -633,17 +633,11 @@ pub fn render_drawer_with_search(
                                     open_icon_color,
                                     sample.value,
                                 );
-                                let mut root_folder_svg = svg()
+                                let root_folder_svg = svg()
                                     .path(folder_icon)
                                     .size(ui_rem(14.))
                                     .flex_shrink_0()
                                     .text_color(root_icon_color);
-                                let overshoot = (sample.value - 1.0).max(0.0);
-                                if sample.running && overshoot > 0.001 {
-                                    let scale = 1.0 + (overshoot * 1.4).min(0.10);
-                                    root_folder_svg = root_folder_svg
-                                        .with_transformation(Transformation::scale(size(scale, scale)));
-                                }
 
                                 let title_row = div()
                                     .flex()
@@ -1346,17 +1340,11 @@ fn render_file_tree_nodes(
                 open_icon_color,
                 sample.value,
             );
-            let mut dir_folder_svg = svg()
+            let dir_folder_svg = svg()
                 .path(folder_icon)
                 .size(ui_rem(14.))
                 .flex_shrink_0()
                 .text_color(dir_icon_color);
-            let overshoot = (sample.value - 1.0).max(0.0);
-            if sample.running && overshoot > 0.001 {
-                let scale = 1.0 + (overshoot * 1.4).min(0.10);
-                dir_folder_svg =
-                    dir_folder_svg.with_transformation(Transformation::scale(size(scale, scale)));
-            }
             let (dir_text_color, dir_font_weight) = if is_dimmed {
                 (theme.text_muted.opacity(0.78), FontWeight::NORMAL)
             } else {
@@ -1804,7 +1792,7 @@ fn render_outline_nodes(
             let toggle_key = node.key.clone();
             let on_toggle = params.on_toggle_outline.clone();
             let toggle_selector = format!("drawer_heading_toggle:{}", node.index);
-            let angle = std::f32::consts::FRAC_PI_2 * sample.value.clamp(-0.05, 1.18);
+            let angle = std::f32::consts::FRAC_PI_2 * sample.value.clamp(0.0, 1.0);
             div()
                 .id(("drawer_heading_toggle", node.index))
                 .debug_selector(move || toggle_selector.clone())
