@@ -19,7 +19,7 @@ fn main() {
                 ))),
                 ..Default::default()
             };
-            cx.open_window(options, |window, cx| {
+            let opening = cx.open_window(options, |window, cx| {
                 let view = cx.new(|cx| {
                     WorkspaceView::new(
                         AppState::new_with_preferences_at(document, preferences, config),
@@ -54,7 +54,10 @@ fn main() {
                     .detach()
                 });
                 cx.new(|cx| gpui_component::Root::new(view, window, cx))
+            });
+            cx.spawn(async move |_| {
+                opening.await.unwrap();
             })
-            .unwrap();
+            .detach();
         });
 }

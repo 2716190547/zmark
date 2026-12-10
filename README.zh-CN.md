@@ -67,10 +67,10 @@ flowchart LR
 | 层级 | 核心组件 | 在 ZMark 中的职责 |
 | --- | --- | --- |
 | **语言与工具链** | **Rust `1.100.0`** | 统一产出 macOS、Windows 与 Linux 原生二进制（版本由 `rust-toolchain.toml` 锁定）。 |
-| **桌面 UI 引擎** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
+| **桌面 UI 引擎** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
 | **Markdown 与同步锚点** | **`pulldown-cmark 0.13`** (SIMD) | 高性能 CommonMark / GFM 解析并生成源码行锚点，驱动分屏平滑对齐滚动。 |
 | **代码语法高亮** | **`syntect 5.3`** + **`two-face 0.5.2`** | 覆盖主流编程语言与标记语言高亮（macOS 启用 `onig`，Windows/Linux 启用 `fancy-regex`）。 |
-| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
+| **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
 | **本地图像解码** | **`image 0.25.10`** + macOS ImageIO | 高效解码 PNG、JPEG、GIF、WebP，按纹理预算控制内存并在切走或隐藏时及时释放。 |
 | **配置与发布校验** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | 管理 `config.toml` 用户偏好、稀疏快捷键覆写与带签名更新校验。 |
 
@@ -83,8 +83,6 @@ ZMark/
 │   ├── zmark_app/         # GPUI 桌面工作台、源码/分屏/预览、侧栏与大纲、灯箱与设置窗口
 │   └── release_tool/      # 发行打包与签名更新清单工具
 ├── vendor/
-│   ├── resvg/                   # 裁切分组与滤镜图层边界并优化 clipPath 掩码内存占用
-│   ├── tiny-skia/               # 大尺寸位图缓冲 4 MiB 容量桶化以减少分配器碎片
 │   ├── rusty-mermaid-dagre/     # 复合分组标题间距与 Dagre 布局留白修正
 │   └── rusty-mermaid-diagrams/  # 修复 Mermaid 非 ASCII / 中文字符切片越界问题的本地补丁
 ├── packaging/             # macOS Bundle、Windows Inno Setup 与 Linux 桌面打包配置

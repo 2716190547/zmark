@@ -67,10 +67,10 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
-| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
+| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
 | **Image Decoding** | **`image 0.25.10`** + macOS ImageIO | Local PNG, JPEG, GIF, and WebP previews with bounded texture budgets and fast cleanup. |
 | **Config & Serialization** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | Persistent `config.toml` preferences, sparse custom shortcuts, and signed release update checks. |
 
@@ -83,8 +83,6 @@ ZMark/
 │   ├── zmark_app/         # GPUI desktop workspace, split editor/preview, sidebar drawer, lightbox, settings
 │   └── release_tool/      # Release packaging & signed update feed utilities
 ├── vendor/
-│   ├── resvg/                   # Clamped group/filter layer bounds & clip-mask memory fix
-│   ├── tiny-skia/               # 4 MiB capacity bucketing for large raster buffers
 │   ├── rusty-mermaid-dagre/     # Compound group title spacing during Dagre layout
 │   └── rusty-mermaid-diagrams/  # Vendored UTF-8/CJK char-slicing fix for Mermaid parsing
 ├── packaging/             # macOS, Windows Inno Setup, and Linux desktop metadata

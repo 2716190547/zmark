@@ -211,6 +211,7 @@ pub struct WorkspaceView {
     drawer_close_task: Option<Task<()>>,
     pub settings_window: Option<WindowHandle<gpui_component::Root>>,
     pub settings_view: Option<WeakEntity<crate::views::settings::SettingsWindowView>>,
+    settings_opening: bool,
     pub copied_code_hash: Option<(u64, std::time::Instant)>,
     pub last_scroll_origin: Option<(ScrollOrigin, std::time::Instant)>,
     pub lightbox: LightboxState,
@@ -428,6 +429,7 @@ impl WorkspaceView {
             drawer_close_task: None,
             settings_window: None,
             settings_view: None,
+            settings_opening: false,
             copied_code_hash: None,
             last_scroll_origin: None,
             lightbox: LightboxState::new(),
@@ -2997,6 +2999,10 @@ impl WorkspaceView {
                 return;
             }
         }
+        if self.settings_opening {
+            return;
+        }
+        self.settings_opening = true;
         let workspace = cx.entity().clone();
         let ws = cx.entity().downgrade();
         let preferences = self.state.preferences.clone();
@@ -3006,8 +3012,10 @@ impl WorkspaceView {
 
         cx.defer(move |cx| {
             let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
-            let mut settings_view_weak: Option<WeakEntity<SettingsWindowView>> = None;
-            let handle = cx.open_window(
+            let settings_view_slot: std::rc::Rc<
+                std::cell::RefCell<Option<WeakEntity<SettingsWindowView>>>,
+            > = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let opening = cx.open_window(
                 WindowOptions {
                     titlebar: crate::platform::auxiliary_titlebar_options(
                         &format!("ZMark - {}", strings.settings),
@@ -3017,27 +3025,44 @@ impl WorkspaceView {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    window
-                        .observe_window_appearance(|_window, cx| {
-                            cx.refresh_windows();
-                        })
-                        .detach();
-                    let view = cx.new(|cx| {
-                        SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
-                    });
-                    settings_view_weak = Some(view.downgrade());
-                    let focus_handle = view.read(cx).focus_handle.clone();
-                    window.focus(&focus_handle, cx);
-                    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                {
+                    let settings_view_slot = settings_view_slot.clone();
+                    move |window, cx| {
+                        window
+                            .observe_window_appearance(|_window, cx| {
+                                cx.refresh_windows();
+                            })
+                            .detach();
+                        let view = cx.new(|cx| {
+                            SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
+                        });
+                        *settings_view_slot.borrow_mut() = Some(view.downgrade());
+                        let focus_handle = view.read(cx).focus_handle.clone();
+                        window.focus(&focus_handle, cx);
+                        cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                    }
                 },
             );
-            if let Ok(h) = handle {
-                let _ = workspace.update(cx, |this, _cx| {
-                    this.settings_window = Some(h);
-                    this.settings_view = settings_view_weak;
+            cx.spawn(async move |cx| {
+                let handle = opening.await;
+                let _ = workspace.update(cx, |this, cx| {
+                    this.settings_opening = false;
+                    if let Ok(h) = handle {
+                        this.settings_window = Some(h);
+                        this.settings_view = settings_view_slot.borrow().clone();
+                        if let Some(view) = this.settings_view.as_ref().and_then(|v| v.upgrade()) {
+                            let tab = this.state.settings_tab;
+                            view.update(cx, |settings, cx| {
+                                if settings.current_tab != tab {
+                                    settings.current_tab = tab;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
                 });
-            }
+            })
+            .detach();
         });
     }
 

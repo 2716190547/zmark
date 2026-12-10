@@ -239,14 +239,6 @@ impl FolderReveal {
     }
 }
 
-impl IntoElement for FolderReveal {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for FolderReveal {
     type RequestLayoutState = ();
     type PrepaintState = ();
