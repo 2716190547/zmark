@@ -137,6 +137,7 @@ const copy = zh
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
 		<title>{copy.title}</title>
 		<meta name="description" content={copy.description} />
 		<link rel="icon" type="image/png" href={`${base}favicon.png`} />
@@ -180,9 +181,19 @@ const copy = zh
 		</script>
 		<script is:inline>
 			(() => {
-				const stored = typeof localStorage !== 'undefined' && localStorage.getItem('starlight-theme');
-				const theme = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-				document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+				let stored = '';
+				try {
+					stored = typeof localStorage !== 'undefined' ? (localStorage.getItem('starlight-theme') || '') : '';
+				} catch {}
+				const meta = document.querySelector('meta[name="color-scheme"]');
+				const hasOverride = stored === 'light' || stored === 'dark';
+				if (meta) meta.setAttribute('content', hasOverride ? stored : 'light dark');
+				const theme = hasOverride
+					? stored
+					: window.matchMedia('(prefers-color-scheme: light)').matches
+						? 'light'
+						: 'dark';
+				document.documentElement.dataset.theme = theme;
 				if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 					document.documentElement.classList.add('zm-anim-ready');
 				}
@@ -190,6 +201,9 @@ const copy = zh
 		</script>
 	</head>
 	<body>
+		<a class="zm-skip-link visually-hidden" href="#main-content">
+			{zh ? '跳到主要内容' : 'Skip to main content'}
+		</a>
 		<div class="zm-nav-wrap">
 			<header class="zm-container zm-nav">
 				<a class="zm-brand" href={prefix}>
@@ -197,7 +211,7 @@ const copy = zh
 					<span>ZMark</span>
 				</a>
 
-				<nav class="zm-nav-links" aria-label="Main">
+				<nav class="zm-nav-links" aria-label={zh ? '主导航' : 'Primary'}>
 					<a href={`${prefix}download/`}>{copy.navDownload}</a>
 					<a href={`${prefix}guides/getting-started/`}>{copy.navGuides}</a>
 					<a href={`${prefix}guides/shortcuts/`}>{copy.navShortcuts}</a>
@@ -209,24 +223,73 @@ const copy = zh
 							<path d="M12 2C6.475 2 2 6.475 2 12a9.994 9.994 0 0 0 6.838 9.488c.5.087.687-.213.687-.476 0-.237-.013-1.024-.013-1.862-2.512.463-3.162-.612-3.362-1.175-.113-.287-.6-1.175-1.025-1.412-.35-.188-.85-.65-.013-.663.788-.012 1.35.725 1.538 1.025.9 1.512 2.337 1.087 2.912.825.088-.65.35-1.087.638-1.337-2.225-.25-4.55-1.113-4.55-4.938 0-1.088.387-1.987 1.025-2.687-.1-.25-.45-1.275.1-2.65 0 0 .837-.263 2.75 1.025a9.28 9.28 0 0 1 5 0c1.912-1.3 2.75-1.025 2.75-1.025.55 1.375.2 2.4.1 2.65.637.7 1.025 1.587 1.025 2.687 0 3.838-2.337 4.688-4.562 4.938.362.312.675.912.675 1.85 0 1.337-.013 2.412-.013 2.75 0 .262.188.574.688.474A10.016 10.016 0 0 0 22 12c0-5.525-4.475-10-10-10Z" />
 						</svg>
 					</a>
-					<button type="button" class="zm-icon-btn" id="zm-theme-toggle" aria-label={copy.toggleTheme} title={copy.toggleTheme}>
-						<svg class="zm-theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+					<button type="button" class="zm-icon-btn" id="zm-theme-toggle" title={copy.toggleTheme}>
+						<svg class="zm-theme-icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 							<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
 						</svg>
-						<svg class="zm-theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+						<svg class="zm-theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
 							<circle cx="12" cy="12" r="4" />
 							<path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" />
 						</svg>
+						<span class="visually-hidden zm-theme-label-dark">{zh ? '切换到深色主题' : 'Switch to dark theme'}</span>
+						<span class="visually-hidden zm-theme-label-light">{zh ? '切换到浅色主题' : 'Switch to light theme'}</span>
 					</button>
 					<a class="zm-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a>
+					<button
+						type="button"
+						class="zm-icon-btn zm-drawer-open"
+						id="zm-drawer-open"
+						aria-label={zh ? '打开导航菜单' : 'Open navigation menu'}
+						aria-expanded="false"
+						aria-controls="zm-mobile-drawer"
+					>
+						<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+							<path d="M4 7h16M4 12h16M4 17h16" />
+						</svg>
+					</button>
 				</div>
 			</header>
 		</div>
 
+		<dialog class="zm-drawer" id="zm-mobile-drawer" aria-label={zh ? '导航菜单' : 'Navigation menu'}>
+			<div class="zm-drawer-scroller">
+				<nav class="zm-drawer-sheet" aria-label={zh ? '移动端导航' : 'Mobile'}>
+					<div class="zm-drawer-head">
+						<a class="zm-brand" href={prefix}>
+							<Image src={logoImg} alt="ZMark" width={24} height={24} />
+							<span>ZMark</span>
+						</a>
+						<button
+							type="button"
+							class="zm-icon-btn"
+							id="zm-drawer-close"
+							aria-label={zh ? '关闭导航菜单' : 'Close navigation menu'}
+							autofocus
+						>
+							<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+								<path d="M18 6 6 18M6 6l12 12" />
+							</svg>
+						</button>
+					</div>
+					<ul class="zm-drawer-list">
+						<li><a href={`${prefix}download/`}>{copy.navDownload}</a></li>
+						<li><a href={`${prefix}guides/getting-started/`}>{copy.navGuides}</a></li>
+						<li><a href={`${prefix}guides/shortcuts/`}>{copy.navShortcuts}</a></li>
+						<li><a href={`${prefix}guides/build/`}>{zh ? '从源码构建' : 'Build from source'}</a></li>
+						<li class="zm-drawer-sep" aria-hidden="true"></li>
+						<li><a href={releasesUrl} target="_blank" rel="noopener noreferrer">Releases ({RELEASE_TAG})</a></li>
+						{zh && <li><a href={giteeUrl} target="_blank" rel="noopener noreferrer">{copy.giteeLabel}</a></li>}
+						<li><a href={repoUrl} target="_blank" rel="noopener noreferrer">GitHub</a></li>
+						<li><a class="zm-lang-link" href={switchHref} data-lang-switch={zh ? 'en' : 'zh-cn'}>{copy.navOtherLang}</a></li>
+					</ul>
+				</nav>
+			</div>
+		</dialog>
+
 		<main class="zm-container">
 			<section class="zm-hero">
 				<div class="zm-hero-head">
-					<h1 class="zm-hero-title">{copy.heroTitle}</h1>
+					<h1 class="zm-hero-title" id="main-content" tabindex="-1">{copy.heroTitle}</h1>
 					<p class="zm-hero-sub">{copy.heroSub}</p>
 					<div class="zm-hero-actions">
 						<a class="zm-btn-primary" id="zm-hero-dl" href={`${prefix}download/`}>
@@ -259,7 +322,7 @@ const copy = zh
 					</div>
 					<div class="zm-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
 						<div class="zm-band-art-bg">
-							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={bandWcMist} alt="" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
 						</div>
 						<div class="zm-band-card-3d">
 							<div class="zm-vis-modes">
@@ -297,7 +360,7 @@ const copy = zh
 					</div>
 					<div class="zm-band-visual" data-flip-3d="right" data-draw-svg data-tilt-card aria-hidden="true">
 						<div class="zm-band-art-bg">
-							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={bandWcMist} alt="" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
 						</div>
 						<div class="zm-band-card-3d">
 							<div class="zm-vis-lightbox">
@@ -339,7 +402,7 @@ const copy = zh
 					</div>
 					<div class="zm-band-visual" data-flip-3d="left" data-tilt-card aria-hidden="true">
 						<div class="zm-band-art-bg">
-							<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
+							<Image src={bandWcMist} alt="" loading="lazy" widths={[640, 1080]} sizes="(max-width: 900px) 100vw, 540px" />
 						</div>
 						<div class="zm-band-card-3d">
 							<div class="zm-vis-tree">
@@ -412,15 +475,118 @@ const copy = zh
 				});
 			});
 
+			const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+			const lightMql = window.matchMedia('(prefers-color-scheme: light)');
+			const getSystemTheme = () => (lightMql.matches ? 'light' : 'dark');
+			const applyThemeState = (stored) => {
+				const hasOverride = stored === 'light' || stored === 'dark';
+				if (colorSchemeMeta) {
+					colorSchemeMeta.setAttribute('content', hasOverride ? stored : 'light dark');
+				}
+				document.documentElement.dataset.theme = hasOverride ? stored : getSystemTheme();
+			};
+
 			const toggleBtn = document.getElementById('zm-theme-toggle');
 			toggleBtn?.addEventListener('click', () => {
 				const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 				const next = current === 'dark' ? 'light' : 'dark';
-				document.documentElement.dataset.theme = next;
+				const systemPref = getSystemTheme();
+				const shouldPin = next !== systemPref;
 				try {
-					localStorage.setItem('starlight-theme', next);
+					if (shouldPin) {
+						localStorage.setItem('starlight-theme', next);
+					} else {
+						localStorage.removeItem('starlight-theme');
+					}
 				} catch {}
+				applyThemeState(shouldPin ? next : '');
 			});
+
+			lightMql.addEventListener('change', () => {
+				let stored = '';
+				try {
+					stored = localStorage.getItem('starlight-theme') || '';
+				} catch {}
+				if (stored !== 'light' && stored !== 'dark') {
+					applyThemeState('');
+				}
+			});
+
+			window.addEventListener('storage', (e) => {
+				if (e.key === 'starlight-theme') {
+					applyThemeState(e.newValue || '');
+				}
+			});
+
+			// Mobile navigation drawer (native modal <dialog> + scroll-snap swipe)
+			const drawer = document.getElementById('zm-mobile-drawer');
+			const drawerOpenBtn = document.getElementById('zm-drawer-open');
+			const drawerCloseBtn = document.getElementById('zm-drawer-close');
+			if (drawer instanceof HTMLDialogElement && drawerOpenBtn && drawerCloseBtn) {
+				const scroller = drawer.querySelector('.zm-drawer-scroller');
+				const sheet = drawer.querySelector('.zm-drawer-sheet');
+				if (scroller && sheet) {
+					const openDrawer = async () => {
+						if (drawer.open) return;
+						drawer.showModal();
+						if (!CSS.supports('scroll-initial-target', 'nearest')) {
+							scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' });
+							await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+						}
+						scroller.scrollTo({ left: 0, behavior: 'auto' });
+					};
+					const closeDrawer = () => {
+						if (!drawer.open) return;
+						scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+					};
+
+					if (!CSS.supports('animation-timeline: scroll()')) {
+						scroller.addEventListener(
+							'scroll',
+							() => {
+								const w = sheet.offsetWidth || 1;
+								const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / w));
+								drawer.style.setProperty('--drawer-backdrop', ratio.toFixed(3));
+							},
+							{ passive: true }
+						);
+					}
+
+					const visibleThreshold = Math.min(0.05, 1 / Math.max(window.innerWidth, 320));
+					const drawerObserver = new IntersectionObserver(
+						(entries) => {
+							const entry = entries.at(-1);
+							if (!entry) return;
+							if (entry.intersectionRatio < visibleThreshold && drawer.open) {
+								drawer.close();
+								drawerOpenBtn.setAttribute('aria-expanded', 'false');
+							} else if (entry.intersectionRatio >= 0.99 && drawer.open) {
+								drawerOpenBtn.setAttribute('aria-expanded', 'true');
+							}
+						},
+						{ root: drawer, threshold: [visibleThreshold, 1] }
+					);
+					drawerObserver.observe(sheet);
+
+					drawerOpenBtn.addEventListener('click', openDrawer);
+					drawerCloseBtn.addEventListener('click', closeDrawer);
+					drawer.addEventListener('click', (e) => {
+						if (!sheet.contains(e.target)) closeDrawer();
+					});
+					drawer.addEventListener('cancel', (e) => {
+						if (e.cancelable) {
+							e.preventDefault();
+							closeDrawer();
+						}
+					});
+					drawer.addEventListener('close', () => {
+						drawerOpenBtn.setAttribute('aria-expanded', 'false');
+					});
+					window.matchMedia('(min-width: 768px)').addEventListener('change', (e) => {
+						if (e.matches && drawer.open) drawer.close();
+					});
+				}
+			}
 
 			const ua = navigator.userAgent || '';
 			const plat = navigator.platform || '';
@@ -436,18 +602,39 @@ const copy = zh
 				if (span) span.textContent = osLabel;
 			}
 
-			fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
-				.then((r) => (r.ok ? r.json() : Promise.reject()))
-				.then((rel) => {
-					const verEl = document.getElementById('zm-hero-ver');
-					if (verEl && rel.tag_name) {
-						verEl.textContent = rel.tag_name;
-						if (verEl instanceof HTMLAnchorElement) {
-							verEl.href = `${releasesUrl}/tag/${rel.tag_name}`;
-						}
+			const applyReleaseMeta = (rel) => {
+				const verEl = document.getElementById('zm-hero-ver');
+				if (verEl && rel && rel.tag_name) {
+					verEl.textContent = rel.tag_name;
+					if (verEl instanceof HTMLAnchorElement) {
+						verEl.href = `${releasesUrl}/tag/${rel.tag_name}`;
 					}
-				})
-				.catch(() => {});
+				}
+			};
+			const REL_CACHE_KEY = 'zm-latest-release';
+			let cachedRel = null;
+			try {
+				const raw = sessionStorage.getItem(REL_CACHE_KEY);
+				if (raw) {
+					const parsed = JSON.parse(raw);
+					if (parsed && Date.now() - parsed.ts < 10 * 60 * 1000) {
+						cachedRel = parsed.data;
+					}
+				}
+			} catch {}
+			if (cachedRel) {
+				applyReleaseMeta(cachedRel);
+			} else {
+				fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
+					.then((r) => (r.ok ? r.json() : Promise.reject()))
+					.then((rel) => {
+						applyReleaseMeta(rel);
+						try {
+							sessionStorage.setItem(REL_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: rel }));
+						} catch {}
+					})
+					.catch(() => {});
+			}
 
 			// Reversible scroll-triggered reveals & continuous 3D card flip
 			const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -470,12 +657,14 @@ const copy = zh
 				revealTargets.forEach((el) => el.classList.add('is-visible'));
 			}
 
-			// Continuous reversible 3D scroll flip for feature showcase cards
+			// Continuous reversible 3D scroll flip: CSS scroll-driven natively, JS fallback only when unsupported
+			const supportsScrollDriven = CSS.supports('(animation-timeline: view()) and (animation-range: entry)');
 			const flipWraps = Array.from(document.querySelectorAll('[data-flip-3d]'));
-			if (!reducedMotion && flipWraps.length) {
+			if (!reducedMotion && !supportsScrollDriven && flipWraps.length) {
+				const activeWraps = new Set();
 				const updateFlips = () => {
 					const vh = window.innerHeight || 900;
-					flipWraps.forEach((wrap) => {
+					activeWraps.forEach((wrap) => {
 						const card = wrap.querySelector('.zm-band-card-3d');
 						if (!card) return;
 						const rect = wrap.getBoundingClientRect();
@@ -504,16 +693,46 @@ const copy = zh
 				};
 				let flipRaf = 0;
 				const scheduleFlips = () => {
-					if (!flipRaf) {
+					if (!flipRaf && activeWraps.size) {
 						flipRaf = requestAnimationFrame(() => {
 							flipRaf = 0;
 							updateFlips();
 						});
 					}
 				};
-				updateFlips();
-				window.addEventListener('scroll', scheduleFlips, { passive: true });
-				window.addEventListener('resize', scheduleFlips, { passive: true });
+				let scrollBound = false;
+				const flipObserver = new IntersectionObserver(
+					(entries) => {
+						entries.forEach((entry) => {
+							if (entry.isIntersecting) activeWraps.add(entry.target);
+							else activeWraps.delete(entry.target);
+						});
+						if (activeWraps.size && !scrollBound) {
+							scrollBound = true;
+							window.addEventListener('scroll', scheduleFlips, { passive: true });
+							window.addEventListener('resize', scheduleFlips, { passive: true });
+						} else if (!activeWraps.size && scrollBound) {
+							scrollBound = false;
+							window.removeEventListener('scroll', scheduleFlips);
+							window.removeEventListener('resize', scheduleFlips);
+						}
+						if (activeWraps.size) scheduleFlips();
+					},
+					{ rootMargin: '120px 0px' }
+				);
+				flipWraps.forEach((wrap) => flipObserver.observe(wrap));
+			} else if (!reducedMotion && supportsScrollDriven) {
+				// Trigger SVG line draw state when visible in case fallback selector is used
+				const drawTargets = document.querySelectorAll('[data-draw-svg]');
+				const drawIo = new IntersectionObserver(
+					(entries) => {
+						entries.forEach((entry) => {
+							if (entry.isIntersecting) entry.target.classList.add('is-visible');
+						});
+					},
+					{ threshold: 0.35 }
+				);
+				drawTargets.forEach((el) => drawIo.observe(el));
 			}
 
 			if (!reducedMotion && !window.matchMedia('(pointer: coarse)').matches) {
