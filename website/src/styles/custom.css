@@ -223,6 +223,7 @@ h1#_top {
 	letter-spacing: -0.02em;
 	line-height: 1.25;
 	color: var(--sl-color-white);
+	text-wrap: balance;
 }
 
 .sl-markdown-content h1,
@@ -232,6 +233,7 @@ h1#_top {
 	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--sl-color-white);
+	text-wrap: balance;
 }
 
 .sl-markdown-content h2 {
@@ -245,6 +247,7 @@ h1#_top {
 .sl-markdown-content li {
 	line-height: 1.75;
 	color: var(--sl-color-text);
+	text-wrap: pretty;
 }
 
 .sl-markdown-content a {
@@ -403,10 +406,18 @@ html.zm-docs-anim .zm-doc-reveal.is-in {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		transition-duration: 0.001ms !important;
-		animation-duration: 0.001ms !important;
+	html.zm-docs-anim .zm-doc-reveal {
+		opacity: 1;
+		transform: none;
+		transition: none;
+	}
+
+	.social-icons a:active,
+	site-search button[data-open-modal]:active,
+	.sidebar-content a:active,
+	.pagination-links a:hover,
+	.pagination-links a:active,
+	.expressive-code .copy button:active {
+		transform: none;
 	}
 }

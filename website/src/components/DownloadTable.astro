@@ -19,7 +19,7 @@ const rows = [
 <div class="zm-dl-box not-content">
 	<div class="zm-dl-art-frame" data-docs-tilt>
 		<div class="zm-dl-art-bg" aria-hidden="true">
-			<Image src={bandWcMist} alt="" widths={[640, 1080]} sizes="(max-width: 720px) 100vw, 704px" />
+			<Image src={bandWcMist} alt="" loading="lazy" widths={[640, 1080]} sizes="(max-width: 720px) 100vw, 704px" />
 		</div>
 		<div class="zm-dl-rec">
 			<div class="zm-dl-rec-meta">
@@ -291,26 +291,50 @@ const rows = [
 		}
 	}
 
-	fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
-		.then((r) => (r.ok ? r.json() : Promise.reject()))
-		.then((rel) => {
-			document.querySelectorAll('.zm-dl-link').forEach((a) => {
-				const re = new RegExp(a.dataset.re || '');
-				const asset = rel.assets?.find((x) => re.test(x.name));
-				if (asset) {
-					a.href = asset.browser_download_url;
-					if (a.dataset.key === rec.key && btnEl) {
-						btnEl.href = asset.browser_download_url;
-					}
-				}
-			});
-			const v = document.getElementById('zm-version');
-			if (v && rel.tag_name) {
-				v.textContent = rel.tag_name;
-				if (v instanceof HTMLAnchorElement) {
-					v.href = `${releasesUrl}/tag/${rel.tag_name}`;
+	const applyLatestRelease = (rel) => {
+		if (!rel) return;
+		document.querySelectorAll('.zm-dl-link').forEach((a) => {
+			const re = new RegExp(a.dataset.re || '');
+			const asset = rel.assets?.find((x) => re.test(x.name));
+			if (asset) {
+				a.href = asset.browser_download_url;
+				if (a.dataset.key === rec.key && btnEl) {
+					btnEl.href = asset.browser_download_url;
 				}
 			}
-		})
-		.catch(() => {});
+		});
+		const v = document.getElementById('zm-version');
+		if (v && rel.tag_name) {
+			v.textContent = rel.tag_name;
+			if (v instanceof HTMLAnchorElement) {
+				v.href = `${releasesUrl}/tag/${rel.tag_name}`;
+			}
+		}
+	};
+
+	const REL_CACHE_KEY = 'zm-latest-release';
+	let cachedRel = null;
+	try {
+		const raw = sessionStorage.getItem(REL_CACHE_KEY);
+		if (raw) {
+			const parsed = JSON.parse(raw);
+			if (parsed && Date.now() - parsed.ts < 10 * 60 * 1000) {
+				cachedRel = parsed.data;
+			}
+		}
+	} catch {}
+
+	if (cachedRel) {
+		applyLatestRelease(cachedRel);
+	} else {
+		fetch('https://api.github.com/repos/2716190547/zmark/releases/latest')
+			.then((r) => (r.ok ? r.json() : Promise.reject()))
+			.then((rel) => {
+				applyLatestRelease(rel);
+				try {
+					sessionStorage.setItem(REL_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: rel }));
+				} catch {}
+			})
+			.catch(() => {});
+	}
 </script>
