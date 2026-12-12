@@ -7,7 +7,9 @@ use zmark_core::i18n::I18nStrings;
 use crate::theme::ThemeColors;
 use crate::views::workspace::WorkspaceView;
 
-const LIGHTBOX_MARGIN: f32 = 24.0;
+const LIGHTBOX_MARGIN_X: f32 = 24.0;
+const LIGHTBOX_MARGIN_Y: f32 = 40.0;
+const BLUR_SAMPLE_STEP: f32 = 4.0;
 const LIGHTBOX_PADDING: f32 = 16.0;
 const LIGHTBOX_HUD_SPACE: f32 = 88.0;
 const DEFAULT_IMAGE_SIZE: (f32, f32) = (800.0, 640.0);
@@ -158,9 +160,9 @@ impl LightboxState {
         if !self.is_fitted || !width.is_finite() || !height.is_finite() {
             return;
         }
-        let available_width = (width - 2.0 * (LIGHTBOX_MARGIN + LIGHTBOX_PADDING)).max(1.0);
+        let available_width = (width - 2.0 * (LIGHTBOX_MARGIN_X + LIGHTBOX_PADDING)).max(1.0);
         let available_height =
-            (height - LIGHTBOX_HUD_SPACE - 2.0 * (LIGHTBOX_MARGIN + LIGHTBOX_PADDING)).max(1.0);
+            (height - LIGHTBOX_HUD_SPACE - 2.0 * (LIGHTBOX_MARGIN_Y + LIGHTBOX_PADDING)).max(1.0);
         self.fit_zoom =
             (available_width / self.natural_size.0).min(available_height / self.natural_size.1);
         self.zoom = self.fit_zoom;
@@ -441,9 +443,11 @@ mod native {
         }
         let frame = window.render_to_image().ok()?;
         let small = image::imageops::thumbnail(
-            &frame, (w / 8.).ceil() as u32, (h / 8.).ceil() as u32,
+            &frame,
+            (w / BLUR_SAMPLE_STEP).ceil() as u32,
+            (h / BLUR_SAMPLE_STEP).ceil() as u32,
         );
-        let mut pixels = image::imageops::blur(&small, 2.25);
+        let mut pixels = image::imageops::blur(&small, 6. / BLUR_SAMPLE_STEP);
         for pixel in pixels.pixels_mut() {
             pixel.0.swap(0, 2); // GPUI atlas uses BGRA.
         }
@@ -514,6 +518,22 @@ pub(crate) fn render_lightbox(
     let is_dragging = state.is_dragging;
     let card_bg = if state.diagram_palette.is_some() { theme.diagram_surface() } else { theme.surface };
     let tooltip_colors = theme.tooltip_colors();
+    let button = |id: &'static str, label: String| {
+        gpui_base::Button::new(id)
+            .debug_selector(move || id.into())
+            .accessibility_label(label.clone())
+            .focusable(false)
+            .size(px(28.))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|s| s.bg(white().opacity(0.12)))
+            .active(|s| s.bg(white().opacity(0.20)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::views::TooltipView::new(label.clone(), tooltip_colors)).into()
+            })
+    };
+    let icon = |path: &'static str| svg().path(path).size(px(16.)).text_color(rgb(0xf4f4f5));
+    let divider = || div().w(px(1.)).h(px(14.)).mx(px(3.)).bg(white().opacity(0.16));
 
     let backdrop = div()
         .id("diagram_lightbox_backdrop")
@@ -522,12 +542,20 @@ pub(crate) fn render_lightbox(
         .inset_0()
         .opacity(opacity)
         .children(effects.blur.clone().map(|frame| {
-            img(frame).absolute().inset_0().size_full().object_fit(ObjectFit::Fill)
+            // Keep the atlas texture's outer texels outside the clipped viewport.
+            let bleed = BLUR_SAMPLE_STEP;
+            img(frame)
+                .absolute()
+                .left(px(-bleed))
+                .top(px(-bleed))
+                .w(px(vw + 2. * bleed))
+                .h(px(vh + 2. * bleed))
+                .object_fit(ObjectFit::Fill)
         }))
         .child(div().absolute().inset_0().bg(rgba(if effects.blur.is_some() {
-            0x141416ad
+            0x10111494
         } else {
-            0x141416f2
+            0x101114f2
         })))
         .occlude() // block background mouse interactions
         .flex()
@@ -599,11 +627,11 @@ pub(crate) fn render_lightbox(
                 .top(px(top))
                 .w(px(image_width * zoom + 2. * LIGHTBOX_PADDING))
                 .h(px(image_height * zoom + 2. * LIGHTBOX_PADDING))
-                .rounded(px(16.))
+                .rounded(px(14.))
                 .p(px(LIGHTBOX_PADDING))
                 .shadow(vec![
-                    BoxShadow::new(px(0.), px(16.), black().opacity(0.25)).blur_radius(px(42.)),
-                    BoxShadow::new(px(0.), px(3.), black().opacity(0.12)).blur_radius(px(9.)),
+                    BoxShadow::new(px(0.), px(12.), black().opacity(0.16)).blur_radius(px(32.)),
+                    BoxShadow::new(px(0.), px(2.), black().opacity(0.08)).blur_radius(px(8.)),
                 ])
                 .bg(card_bg)
                 .cursor(if is_dragging {
@@ -699,149 +727,63 @@ pub(crate) fn render_lightbox(
                 .items_center()
                 .child(
                     div()
-                        .px_3()
-                        .py_1p5()
+                        .px(px(6.))
+                        .py(px(4.))
                         .rounded_full()
-                        .bg(rgba(0x18181bf2))
+                        .bg(rgba(0x18191de8))
                         .border_1()
-                        .border_color(rgba(0xffffff26))
-                        .shadow_xl()
+                        .border_color(white().opacity(0.12))
+                        .shadow_md()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .text_xs()
+                        .gap(px(2.))
+                        .text_size(px(12.))
                         .text_color(rgb(0xf4f4f5))
                         .font_family(crate::platform::ui_font())
-                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                            cx.stop_propagation()
-                        })
-                        // [ - ] Zoom out
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
-                            div()
-                                .id("hud_btn_zoom_out")
-                                .debug_selector(|| "hud_btn_zoom_out".into())
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(14.))
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .tooltip({
-                                    let t = strings.lightbox_zoom_out.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
-                                    }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.zoom_out();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("−"),
+                            button("hud_btn_zoom_out", strings.lightbox_zoom_out.into())
+                                .child(icon("icons/minus.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.lightbox.zoom_out();
+                                    cx.notify();
+                                })),
                         )
-                        // [ 100% ] Click to reset
                         .child(
-                            div()
-                                .id("hud_zoom_display")
-                                .debug_selector(|| "hud_zoom_display".into())
-                                .min_w(px(46.))
-                                .px_1()
-                                .flex()
-                                .justify_center()
-                                .items_center()
-                                .cursor_pointer()
+                            button("hud_zoom_display", strings.lightbox_reset.into())
+                                .w(px(54.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .hover(|s| s.text_color(rgb(0x38bdf8)))
-                                .tooltip({
-                                    let t = strings.lightbox_reset.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
-                                    }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.reset();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(format!("{:.0}%", zoom * 100.0)),
+                                .child(format!("{:.0}%", state.zoom * 100.0))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.lightbox.reset();
+                                    cx.notify();
+                                })),
                         )
-                        // [ + ] Zoom in
                         .child(
-                            div()
-                                .id("hud_btn_zoom_in")
-                                .debug_selector(|| "hud_btn_zoom_in".into())
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(14.))
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .tooltip({
-                                    let t = strings.lightbox_zoom_in.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
-                                    }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.zoom_in();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("+"),
+                            button("hud_btn_zoom_in", strings.lightbox_zoom_in.into())
+                                .child(icon("icons/plus.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.lightbox.zoom_in();
+                                    cx.notify();
+                                })),
                         )
-                        // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
-                        // [ Fit to window ]
+                        .child(divider())
                         .child(
-                            div()
-                                .id("hud_btn_fit")
-                                .debug_selector(|| "hud_btn_fit".into())
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.fit();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(strings.lightbox_fit_window),
+                            button("hud_btn_fit", strings.lightbox_fit_window.into())
+                                .child(icon("icons/maximize.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.lightbox.fit();
+                                    cx.notify();
+                                })),
                         )
-                        // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
-                        // [ Close (Esc) ]
+                        .child(divider())
                         .child(
-                            div()
-                                .id("hud_btn_close")
-                                .debug_selector(|| "hud_btn_close".into())
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff20)).text_color(rgb(0xf87171)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.dismiss_lightbox(window, cx);
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(format!("{} (Esc)", strings.lightbox_close)),
+                            button("hud_btn_close", format!("{} (Esc)", strings.lightbox_close))
+                                .child(icon("icons/x.svg"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.dismiss_lightbox(window, cx);
+                                    cx.notify();
+                                })),
                         ),
                 ),
         );
