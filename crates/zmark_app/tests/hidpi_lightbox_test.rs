@@ -293,6 +293,7 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
         assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&sharp_img));
     });
 
@@ -323,8 +324,8 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
             cx.notify();
         });
         assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
-        assert!(!window.has_image_atlas_entry(&img2));
         let _ = window.draw(app);
+        assert!(!window.has_image_atlas_entry(&img2));
     });
     cx.run_until_parked();
 
@@ -348,6 +349,7 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
         assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img3));
     });
 
@@ -384,6 +386,7 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
         assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img4));
     });
 
