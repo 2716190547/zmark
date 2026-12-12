@@ -31,14 +31,32 @@ pub fn init_components(cx: &mut App) {
     }
 }
 
+struct SyncedComponentFont(&'static str);
+impl gpui::Global for SyncedComponentFont {}
+
 /// Keeps gpui-component's root font (settings window, inputs, menus) on the
-/// chosen body font, and restores its own default when none is chosen.
+/// chosen body font, and restores its own default when switching back from a
+/// custom font without fighting `resolve_default_font`.
 fn sync_component_font(cx: &mut App) {
     use gpui_component::Theme;
-    static COMPONENT_DEFAULT: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
-    let default = COMPONENT_DEFAULT.get_or_init(|| Theme::global(cx).font_family.clone()).clone();
     let ui = crate::platform::ui_font();
-    let wanted: SharedString = if ui == crate::platform::DEFAULT_UI_FONT { default } else { ui.into() };
+    let prev = cx.try_global::<SyncedComponentFont>().map(|s| s.0);
+    if ui == crate::platform::DEFAULT_UI_FONT {
+        if prev != Some(ui) {
+            cx.set_global(SyncedComponentFont(ui));
+            if prev.is_some() {
+                let default_family = Theme::default().font_family;
+                if Theme::global(cx).font_family != default_family {
+                    Theme::update(cx, |native| native.font_family = default_family);
+                }
+            }
+        }
+        return;
+    }
+    if prev != Some(ui) {
+        cx.set_global(SyncedComponentFont(ui));
+    }
+    let wanted: SharedString = ui.into();
     if Theme::global(cx).font_family != wanted {
         Theme::update(cx, |native| native.font_family = wanted);
     }
@@ -46,11 +64,11 @@ fn sync_component_font(cx: &mut App) {
 
 pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
     use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
-    sync_component_font(cx);
     let mode = if theme.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
     if Theme::global(cx).mode != mode {
         Theme::change(mode, None, cx);
     }
+    sync_component_font(cx);
     let mut colors = Theme::global(cx).colors;
     colors.background = theme.surface;
     colors.foreground = theme.text_primary;
