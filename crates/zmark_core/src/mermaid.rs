@@ -27,6 +27,20 @@ mod tests {
         }
         assert!(title);
         assert_eq!(boxes.len(), 44);
+        // Each leaf stays outward of its heading and inside its angular sector.
+        let relative = |i: usize| ((boxes[i].0 - boxes[0].0) / 2.25, boxes[i].1 - boxes[0].1);
+        let mut head = 1;
+        for count in [3, 7, 4, 5, 6, 10, 1] {
+            let (x, y) = relative(head);
+            let half_span = std::f64::consts::PI * (count + 2) as f64 / 50.0;
+            for leaf in head + 1..=head + count {
+                let (cx, cy) = relative(leaf);
+                let dot = x * cx + y * cy;
+                assert!(dot > x * x + y * y);
+                assert!((x * cy - y * cx).atan2(dot).abs() < half_span);
+            }
+            head += count + 1;
+        }
         for (i, &(x, y, w, h)) in boxes.iter().enumerate() {
             for &(cx, cy, cw, ch) in &boxes[..i] {
                 assert!((x - cx).abs() > (w + cw) / 2.0 || (y - cy).abs() > (h + ch) / 2.0);

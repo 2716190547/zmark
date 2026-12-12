@@ -1,3 +1,4 @@
+mod fan;
 pub mod ir;
 pub mod parser;
 
@@ -74,7 +75,6 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
 }
 
 fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
-    let mut graph = ForceGraph::new();
     for (i, node) in flat_nodes.iter_mut().enumerate() {
         let style = TextStyle {
             font_size: if i == 0 {
@@ -101,6 +101,12 @@ fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &T
             MindmapShape::Hexagon => (w + h * 0.6, h),
             _ => (w, h),
         };
+    }
+    if fan::layout(flat_nodes, edges) {
+        return;
+    }
+    let mut graph = ForceGraph::new();
+    for (i, node) in flat_nodes.iter().enumerate() {
         graph.add_node(ForceNode::new(i).with_size(node.width + 16.0, node.height + 12.0));
     }
     // Reverse preorder accumulates subtree weights before their parents.
@@ -156,9 +162,11 @@ fn branch_curve(nodes: &[FlatNode], parent: usize, child: usize) -> Vec<PathSegm
     let dx = end.x - start.x;
     let dy = end.y - start.y;
     let len = dx.hypot(dy);
+    // Keep the tangent of a main branch close to its outward direction.
+    let blend = if parent == 0 { 0.27 } else { 0.0 };
     let original = (
-        Point::new(p.x + dx / 2.0, p.y),
-        Point::new(c.x - dx / 2.0, c.y),
+        Point::new(p.x + dx * 0.5, p.y + dy * blend),
+        Point::new(c.x - dx * 0.5, c.y - dy * blend),
     );
     let alternatives = [0.0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5]
         .into_iter()
