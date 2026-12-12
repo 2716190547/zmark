@@ -1,4 +1,3 @@
-mod blocks;
 pub mod ir;
 pub mod parser;
 
@@ -38,11 +37,7 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
         return Scene::empty();
     }
 
-    measure_nodes(&mut flat_nodes, theme);
-    let groups = blocks::layout(&mut flat_nodes);
-    if groups.is_empty() {
-        layout_nodes(&mut flat_nodes, &edges);
-    }
+    layout_nodes(&mut flat_nodes, &edges, theme);
 
     let min_x = flat_nodes
         .iter()
@@ -72,17 +67,14 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
     let height = max_y - min_y + SCENE_MARGIN * 2.0;
     let mut scene = Scene::new(width, height);
 
-    if groups.is_empty() {
-        render_mindmap_edges(&mut scene, &flat_nodes, &edges);
-    } else {
-        blocks::render(&mut scene, &flat_nodes, &groups);
-    }
+    render_mindmap_edges(&mut scene, &flat_nodes, &edges);
     render_mindmap_nodes(&mut scene, &flat_nodes, theme);
 
     scene
 }
 
-fn measure_nodes(flat_nodes: &mut [FlatNode], theme: &Theme) {
+fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
+    let mut graph = ForceGraph::new();
     for (i, node) in flat_nodes.iter_mut().enumerate() {
         let style = TextStyle {
             font_size: if i == 0 {
@@ -109,12 +101,6 @@ fn measure_nodes(flat_nodes: &mut [FlatNode], theme: &Theme) {
             MindmapShape::Hexagon => (w + h * 0.6, h),
             _ => (w, h),
         };
-    }
-}
-
-fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)]) {
-    let mut graph = ForceGraph::new();
-    for (i, node) in flat_nodes.iter().enumerate() {
         graph.add_node(ForceNode::new(i).with_size(node.width + 16.0, node.height + 12.0));
     }
     // Reverse preorder accumulates subtree weights before their parents.
@@ -238,28 +224,20 @@ fn branch_curve(nodes: &[FlatNode], parent: usize, child: usize) -> Vec<PathSegm
 fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(usize, usize)]) {
     for &(parent_idx, child_idx) in edges {
         let c = &flat_nodes[child_idx];
-        push_branch(
-            scene,
-            c.section,
-            parent_idx == 0,
-            branch_curve(flat_nodes, parent_idx, child_idx),
-        );
+        let color = section_color(c.section);
+        let primary = parent_idx == 0;
+        let alpha_color = Color::rgba(color.r, color.g, color.b, if primary { 215 } else { 160 });
+        scene.push(Primitive::Path {
+            segments: branch_curve(flat_nodes, parent_idx, child_idx),
+            style: Style {
+                stroke: Some(alpha_color),
+                stroke_width: Some(if primary { 3.0 } else { 2.0 }),
+                ..Default::default()
+            },
+            marker_start: None,
+            marker_end: None,
+        });
     }
-}
-
-fn push_branch(scene: &mut Scene, section: usize, primary: bool, segments: Vec<PathSegment>) {
-    let color = section_color(section);
-    let alpha_color = Color::rgba(color.r, color.g, color.b, if primary { 215 } else { 160 });
-    scene.push(Primitive::Path {
-        segments,
-        style: Style {
-            stroke: Some(alpha_color),
-            stroke_width: Some(if primary { 3.0 } else { 2.0 }),
-            ..Default::default()
-        },
-        marker_start: None,
-        marker_end: None,
-    });
 }
 
 fn render_mindmap_nodes(scene: &mut Scene, flat_nodes: &[FlatNode], theme: &Theme) {
