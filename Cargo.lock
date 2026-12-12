@@ -8969,6 +8969,7 @@ dependencies = [
  "image",
  "objc",
  "percent-encoding",
+ "raw-window-handle",
  "ring",
  "semver",
  "serde_json",
