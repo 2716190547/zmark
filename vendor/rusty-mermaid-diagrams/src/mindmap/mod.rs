@@ -4,6 +4,7 @@ pub mod parser;
 use rusty_mermaid_core::{
     BBox, Color, PathSegment, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor,
     TextStyle, Theme,
+    force_layout::{ForceConfig, ForceGraph, ForceNode, layout as force_layout},
 };
 
 use crate::common::palette::tint_color;
@@ -73,16 +74,8 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
 }
 
 fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
-    const ROW_GAP: f64 = 10.0;
-    const SECTION_GAP: f64 = 26.0;
-    let mut children = vec![Vec::new(); flat_nodes.len()];
-    for &(parent, child) in edges {
-        children[parent].push(child);
-    }
-
-    // Flattening is preorder, so each child's occupied height is known first.
-    let mut heights = vec![0.0; flat_nodes.len()];
-    for (i, node) in flat_nodes.iter_mut().enumerate().rev() {
+    let mut graph = ForceGraph::new();
+    for (i, node) in flat_nodes.iter_mut().enumerate() {
         let style = TextStyle {
             font_size: if i == 0 {
                 theme.font_size_title
@@ -108,72 +101,137 @@ fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &T
             MindmapShape::Hexagon => (w + h * 0.6, h),
             _ => (w, h),
         };
-        heights[i] = node
-            .height
-            .max(stack_height(&children[i], &heights, ROW_GAP));
+        graph.add_node(ForceNode::new(i).with_size(node.width + 16.0, node.height + 12.0));
     }
+    // Reverse preorder accumulates subtree weights before their parents.
+    let mut weights = vec![1usize; flat_nodes.len()];
+    for &(parent, child) in edges.iter().rev() {
+        weights[parent] += weights[child];
+    }
+    let mut angles = vec![0.0; flat_nodes.len()];
+    let mut spans = vec![std::f64::consts::TAU; flat_nodes.len()];
+    for &(parent, child) in edges {
+        graph.add_edge(parent, child);
+        spans[child] = spans[parent] * weights[child] as f64 / (weights[parent] - 1) as f64;
+        angles[child] = angles[parent];
+        angles[parent] += spans[child];
+        let angle = angles[child] + spans[child] / 2.0;
+        let r = 180.0 * flat_nodes[child].depth as f64;
+        graph.nodes[child].x = r * angle.cos();
+        graph.nodes[child].y = r * angle.sin();
+    }
+    graph.nodes[0].fixed = true;
+    force_layout(&mut graph, &ForceConfig::tree());
+    for (node, position) in flat_nodes.iter_mut().zip(graph.nodes) {
+        node.x = position.x;
+        node.y = position.y;
+    }
+    separate_labels(flat_nodes);
+}
 
-    // Keep consecutive sections together and split near half the total height.
-    let sections = &children[0];
-    let half = (stack_height(sections, &heights, SECTION_GAP) + SECTION_GAP) / 2.0;
-    let mut used = 0.0;
-    let mut split = 0;
-    for &section in sections {
-        let next = used + heights[section] + SECTION_GAP;
-        if (next - half).abs() > (used - half).abs() {
-            break;
-        }
-        used = next;
-        split += 1;
-    }
-    let (right, left) = sections.split_at(split);
-    let mut queue = std::collections::VecDeque::from([(0, right, 1.0), (0, left, -1.0)]);
-    while let Some((parent, group, direction)) = queue.pop_front() {
-        let (gap, distance) = if parent == 0 {
-            (SECTION_GAP, 88.0)
-        } else {
-            (ROW_GAP, 60.0)
-        };
-        let p = &flat_nodes[parent];
-        let start = p.x + direction * (p.width / 2.0 + distance);
-        let mut top = p.y - stack_height(group, &heights, gap) / 2.0;
-        for &child in group {
-            let node = &mut flat_nodes[child];
-            node.x = start + direction * node.width / 2.0;
-            node.y = top + heights[child] / 2.0;
-            top += heights[child] + gap;
-            queue.push_back((child, &children[child], direction));
+// Preserve the force layout's horizontal positions and vertical ordering on
+// each side of the root. Only push outward when the padded bounds collide.
+fn separate_labels(nodes: &mut [FlatNode]) {
+    let mut order: Vec<_> = (0..nodes.len()).collect();
+    order.sort_by(|&a, &b| nodes[a].y.abs().total_cmp(&nodes[b].y.abs()));
+    for (k, &i) in order.iter().enumerate() {
+        let direction = nodes[i].y.signum();
+        for &j in &order[..k] {
+            if (nodes[i].x - nodes[j].x).abs() < (nodes[i].width + nodes[j].width) / 2.0 + 12.0 {
+                let clearance = (nodes[i].height + nodes[j].height) / 2.0 + 12.0;
+                let limit = direction * nodes[j].y + clearance;
+                nodes[i].y = direction * (direction * nodes[i].y).max(limit);
+            }
         }
     }
 }
 
-fn stack_height(group: &[usize], heights: &[f64], gap: f64) -> f64 {
-    group.iter().map(|&i| heights[i]).sum::<f64>() + gap * group.len().saturating_sub(1) as f64
+// Endpoints lie beneath the opaque node fills so the visible stroke meets
+// the actual outline, including circles and rounded corners.
+fn branch_curve(nodes: &[FlatNode], parent: usize, child: usize) -> Vec<PathSegment> {
+    let p = &nodes[parent];
+    let c = &nodes[child];
+    let start = Point::new(p.x, p.y);
+    let end = Point::new(c.x, c.y);
+    let dx = end.x - start.x;
+    let dy = end.y - start.y;
+    let len = dx.hypot(dy);
+    let original = (
+        Point::new(p.x + dx / 2.0, p.y),
+        Point::new(c.x - dx / 2.0, c.y),
+    );
+    let alternatives = [0.0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5]
+        .into_iter()
+        .map(|bend| {
+            (
+                Point::new(p.x + dx / 3.0 - bend * dy, p.y + dy / 3.0 + bend * dx),
+                Point::new(c.x - dx / 3.0 - bend * dy, c.y - dy / 3.0 + bend * dx),
+            )
+        });
+    // Prefer the original S curve. If obstructed, minimize the length hidden
+    // by other labels, trying a straight line before increasingly wide arcs.
+    let steps = (len / 5.0).ceil().clamp(8.0, 256.0) as usize;
+    let mut best = (usize::MAX, start, end);
+    for (a, b) in std::iter::once(original).chain(alternatives) {
+        let mut hits = 0;
+        // The curve lies inside its control points' bounding box.
+        let left = p.x.min(c.x).min(a.x).min(b.x);
+        let right = p.x.max(c.x).max(a.x).max(b.x);
+        let top = p.y.min(c.y).min(a.y).min(b.y);
+        let bottom = p.y.max(c.y).max(a.y).max(b.y);
+        for (j, n) in nodes.iter().enumerate() {
+            let hw = n.width / 2.0 + 4.0;
+            let hh = n.height / 2.0 + 4.0;
+            if j == parent
+                || j == child
+                || n.x + hw < left
+                || n.x - hw > right
+                || n.y + hh < top
+                || n.y - hh > bottom
+            {
+                continue;
+            }
+            for i in 1..steps {
+                let t = i as f64 / steps as f64;
+                let u = 1.0 - t;
+                let x = u * u * u * p.x + 3.0 * u * t * (u * a.x + t * b.x) + t * t * t * c.x;
+                let y = u * u * u * p.y + 3.0 * u * t * (u * a.y + t * b.y) + t * t * t * c.y;
+                if (x - n.x).abs() < hw && (y - n.y).abs() < hh {
+                    hits += 1;
+                }
+            }
+            if hits >= best.0 {
+                break;
+            }
+        }
+        if hits < best.0 {
+            best = (hits, a, b);
+        }
+        if hits == 0 {
+            break;
+        }
+    }
+    vec![
+        PathSegment::MoveTo(start),
+        PathSegment::CubicTo {
+            cp1: best.1,
+            cp2: best.2,
+            to: end,
+        },
+    ]
 }
 
 fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(usize, usize)]) {
     for &(parent_idx, child_idx) in edges {
-        let p = &flat_nodes[parent_idx];
         let c = &flat_nodes[child_idx];
         let color = section_color(c.section);
-        let alpha_color = Color::rgba(color.r, color.g, color.b, 150);
-
-        let direction = (c.x - p.x).signum();
-        let start = p.x + direction * p.width / 2.0;
-        let end = c.x - direction * c.width / 2.0;
-        let mid_x = (start + end) / 2.0;
+        let primary = parent_idx == 0;
+        let alpha_color = Color::rgba(color.r, color.g, color.b, if primary { 215 } else { 160 });
         scene.push(Primitive::Path {
-            segments: vec![
-                PathSegment::MoveTo(Point::new(start, p.y)),
-                PathSegment::CubicTo {
-                    cp1: Point::new(mid_x, p.y),
-                    cp2: Point::new(mid_x, c.y),
-                    to: Point::new(end, c.y),
-                },
-            ],
+            segments: branch_curve(flat_nodes, parent_idx, child_idx),
             style: Style {
                 stroke: Some(alpha_color),
-                stroke_width: Some(2.0),
+                stroke_width: Some(if primary { 3.0 } else { 2.0 }),
                 ..Default::default()
             },
             marker_start: None,
