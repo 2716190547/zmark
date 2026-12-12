@@ -314,7 +314,7 @@ pub fn render_drawer_with_search(
                 .px_2()
                 .py_0p5()
                 .text_size(ui_rem(11.))
-                .text_color(theme.conflict_border)
+                .text_color(theme.warning_text())
                 .child(strings.search_incomplete),
         );
     }

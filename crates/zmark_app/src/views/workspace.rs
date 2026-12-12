@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::actions::{
     CancelRename, CloseActiveDoc, ExportHtml, NewDraft, OpenFileDialog, SaveFile, ToggleDrawer,
-    TogglePreviewMode, ToggleSettings, ToggleSidebarTab, ToggleSourceMode, ToggleSplitMode,
+    TogglePreviewInlineEdit, TogglePreviewMode, ToggleSettings, ToggleSidebarTab,
+    ToggleSourceMode, ToggleSplitMode,
 };
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
 use crate::views::editor::render_editor_pane;
@@ -225,6 +226,10 @@ pub struct WorkspaceView {
     pub export_notice: Option<(String, PathBuf)>,
     export_notice_generation: u64,
     export_notice_closing: bool,
+    /// Brief notice shown when toggling `preview_inline_edit` via shortcut/menu.
+    pub inline_edit_notice: Option<bool>,
+    inline_edit_notice_generation: u64,
+    inline_edit_notice_closing: bool,
     was_dirty: bool,
     dirty_pulse_generation: u64,
     export_press_generation: u64,
@@ -445,6 +450,9 @@ impl WorkspaceView {
             export_notice: None,
             export_notice_generation: 0,
             export_notice_closing: false,
+            inline_edit_notice: None,
+            inline_edit_notice_generation: 0,
+            inline_edit_notice_closing: false,
             was_dirty: false,
             dirty_pulse_generation: 0,
             export_press_generation: 0,
@@ -2743,32 +2751,36 @@ impl WorkspaceView {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
                     }
-                    let (svg, parsed_to_cache) = if let Some(svg) = cached_parsed {
-                        (svg, None)
-                    } else {
-                        let mut bytes = std::fs::read(&bg_path).ok()?;
-                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                            return None;
-                        }
-                        if let Some(crop) = crop {
-                            let (x, y, w, h) = crop.region;
-                            let text = String::from_utf8(bytes).ok()?;
-                            bytes = zmark_core::mermaid::crop_svg_to_region(
-                                &text,
-                                (natural.0 as f64, natural.1 as f64),
-                                (x as f64, y as f64, w as f64, h as f64),
-                            )
-                            .into_bytes();
-                        }
-                        let svg = Arc::new(renderer.parse_svg(&bytes).ok()?);
-                        let to_cache = crop.is_none().then(|| svg.clone());
-                        (svg, to_cache)
-                    };
+                    let mut bytes = std::fs::read(&bg_path).ok()?;
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
                     }
-                    let image = render_svg_exact(&renderer, &svg, want.0, want.1)?;
-                    Some((parsed_to_cache, image))
+                    let mut render_px = want;
+                    if let Some(crop) = crop {
+                        let (x, y, w, h) = crop.region;
+                        let text = String::from_utf8(bytes).ok()?;
+                        if crate::views::lightbox::svg_may_isolate_layers(&text) {
+                            render_px = crate::views::lightbox::clamp_isolated_crop_px(
+                                natural,
+                                crop.region,
+                                want,
+                            );
+                        }
+                        bytes = zmark_core::mermaid::crop_svg_to_region(
+                            &text,
+                            (natural.0 as f64, natural.1 as f64),
+                            (x as f64, y as f64, w as f64, h as f64),
+                        )
+                        .into_bytes();
+                    }
+                    let svg = renderer.parse_svg(&bytes).ok()?;
+                    drop(bytes);
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return None;
+                    }
+                    let image = render_svg_exact(&renderer, &svg, render_px.0, render_px.1)?;
+                    drop(svg);
+                    Some((render_px, image))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -3048,7 +3060,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn workspace_shortcut_blocked(&self) -> bool {
+    pub fn workspace_shortcut_blocked(&self) -> bool {
         self.sidebar_busy
             || self.lightbox.is_open
             || self.is_renaming
@@ -3437,6 +3449,72 @@ impl WorkspaceView {
             let _ = view.update(app, |this, cx| {
                 if this.export_notice_generation == generation {
                     this.begin_export_notice_exit(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Toggles click-to-edit in preview mode, syncs open settings, and shows a brief notice.
+    pub fn toggle_preview_inline_edit(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.preferences.preview_inline_edit;
+        self.state.set_preview_inline_edit(enabled);
+        if !enabled {
+            self.exit_block_edit(cx);
+        }
+        if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
+            view.update(cx, |settings, cx| {
+                settings.preferences.preview_inline_edit = enabled;
+                cx.notify();
+            });
+        }
+        self.show_inline_edit_notice(enabled, cx);
+    }
+
+    fn show_inline_edit_notice(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.inline_edit_notice_generation = self.inline_edit_notice_generation.wrapping_add(1);
+        let generation = self.inline_edit_notice_generation;
+        self.inline_edit_notice = Some(enabled);
+        self.inline_edit_notice_closing = false;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_this, app| {
+            app.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = view.update(app, |this, cx| {
+                if this.inline_edit_notice_generation == generation {
+                    this.begin_inline_edit_notice_exit(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Plays the 120ms exit animation before unmounting the inline-edit notice.
+    fn begin_inline_edit_notice_exit(&mut self, cx: &mut Context<Self>) {
+        if self.inline_edit_notice.is_none() || self.inline_edit_notice_closing {
+            return;
+        }
+        if self.state.preferences.reduce_motion {
+            self.inline_edit_notice = None;
+            self.inline_edit_notice_closing = false;
+            cx.notify();
+            return;
+        }
+        self.inline_edit_notice_closing = true;
+        cx.notify();
+        let generation = self.inline_edit_notice_generation;
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_this, app| {
+            app.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
+            let _ = view.update(app, |this, cx| {
+                if this.inline_edit_notice_generation == generation {
+                    this.inline_edit_notice = None;
+                    this.inline_edit_notice_closing = false;
+                    cx.notify();
                 }
             });
         })
@@ -5208,6 +5286,78 @@ impl WorkspaceView {
                     },
                 ))
             })
+            // Inline-edit toggle notice (auto-dismisses after 2s)
+            .when_some(self.inline_edit_notice, |el, enabled| {
+                let close_view = export_view.clone();
+                let message = if enabled {
+                    strings.preview_inline_edit_enabled_notice
+                } else {
+                    strings.preview_inline_edit_disabled_notice
+                };
+                let icon_color = if enabled {
+                    inline_edit_notice_accent
+                } else {
+                    inline_edit_notice_muted
+                };
+                el.child(crate::views::motion::animated(
+                    div()
+                        .id("inline_edit_toggle_banner")
+                        .h(ui_rem(32.))
+                        .px_4()
+                        .bg(inline_edit_notice_bg)
+                        .border_b_1()
+                        .border_color(inline_edit_notice_border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .path("icons/pencil.svg")
+                                        .size(ui_rem(14.))
+                                        .text_color(icon_color),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(inline_edit_notice_fg)
+                                        .child(message),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("btn_close_inline_edit_banner")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(inline_edit_notice_muted)
+                                .hover(move |s| s.bg(inline_edit_notice_hover))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_, _, cx| {
+                                        let _ = close_view.update(cx, |this, cx| {
+                                            this.begin_inline_edit_notice_exit(cx);
+                                        });
+                                    },
+                                )
+                                .child("×"),
+                        ),
+                    reduce_motion,
+                    format!("inline_edit_banner_{inline_edit_notice_generation}_{inline_edit_notice_closing}"),
+                    160,
+                    move |el, delta| {
+                        let value = if inline_edit_notice_closing { 1.0 - delta } else { delta };
+                        el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
+                    },
+                ))
+            })
             // Conflict Warning Banner
             .when(has_conflict, |el| {
                 el.child(
@@ -6058,6 +6208,11 @@ impl Render for WorkspaceView {
                     this.set_view_mode(ViewMode::Preview, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &TogglePreviewInlineEdit, _window, cx| {
+                if !this.workspace_shortcut_blocked() {
+                    this.toggle_preview_inline_edit(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleDrawer, _window, cx| {
                 if !this.workspace_shortcut_blocked() {
                     this.toggle_drawer(cx);
@@ -6194,8 +6349,20 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, _: &crate::actions::SourceDelete, window, cx| this.source_command(SourceCommand::Delete, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceBold, window, cx| this.source_command(SourceCommand::Bold, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceNumberedList, window, cx| this.source_command(SourceCommand::NumberedList, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| this.source_command(SourceCommand::Indent, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| this.source_command(SourceCommand::Outdent, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| {
+                if !this.source_accepts_input(window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                this.source_command(SourceCommand::Indent, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| {
+                if !this.source_accepts_input(window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                this.source_command(SourceCommand::Outdent, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::actions::MenuCopy, window, cx| {
                 let preview = this.state.view_mode == ViewMode::Preview
                     || (this.state.view_mode == ViewMode::Split && this.preview_focused);

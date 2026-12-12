@@ -223,6 +223,17 @@ fn main() {
             }
         });
 
+        let ws_inline_edit = main_workspace.clone();
+        cx.on_action(move |_: &zmark_app::actions::TogglePreviewInlineEdit, cx| {
+            if let Some(ws) = ws_inline_edit.borrow().as_ref().and_then(|ws| ws.upgrade()) {
+                ws.update(cx, |this, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        this.toggle_preview_inline_edit(cx);
+                    }
+                });
+            }
+        });
+
         let mw_welcome = main_window.clone();
         let ws_welcome = main_workspace.clone();
         cx.on_action(move |_: &zmark_app::actions::RestoreWelcomeGuide, cx| {

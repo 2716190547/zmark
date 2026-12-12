@@ -65,6 +65,7 @@ pub enum DrawerTab {
 pub enum SettingsTab {
     #[default]
     Appearance,
+    Display,
     EditorSave,
     Language,
     Shortcuts,
@@ -744,6 +745,12 @@ impl AppState {
 
     pub fn set_palette(&mut self, palette_id: &str) {
         self.preferences.palette = palette_id.to_string();
+        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.recompute_theme();
+    }
+
+    pub fn set_text_selection_color(&mut self, mode: zmark_core::config::TextSelectionColor) {
+        self.preferences.text_selection_color = mode;
         let _ = self.preferences.save_to_path(&self.preferences_path);
         self.recompute_theme();
     }

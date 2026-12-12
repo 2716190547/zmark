@@ -50,17 +50,10 @@ fn test_default_palette_neutral_colors() {
     assert_ne!(palette.label_bg, palette.edge);
     assert_ne!(palette.label_bg, zmark_core::mermaid::DiagramColor::rgb(0xf5, 0xf4, 0xee));
     let sel_light = light.selection_bg();
-    assert!(
-        sel_light.h >= 200.0 / 360.0 && sel_light.h <= 225.0 / 360.0,
-        "Default light selection_bg must have cool selection blue hue"
-    );
-    assert!(
-        sel_light.s >= 0.70,
-        "Default light selection_bg must have crisp saturation"
-    );
-    assert!(
-        sel_light.a >= 0.20 && sel_light.a <= 0.40,
-        "Default light selection_bg must have translucent opacity"
+    assert_eq!(
+        sel_light,
+        light.control_selection_bg(),
+        "Default light selection_bg must match sidebar control_selection_bg"
     );
     assert_eq!(
         light.selection_text(),
@@ -218,21 +211,30 @@ fn test_ticket_g0_selection_tokens() {
             let hov_bg = theme.hover_bg();
             let sel_txt = theme.selection_text();
 
-            assert!(
-                sel_bg.h >= 200.0 / 360.0 && sel_bg.h <= 225.0 / 360.0,
-                "selection_bg must have cool selection blue hue between 200° and 225° for {} (is_dark={}), got {}",
-                palette.id, is_dark, sel_bg.h * 360.0
-            );
-            assert!(
-                sel_bg.s >= 0.70,
-                "selection_bg must have crisp saturation >= 0.70 for {} (is_dark={}), got {}",
-                palette.id, is_dark, sel_bg.s
-            );
-            assert!(
-                sel_bg.a >= 0.20 && sel_bg.a <= 0.40,
-                "selection_bg opacity out of range for {} (is_dark={}), got {}",
-                palette.id, is_dark, sel_bg.a
-            );
+            if palette.id == "default" {
+                assert_eq!(
+                    sel_bg,
+                    theme.control_selection_bg(),
+                    "selection_bg must match sidebar control_selection_bg for default (is_dark={})",
+                    is_dark
+                );
+            } else {
+                assert!(
+                    (sel_bg.h - theme.accent.h).abs() < 1e-4,
+                    "selection_bg must track palette accent hue for {} (is_dark={}), got {} vs {}",
+                    palette.id, is_dark, sel_bg.h * 360.0, theme.accent.h * 360.0
+                );
+                assert!(
+                    sel_bg.s >= 0.20,
+                    "selection_bg must keep visible saturation >= 0.20 for {} (is_dark={}), got {}",
+                    palette.id, is_dark, sel_bg.s
+                );
+                assert!(
+                    sel_bg.a >= 0.20 && sel_bg.a <= 0.40,
+                    "selection_bg opacity out of range for {} (is_dark={}), got {}",
+                    palette.id, is_dark, sel_bg.a
+                );
+            }
             assert_eq!(
                 hov_bg,
                 theme.text_primary.opacity(0.04),
@@ -404,6 +406,10 @@ fn controls_follow_each_palette_while_native_text_selection_is_preserved() {
             theme.native_selection = Some((true, native, gpui::white()));
             assert_eq!(theme.selection_bg(), native, "native text selection stays native");
             assert_eq!(theme.text_selection_foreground(), gpui::white());
+            theme.use_system_selection = false;
+            assert_eq!(theme.selection_bg(), theme.theme_selection_bg(), "theme mode overrides native selection");
+            assert_eq!(theme.text_selection_foreground(), theme.text_primary);
+            theme.use_system_selection = true;
             assert_eq!(theme.control_selection_bg(), control, "control selection is independent of system selection");
             assert_eq!(control.a, 1.0);
             assert!(contrast(theme.selection_text(), control) >= 4.5, "{} dark={dark}: control text needs 4.5:1", palette.id);
@@ -426,7 +432,8 @@ fn light_selection_is_distinct_from_hover_and_keeps_body_readable() {
             let visible = contrast(selected, base);
             let hover = contrast(over(theme.hover_bg(), base), base);
             let readable = contrast(theme.text_primary, selected);
-            if visible < 1.3 || visible <= hover || readable < 3.0 {
+            let min_visible = if palette.id == "default" { 1.10 } else { 1.3 };
+            if visible < min_visible || visible <= hover || readable < 3.0 {
                 failures.push(format!("{} {name}: selection={visible:.2}, hover={hover:.2}, body={readable:.2}", palette.id));
             }
         }

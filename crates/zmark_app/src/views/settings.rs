@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use zmark_core::config::{
     CustomColorSlot, CustomThemePreferences, Preferences, ShortcutActionId, ShortcutGroup,
-    ThemeMode, CUSTOM_PALETTE_ID,
+    TextSelectionColor, ThemeMode, CUSTOM_PALETTE_ID,
 };
 use zmark_core::i18n::{
     localize_shortcut_action, localize_shortcut_group, I18nStrings, SupportedLocale,
@@ -532,7 +532,7 @@ impl Render for SettingsWindowView {
         {
             self.ensure_custom_pickers(editing_dark, window, cx);
         }
-        if self.current_tab == SettingsTab::Appearance {
+        if self.current_tab == SettingsTab::Display {
             self.ensure_font_selects(window, cx);
         }
         let font_selects = self
@@ -751,6 +751,21 @@ impl Render for SettingsWindowView {
                 cx.notify();
             });
         });
+
+        let settings_sel = cx.entity().clone();
+        let on_set_text_selection_color =
+            Arc::new(move |mode: TextSelectionColor, _window: &mut Window, cx: &mut App| {
+                settings_sel.update(cx, |this, cx| {
+                    this.preferences.text_selection_color = mode;
+                    if let Some(ws) = this.workspace.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            ws.state.set_text_selection_color(mode);
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                });
+            });
 
         let view_ln = cx.entity().clone();
         let on_toggle_line_numbers = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
@@ -1048,10 +1063,11 @@ impl Render for SettingsWindowView {
                         "settings_nav_thumb",
                         match current_tab {
                             SettingsTab::Appearance => 0,
-                            SettingsTab::EditorSave => 1,
-                            SettingsTab::Language => 2,
-                            SettingsTab::Shortcuts => 3,
-                            SettingsTab::About => 4,
+                            SettingsTab::Display => 1,
+                            SettingsTab::EditorSave => 2,
+                            SettingsTab::Language => 3,
+                            SettingsTab::Shortcuts => 4,
+                            SettingsTab::About => 5,
                         },
                         crate::views::slide_thumb::SlotLayout::Column { height: 32.0 },
                         div().size_full().rounded(ui_rem(tk::RADIUS)).bg(theme.control_selection_bg()),
@@ -1064,6 +1080,16 @@ impl Render for SettingsWindowView {
                         {
                             let t = on_set_tab.clone();
                             move |_, window, cx| t(SettingsTab::Appearance, window, cx)
+                        },
+                    ))
+                    .child(render_nav_item(
+                        strings.display_and_fonts,
+                        "icons/book-open.svg",
+                        current_tab == SettingsTab::Display,
+                        &theme,
+                        {
+                            let t = on_set_tab.clone();
+                            move |_, window, cx| t(SettingsTab::Display, window, cx)
                         },
                     ))
                     .child(render_nav_item(
@@ -1133,6 +1159,7 @@ impl Render for SettingsWindowView {
                                 .text_color(theme.text_primary)
                                 .child(match current_tab {
                                     SettingsTab::Appearance => strings.appearance,
+                                    SettingsTab::Display => strings.display_and_fonts,
                                     SettingsTab::EditorSave => strings.editor_and_save,
                                     SettingsTab::Language => strings.language,
                                     SettingsTab::Shortcuts => strings.shortcuts_label,
@@ -1142,13 +1169,11 @@ impl Render for SettingsWindowView {
                     })
                     .child(match current_tab {
                         SettingsTab::Appearance => render_appearance_tab(
-                            font_selects,
                             current_mode,
                             &current_palette,
                             effective_dark,
-                            self.preferences.reading_mode,
-                            self.preferences.reduce_motion,
                             self.preferences.mermaid_default_colors,
+                            self.preferences.text_selection_color,
                             &theme,
                             strings,
                             CustomThemeEditorProps {
@@ -1165,8 +1190,17 @@ impl Render for SettingsWindowView {
                             },
                             on_set_mode,
                             on_set_palette,
-                            on_set_reading_mode,
                             on_toggle_mermaid_colors,
+                            on_set_text_selection_color,
+                        )
+                        .into_any_element(),
+                        SettingsTab::Display => render_display_tab(
+                            font_selects,
+                            self.preferences.reading_mode,
+                            self.preferences.reduce_motion,
+                            &theme,
+                            strings,
+                            on_set_reading_mode,
                             on_toggle_reduce_motion,
                             zoom_controls,
                         )
@@ -1868,34 +1902,24 @@ fn render_font_group(
 
 #[allow(clippy::too_many_arguments)]
 fn render_appearance_tab(
-    font_selects: Option<(Entity<FontSelectState>, Entity<FontSelectState>)>,
     current_mode: ThemeMode,
     current_palette: &str,
     effective_dark: bool,
-    reading_mode: zmark_core::config::ReadingMode,
-    reduce_motion: bool,
     mermaid_default_colors: bool,
+    text_selection_color: TextSelectionColor,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     custom: CustomThemeEditorProps<'_>,
     on_set_mode: Arc<dyn Fn(ThemeMode, &mut Window, &mut App)>,
     on_set_palette: Arc<dyn Fn(&'static str, &mut Window, &mut App)>,
-    on_set_reading_mode: Arc<dyn Fn(zmark_core::config::ReadingMode, &mut Window, &mut App)>,
     on_toggle_mermaid_colors: Arc<dyn Fn(bool, &mut Window, &mut App)>,
-    on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
-    zoom_controls: impl IntoElement,
+    on_set_text_selection_color: Arc<dyn Fn(TextSelectionColor, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    use zmark_core::config::ReadingMode;
     let m1 = on_set_mode.clone();
     let m2 = on_set_mode.clone();
     let m3 = on_set_mode;
-    let reading_modes = [
-        (ReadingMode::Standard, "standard", strings.reading_mode_standard),
-        (ReadingMode::Newsprint, "newsprint", strings.reading_mode_newsprint),
-        (ReadingMode::Book, "book", strings.reading_mode_book),
-        (ReadingMode::Compact, "compact", strings.reading_mode_compact),
-    ];
-    let reading_mode_active = reading_modes.iter().position(|(m, _, _)| *m == reading_mode);
+    let on_sel_system = on_set_text_selection_color.clone();
+    let on_sel_theme = on_set_text_selection_color;
     let is_custom_active = current_palette == CUSTOM_PALETTE_ID;
     let resolved_custom = ThemeColors::from_custom_palette(
         custom.custom_theme.variant(custom.editing_dark),
@@ -1962,6 +1986,85 @@ fn render_appearance_tab(
         .child(render_setting_group(
             None,
             vec![
+                render_setting_row(
+                    strings.mermaid_default_colors,
+                    None,
+                    render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
+                        on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
+                    }),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.text_selection_color_label,
+                    Some(strings.text_selection_color_desc.into()),
+                    render_segmented(
+                        "seg_text_selection_color",
+                        Some(usize::from(text_selection_color == TextSelectionColor::Theme)),
+                        2,
+                        theme,
+                    )
+                    .w(ui_rem(200.))
+                    .child(render_segment(
+                        "text_selection_system".into(),
+                        strings.text_selection_system,
+                        text_selection_color == TextSelectionColor::System,
+                        theme,
+                        move |_, window, cx| on_sel_system(TextSelectionColor::System, window, cx),
+                    ))
+                    .child(render_segment(
+                        "text_selection_theme".into(),
+                        strings.text_selection_theme,
+                        text_selection_color == TextSelectionColor::Theme,
+                        theme,
+                        move |_, window, cx| on_sel_theme(TextSelectionColor::Theme, window, cx),
+                    )),
+                    theme,
+                )
+                .into_any_element(),
+            ],
+            theme,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(render_section_title(strings.palette, theme))
+                .child(div().grid().grid_cols(3).gap_2().children(cards)),
+        )
+        .when(is_custom_active, |el| {
+            el.child(render_custom_theme_editor(&custom, theme, strings))
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_display_tab(
+    font_selects: Option<(Entity<FontSelectState>, Entity<FontSelectState>)>,
+    reading_mode: zmark_core::config::ReadingMode,
+    reduce_motion: bool,
+    theme: &ThemeColors,
+    strings: &'static I18nStrings,
+    on_set_reading_mode: Arc<dyn Fn(zmark_core::config::ReadingMode, &mut Window, &mut App)>,
+    on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
+    zoom_controls: impl IntoElement,
+) -> impl IntoElement {
+    use zmark_core::config::ReadingMode;
+    let reading_modes = [
+        (ReadingMode::Standard, "standard", strings.reading_mode_standard),
+        (ReadingMode::Newsprint, "newsprint", strings.reading_mode_newsprint),
+        (ReadingMode::Book, "book", strings.reading_mode_book),
+        (ReadingMode::Compact, "compact", strings.reading_mode_compact),
+    ];
+    let reading_mode_active = reading_modes.iter().position(|(m, _, _)| *m == reading_mode);
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(ui_rem(tk::SECTION_GAP))
+        .child(render_setting_group(
+            None,
+            vec![
                 zoom_controls.into_any_element(),
                 render_setting_row(
                     strings.reading_mode_label,
@@ -1982,15 +2085,6 @@ fn render_appearance_tab(
                 )
                 .into_any_element(),
                 render_setting_row(
-                    strings.mermaid_default_colors,
-                    None,
-                    render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
-                        on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
-                    }),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
                     strings.reduce_motion_label,
                     Some(strings.reduce_motion_desc.into()),
                     render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
@@ -2002,17 +2096,6 @@ fn render_appearance_tab(
             ],
             theme,
         ))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(render_section_title(strings.palette, theme))
-                .child(div().grid().grid_cols(3).gap_2().children(cards)),
-        )
-        .when(is_custom_active, |el| {
-            el.child(render_custom_theme_editor(&custom, theme, strings))
-        })
         .when_some(font_selects, |el, selects| {
             el.child(render_font_group(selects, theme, strings))
         })

@@ -233,6 +233,7 @@ pub enum ShortcutActionId {
     ToggleSourceMode,
     ToggleSplitMode,
     TogglePreviewMode,
+    TogglePreviewInlineEdit,
     ToggleSettings,
     FindInFile,
     FindNext,
@@ -242,7 +243,7 @@ pub enum ShortcutActionId {
 }
 
 impl ShortcutActionId {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::OpenFileDialog,
         Self::NewDraft,
         Self::SaveFile,
@@ -254,6 +255,7 @@ impl ShortcutActionId {
         Self::ToggleSourceMode,
         Self::ToggleSplitMode,
         Self::TogglePreviewMode,
+        Self::TogglePreviewInlineEdit,
         Self::ToggleSettings,
         Self::FindInFile,
         Self::FindNext,
@@ -276,6 +278,7 @@ impl ShortcutActionId {
             Self::ToggleSourceMode => "source_mode",
             Self::ToggleSplitMode => "split_mode",
             Self::TogglePreviewMode => "preview_mode",
+            Self::TogglePreviewInlineEdit => "toggle_preview_inline_edit",
             Self::ToggleSettings => "open_settings",
             Self::FindInFile => "find_in_file",
             Self::FindNext => "find_next",
@@ -303,6 +306,7 @@ impl ShortcutActionId {
             Self::ToggleSourceMode => "secondary-1",
             Self::ToggleSplitMode => "secondary-2",
             Self::TogglePreviewMode => "secondary-3",
+            Self::TogglePreviewInlineEdit => "secondary-e",
             Self::ToggleSettings => "secondary-,",
             Self::FindInFile => "secondary-f",
             Self::FindNext => "secondary-g",
@@ -334,6 +338,7 @@ impl ShortcutActionId {
             | Self::ToggleSourceMode
             | Self::ToggleSplitMode
             | Self::TogglePreviewMode
+            | Self::TogglePreviewInlineEdit
             | Self::ToggleSettings => ShortcutGroup::ViewAndSidebar,
             Self::FindInFile
             | Self::FindNext
@@ -409,6 +414,17 @@ pub enum ThemeMode {
     Auto,
     Dark,
     Light,
+}
+
+/// How document text selection highlights are colored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSelectionColor {
+    /// Use the OS native text selection color (falls back to `Theme` when unavailable).
+    #[default]
+    System,
+    /// Derive the text selection highlight color from the active theme's accent color.
+    Theme,
 }
 
 fn default_true() -> bool {
@@ -510,6 +526,9 @@ pub struct Preferences {
     pub reduce_motion: bool,
     #[serde(default = "default_true")]
     pub mermaid_default_colors: bool,
+    /// Whether text selection highlights use the OS native color or the active theme's accent.
+    #[serde(default)]
+    pub text_selection_color: TextSelectionColor,
     /// Show the editor gutter line numbers.
     #[serde(default = "default_true")]
     pub show_line_numbers: bool,
@@ -581,6 +600,7 @@ impl Default for Preferences {
             auto_save_on_blur: true,
             reduce_motion: false,
             mermaid_default_colors: true,
+            text_selection_color: TextSelectionColor::System,
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
