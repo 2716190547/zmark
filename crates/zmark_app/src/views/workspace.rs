@@ -13,7 +13,7 @@ use crate::actions::{
 };
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
 use crate::views::editor::render_editor_pane;
-use crate::views::lightbox::{render_lightbox, LightboxEffects, LightboxState};
+use crate::views::lightbox::{render_lightbox, LightboxState};
 use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
@@ -215,7 +215,6 @@ pub struct WorkspaceView {
     pub copied_code_hash: Option<(u64, std::time::Instant)>,
     pub last_scroll_origin: Option<(ScrollOrigin, std::time::Instant)>,
     pub lightbox: LightboxState,
-    lightbox_effects: Option<LightboxEffects>,
     pub window_handle: Option<AnyWindowHandle>,
     window_activation_subscription: Option<Subscription>,
     window_was_active: bool,
@@ -434,7 +433,6 @@ impl WorkspaceView {
             copied_code_hash: None,
             last_scroll_origin: None,
             lightbox: LightboxState::new(),
-            lightbox_effects: None,
             window_handle: None,
             window_activation_subscription: None,
             window_was_active: false,
@@ -533,7 +531,6 @@ impl WorkspaceView {
         };
 
         cx.on_release(|view, cx| {
-            view.release_lightbox_effects(None, cx);
             let mut images = view.local_images.lock().unwrap();
             for (_, state) in std::mem::take(&mut images.entries) {
                 if let crate::local_images::ImageState::Ready(image) = state {
@@ -2319,7 +2316,6 @@ impl WorkspaceView {
         self.preview_selection = None;
         self.is_preview_selecting = false;
         self.search_focused = false;
-        self.release_lightbox_effects(window, cx);
         self.lightbox.close();
         // Park the outgoing document's preview layout; it is keyed by the buffer
         // it was measured for, so an edited or reloaded document starts fresh.
@@ -2833,26 +2829,7 @@ impl WorkspaceView {
         }
     }
 
-    fn release_lightbox_effects(&mut self, window: Option<&mut Window>, cx: &mut App) {
-        if let Some(frame) = self.lightbox_effects.take().and_then(|fx| fx.blur) {
-            drop_image_with_optional_window(cx, frame, window, self.window_handle);
-        }
-    }
-
-    pub(crate) fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut App) {
-        if !self.state.preferences.reduce_motion {
-            if let Some(fx) = &mut self.lightbox_effects {
-                self.lightbox.is_open = false;
-                self.lightbox.end_drag();
-                fx.dismiss(cx);
-                return;
-            }
-        }
-        self.close_lightbox(window, cx);
-    }
-
     pub fn close_lightbox(&mut self, window: &mut Window, cx: &mut App) {
-        self.release_lightbox_effects(Some(window), cx);
         // Opening a modal on mouse-down can hide the matching mouse-up from the panes.
         self.end_source_drag();
         self.end_preview_selection();
@@ -5792,15 +5769,7 @@ impl Render for WorkspaceView {
         if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
             self.state.view_mode = ViewMode::Source;
         }
-        if self.lightbox.is_open && self.lightbox_effects.is_none() {
-            self.lightbox_effects = Some(LightboxEffects::new(window, cx));
-        }
-        if let Some(fx) = &mut self.lightbox_effects {
-            if fx.advance(window, cx, self.state.preferences.reduce_motion) {
-                self.close_lightbox(window, cx);
-            }
-        }
-        if self.lightbox.is_open || (self.lightbox_effects.is_none() && self.lightbox_sharp.is_some()) {
+        if self.lightbox.is_open || self.lightbox_sharp.is_some() {
             self.lightbox.update_viewport(window.viewport_size());
             self.schedule_lightbox_sharp(window, cx);
         }
@@ -5870,6 +5839,7 @@ impl Render for WorkspaceView {
         self.last_window_sync = Some(sync_key);
         let theme = &self.state.theme;
         let strings = self.state.strings;
+        let reduce_motion = self.state.preferences.reduce_motion;
         let show_drawer = self.state.drawer_open || self.drawer_closing;
         let drawer_w = self.drawer_width(window);
         let is_drawer_closing = self.drawer_closing;
@@ -6184,7 +6154,7 @@ impl Render for WorkspaceView {
                 if this.sidebar_busy { cx.stop_propagation(); return; }
                 if this.lightbox.is_open {
                     if event.keystroke.key == "escape" {
-                        this.dismiss_lightbox(window, cx);
+                        this.close_lightbox(window, cx);
                         cx.notify();
                     }
                     // Skip hidden-source editing without swallowing native window shortcuts.
@@ -6365,13 +6335,13 @@ impl Render for WorkspaceView {
                                 ),
                         )
                     })
-                    .when_some(self.lightbox_effects.as_ref(), |root, effects| {
+                    .when(self.lightbox.is_open, |root| {
                         let sharp = self.lightbox_sharp.as_ref().map(|(image, _)| image.clone())
                             .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
                         let sharp_region = sharp.as_ref().and(self.lightbox_sharp_crop).map(|crop| crop.region);
                         let fallback_image = self.lightbox_fallback.clone()
                             .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
-                        root.child(render_lightbox(effects, &mut self.lightbox, sharp, sharp_region, fallback_image, window.viewport_size(), theme, strings, cx))
+                        root.child(render_lightbox(&mut self.lightbox, sharp, sharp_region, fallback_image, window.viewport_size(), theme, strings, reduce_motion, cx))
                     })
                     .when(self.state.pending_remove_root.is_some(), |root| {
                         root.child(self.render_remove_root_modal(theme, cx))
