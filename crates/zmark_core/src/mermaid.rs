@@ -14,11 +14,15 @@ mod tests {
         }
         let scene = rusty_mermaid::render(&sanitize_mermaid(&code), &diagram_theme(false)).unwrap();
         let mut boxes = Vec::new();
+        let mut groups = Vec::new();
         let mut title = false;
         for element in scene.elements() {
             match &element.primitive {
                 Primitive::Circle { center, radius, .. } => {
                     boxes.push((center.x, center.y, 2.0 * radius, 2.0 * radius));
+                }
+                Primitive::Rect { bbox, style, .. } if style.stroke.is_none() => {
+                    groups.push((bbox.x, bbox.y, bbox.width, bbox.height));
                 }
                 Primitive::Rect { bbox, .. } => boxes.push((bbox.x, bbox.y, bbox.width, bbox.height)),
                 Primitive::Text { content, .. } => title |= content == "DSYYZS\n36 张核心表",
@@ -27,6 +31,21 @@ mod tests {
         }
         assert!(title);
         assert_eq!(boxes.len(), 44);
+        assert_eq!(groups.len(), 7);
+        for (i, &(x, y, w, h)) in groups.iter().enumerate() {
+            for &(cx, cy, cw, ch) in &groups[..i] {
+                assert!((x - cx).abs() > (w + cw) / 2.0 || (y - cy).abs() > (h + ch) / 2.0);
+            }
+        }
+        let mut start = 1;
+        for count in [3, 7, 4, 5, 6, 10, 1] {
+            assert!(groups.iter().any(|&(x, y, w, h)| {
+                boxes[start..=start + count].iter().all(|&(cx, cy, cw, ch)| {
+                    (x - cx).abs() + cw / 2.0 < w / 2.0 && (y - cy).abs() + ch / 2.0 < h / 2.0
+                })
+            }));
+            start += count + 1;
+        }
         for (i, &(x, y, w, h)) in boxes.iter().enumerate() {
             for &(cx, cy, cw, ch) in &boxes[..i] {
                 assert!((x - cx).abs() > (w + cw) / 2.0 || (y - cy).abs() > (h + ch) / 2.0);
