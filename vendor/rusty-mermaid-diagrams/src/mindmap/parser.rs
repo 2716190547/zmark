@@ -101,52 +101,29 @@ fn build_tree(
 fn parse_node_content(content: &str) -> MindmapNode {
     let content = content.trim();
 
-    // Shape detection by delimiters
-    // Order matters: check multi-char delimiters first
-    if content.starts_with("((") && content.ends_with("))") {
-        let text = &content[2..content.len() - 2];
-        return MindmapNode {
-            shape: MindmapShape::Circle,
-            ..MindmapNode::new(text.trim())
-        };
+    // An optional Mermaid id precedes the shape, e.g. root(("Title")).
+    let label =
+        content.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    for (open, close, shape) in [
+        ("((", "))", MindmapShape::Circle),
+        ("))", "((", MindmapShape::Bang),
+        ("{{", "}}", MindmapShape::Hexagon),
+        (")", "(", MindmapShape::Cloud),
+        ("[", "]", MindmapShape::Rect),
+        ("(", ")", MindmapShape::RoundedRect),
+    ] {
+        if let Some(inner) = label.strip_prefix(open).and_then(|s| s.strip_suffix(close)) {
+            let inner = inner.trim();
+            let text = inner
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(inner);
+            return MindmapNode {
+                shape,
+                ..MindmapNode::new(text)
+            };
+        }
     }
-    if content.starts_with("))") && content.ends_with("((") {
-        let text = &content[2..content.len() - 2];
-        return MindmapNode {
-            shape: MindmapShape::Bang,
-            ..MindmapNode::new(text.trim())
-        };
-    }
-    if content.starts_with("{{") && content.ends_with("}}") {
-        let text = &content[2..content.len() - 2];
-        return MindmapNode {
-            shape: MindmapShape::Hexagon,
-            ..MindmapNode::new(text.trim())
-        };
-    }
-    if content.starts_with(')') && content.ends_with('(') {
-        let text = &content[1..content.len() - 1];
-        return MindmapNode {
-            shape: MindmapShape::Cloud,
-            ..MindmapNode::new(text.trim())
-        };
-    }
-    if content.starts_with('[') && content.ends_with(']') {
-        let text = &content[1..content.len() - 1];
-        return MindmapNode {
-            shape: MindmapShape::Rect,
-            ..MindmapNode::new(text.trim())
-        };
-    }
-    if content.starts_with('(') && content.ends_with(')') {
-        let text = &content[1..content.len() - 1];
-        return MindmapNode {
-            shape: MindmapShape::RoundedRect,
-            ..MindmapNode::new(text.trim())
-        };
-    }
-
-    // Default: no shape delimiters
     MindmapNode::new(content)
 }
 

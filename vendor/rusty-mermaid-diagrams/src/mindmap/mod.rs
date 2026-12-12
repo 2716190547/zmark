@@ -4,7 +4,6 @@ pub mod parser;
 use rusty_mermaid_core::{
     BBox, Color, PathSegment, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor,
     TextStyle, Theme,
-    force_layout::{ForceConfig, ForceGraph, ForceNode, layout as force_layout},
 };
 
 use crate::common::palette::tint_color;
@@ -74,32 +73,82 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
 }
 
 fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
-    let style = TextStyle {
-        font_size: theme.font_size_node,
-        ..Default::default()
-    };
-    for node in flat_nodes.iter_mut() {
+    const ROW_GAP: f64 = 10.0;
+    const SECTION_GAP: f64 = 26.0;
+    let mut children = vec![Vec::new(); flat_nodes.len()];
+    for &(parent, child) in edges {
+        children[parent].push(child);
+    }
+
+    // Flattening is preorder, so each child's occupied height is known first.
+    let mut heights = vec![0.0; flat_nodes.len()];
+    for (i, node) in flat_nodes.iter_mut().enumerate().rev() {
+        let style = TextStyle {
+            font_size: if i == 0 {
+                theme.font_size_title
+            } else {
+                theme.font_size_node
+            },
+            ..Default::default()
+        };
         let ts = SimpleTextMeasure::measure_raw(&node.text, &style);
-        node.width = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
-        node.height = ts.height + NODE_PAD_Y * 2.0;
+        let w = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
+        let h = ts.height + NODE_PAD_Y * 2.0;
+        (node.width, node.height) = match node.shape {
+            MindmapShape::Circle | MindmapShape::Bang => {
+                let diameter = w.hypot(h)
+                    / if node.shape == MindmapShape::Bang {
+                        0.65
+                    } else {
+                        1.0
+                    };
+                (diameter, diameter)
+            }
+            MindmapShape::Cloud => (w * 1.1, h * 1.2),
+            MindmapShape::Hexagon => (w + h * 0.6, h),
+            _ => (w, h),
+        };
+        heights[i] = node
+            .height
+            .max(stack_height(&children[i], &heights, ROW_GAP));
     }
 
-    let mut fg = ForceGraph::new();
-    for (i, node) in flat_nodes.iter().enumerate() {
-        fg.add_node(ForceNode::new(i).with_size(node.width, node.height));
+    // Keep consecutive sections together and split near half the total height.
+    let sections = &children[0];
+    let half = (stack_height(sections, &heights, SECTION_GAP) + SECTION_GAP) / 2.0;
+    let mut used = 0.0;
+    let mut split = 0;
+    for &section in sections {
+        let next = used + heights[section] + SECTION_GAP;
+        if (next - half).abs() > (used - half).abs() {
+            break;
+        }
+        used = next;
+        split += 1;
     }
-    for &(s, t) in edges {
-        fg.add_edge(s, t);
+    let (right, left) = sections.split_at(split);
+    let mut queue = std::collections::VecDeque::from([(0, right, 1.0), (0, left, -1.0)]);
+    while let Some((parent, group, direction)) = queue.pop_front() {
+        let (gap, distance) = if parent == 0 {
+            (SECTION_GAP, 88.0)
+        } else {
+            (ROW_GAP, 60.0)
+        };
+        let p = &flat_nodes[parent];
+        let start = p.x + direction * (p.width / 2.0 + distance);
+        let mut top = p.y - stack_height(group, &heights, gap) / 2.0;
+        for &child in group {
+            let node = &mut flat_nodes[child];
+            node.x = start + direction * node.width / 2.0;
+            node.y = top + heights[child] / 2.0;
+            top += heights[child] + gap;
+            queue.push_back((child, &children[child], direction));
+        }
     }
+}
 
-    seed_tree_positions(&mut fg, edges, flat_nodes);
-    fg.nodes[0].fixed = true;
-    force_layout(&mut fg, &ForceConfig::tree());
-
-    for (i, fnode) in fg.nodes.iter().enumerate() {
-        flat_nodes[i].x = fnode.x;
-        flat_nodes[i].y = fnode.y;
-    }
+fn stack_height(group: &[usize], heights: &[f64], gap: f64) -> f64 {
+    group.iter().map(|&i| heights[i]).sum::<f64>() + gap * group.len().saturating_sub(1) as f64
 }
 
 fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(usize, usize)]) {
@@ -109,14 +158,17 @@ fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(us
         let color = section_color(c.section);
         let alpha_color = Color::rgba(color.r, color.g, color.b, 150);
 
-        let mid_x = (p.x + c.x) / 2.0;
+        let direction = (c.x - p.x).signum();
+        let start = p.x + direction * p.width / 2.0;
+        let end = c.x - direction * c.width / 2.0;
+        let mid_x = (start + end) / 2.0;
         scene.push(Primitive::Path {
             segments: vec![
-                PathSegment::MoveTo(Point::new(p.x, p.y)),
+                PathSegment::MoveTo(Point::new(start, p.y)),
                 PathSegment::CubicTo {
                     cp1: Point::new(mid_x, p.y),
                     cp2: Point::new(mid_x, c.y),
-                    to: Point::new(c.x, c.y),
+                    to: Point::new(end, c.y),
                 },
             ],
             style: Style {
@@ -205,7 +257,7 @@ fn flatten(
 ) {
     let idx = nodes.len();
     nodes.push(FlatNode {
-        text: node.text.clone(),
+        text: crate::common::layout::normalize_br_tags(&node.text).into_owned(),
         shape: node.shape,
         depth,
         section,
@@ -221,63 +273,6 @@ fn flatten(
     for (ci, child) in node.children.iter().enumerate() {
         let child_section = if depth == 0 { ci } else { section };
         flatten(child, nodes, edges, Some(idx), depth + 1, child_section);
-    }
-}
-
-/// Seed ForceGraph positions using radial tree layout.
-/// Root at (0,0), children spread at angles proportional to subtree size.
-fn seed_tree_positions(fg: &mut ForceGraph, edges: &[(usize, usize)], nodes: &[FlatNode]) {
-    use std::f64::consts::TAU;
-
-    if fg.nodes.is_empty() {
-        return;
-    }
-    fg.nodes[0].x = 0.0;
-    fg.nodes[0].y = 0.0;
-
-    // Build children map
-    let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    for &(parent, child) in edges {
-        children_of[parent].push(child);
-    }
-
-    // Count subtree sizes for proportional angle allocation
-    let mut subtree_size: Vec<usize> = vec![1; nodes.len()];
-    // Bottom-up: process deepest first
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|a, b| nodes[*b].depth.cmp(&nodes[*a].depth));
-    for &i in &order {
-        let child_sum: usize = children_of[i].iter().map(|&c| subtree_size[c]).sum();
-        subtree_size[i] = 1 + child_sum;
-    }
-
-    // BFS from root, assigning positions
-    let radius_per_depth = 180.0;
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back((0usize, 0.0f64, TAU)); // (node_idx, angle_start, angle_span)
-
-    while let Some((idx, angle_start, angle_span)) = queue.pop_front() {
-        let children = &children_of[idx];
-        if children.is_empty() {
-            continue;
-        }
-
-        let total_weight: usize = children.iter().map(|&c| subtree_size[c]).sum();
-        let mut current_angle = angle_start;
-
-        for &child in children {
-            let weight = subtree_size[child] as f64 / total_weight.max(1) as f64;
-            let child_span = angle_span * weight;
-            let mid_angle = current_angle + child_span / 2.0;
-            let depth = nodes[child].depth as f64;
-            let r = depth * radius_per_depth;
-
-            fg.nodes[child].x = r * mid_angle.cos();
-            fg.nodes[child].y = r * mid_angle.sin();
-
-            queue.push_back((child, current_angle, child_span));
-            current_angle += child_span;
-        }
     }
 }
 
@@ -338,7 +333,7 @@ fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color
         }
         MindmapShape::Cloud => {
             scene.push(Primitive::Rect {
-                bbox: BBox::new(x, y, w * 1.1, h * 1.2),
+                bbox: BBox::new(x, y, w, h),
                 rx: h,
                 ry: h,
                 style: shape_style,

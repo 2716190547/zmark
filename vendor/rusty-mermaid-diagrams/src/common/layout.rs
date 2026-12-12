@@ -9,7 +9,7 @@ use rusty_mermaid_core::{
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SafeTextMeasure;
 
-fn normalize_br_tags(s: &str) -> Cow<'_, str> {
+pub(crate) fn normalize_br_tags(s: &str) -> Cow<'_, str> {
     if !s.contains('<') {
         return Cow::Borrowed(s);
     }
