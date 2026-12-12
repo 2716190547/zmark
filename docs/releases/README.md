@@ -1,6 +1,6 @@
 # 版本与发布
 
-当前稳定版为 **0.2.20**，见 [v0.2.20 发布说明](v0.2.20.md)。本版整合了 Mermaid `%%{init}%%` 主题与时序图 `rect`、常见 HTML 表格、GPUI `StyledText` 选区与链接命中、工作区状态持久化、macOS 原生菜单栏以及 Linux CSD/SSD 窗口控制自适应。当前预发行版新增四种预览阅读模式、满宽预览与导出同步、预览代码块行号、紧贴预览选区高亮与侧栏流畅展开动画，见 [v0.2.21-beta.1 发布说明](v0.2.21-beta.1.md)。历史预发行说明见 [v0.2.20-beta.4 发布说明](v0.2.20-beta.4.md)。
+当前稳定版为 **0.2.20**，见 [v0.2.20 发布说明](v0.2.20.md)。本版整合了 Mermaid `%%{init}%%` 主题与时序图 `rect`、常见 HTML 表格、GPUI `StyledText` 选区与链接命中、工作区状态持久化、macOS 原生菜单栏以及 Linux CSD/SSD 窗口控制自适应。当前预发行版重做了 Mermaid 思维导图放射布局、将灯箱抽离为独立浮层并优化高分辨率裁剪与关闭释放、将设置「外观」拆分为「主题配色」与「显示与字体」、新增主题选中高亮色与预览中点击编辑快捷键，并升级了 GPUI 依赖，见 [v0.2.21-beta.2 发布说明](v0.2.21-beta.2.md)（上一版预览测试见 [v0.2.21-beta.1 发布说明](v0.2.21-beta.1.md)）。历史预发行说明见 [v0.2.20-beta.4 发布说明](v0.2.20-beta.4.md)。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 
