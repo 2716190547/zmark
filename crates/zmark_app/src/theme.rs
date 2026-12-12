@@ -7,12 +7,16 @@ fn diagram_rgb(color: Hsla) -> DiagramColor {
     DiagramColor::rgb(byte(rgb.r), byte(rgb.g), byte(rgb.b))
 }
 
+fn contrast_ratio(a: Hsla, b: Hsla) -> f64 {
+    let la = diagram_rgb(a).luminance();
+    let lb = diagram_rgb(b).luminance();
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 /// Keep the requested hue and change its tone only as far as the backgrounds require.
 fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> Hsla {
-    let luminances = backgrounds.map(|bg| diagram_rgb(bg).luminance());
     let score = |c| {
-        let l = diagram_rgb(c).luminance();
-        luminances.iter().map(|&b| (l.max(b) + 0.05) / (l.min(b) + 0.05)).fold(f64::INFINITY, f64::min)
+        backgrounds.iter().map(|&bg| contrast_ratio(c, bg)).fold(f64::INFINITY, f64::min)
     };
     if score(fg) >= minimum { return fg; }
     let end = if score(black()) > score(white()) { black() } else { white() };
@@ -255,7 +259,26 @@ impl ThemeColors {
         } else {
             (accent.s.clamp(0.24, 0.85), accent.l.clamp(0.45, 0.56), 0.35)
         };
-        Hsla { h: accent.h, s, l, a }
+        let bg = Hsla { h: accent.h, s, l, a };
+        if self.is_dark {
+            let mut best = bg;
+            let blended = self.surface.blend(bg);
+            if contrast_ratio(self.text_primary, blended) < 2.6 {
+                let dark_l = accent.l.clamp(0.38, 0.56);
+                for candidate_a in [0.30, 0.28, 0.24] {
+                    let candidate = Hsla { h: accent.h, s, l: dark_l, a: candidate_a };
+                    let over = self.surface.blend(candidate);
+                    if contrast_ratio(over, self.surface) >= 1.45
+                        && contrast_ratio(self.text_primary, over) >= 2.6
+                    {
+                        best = candidate;
+                        break;
+                    }
+                }
+            }
+            return best;
+        }
+        bg
     }
 
     /// Adaptive text selection background:
