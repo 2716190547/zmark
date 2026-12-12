@@ -29,6 +29,9 @@ futures = "0.3"
 embed-resource = "3.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Metal offscreen rendering (Window::render_to_image) is gated by this GPUI feature.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", default-features = false, features = ["test-support"] }
+raw-window-handle = "0.6"
 cocoa = "0.26"
 objc = "0.2.7"
 core-foundation = "0.10"
