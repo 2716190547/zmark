@@ -1890,13 +1890,9 @@ pub fn release_evicted_diagram_images(window: &mut Window, cx: &mut App) -> bool
         cache.take_evicted()
     };
     mermaid::retire(&paths, window, cx);
-    if paths.is_empty() {
-        return false;
-    }
-    for path in paths {
-        crate::views::lightbox::release_lightbox_image(&path, window, cx);
-    }
-    true
+    // Diagrams use RasterAsset. Looking up ImgResourceLoader here would start
+    // a full-size SVG decode just to evict it.
+    !paths.is_empty()
 }
 
 pub fn themed_diagram_path(code_hash: u64, palette: DiagramStyle, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
@@ -1926,12 +1922,8 @@ pub fn finish_diagram_frame(pinned: Option<&std::path::Path>) -> bool {
 /// Call after paint has marked visible diagrams, including a pinned lightbox source.
 pub fn release_hidden_diagram_images(pinned: Option<&std::path::Path>, window: &mut Window, cx: &mut App) -> bool {
     let paths = DIAGRAM_CACHE.lock().unwrap().take_hidden_images(pinned);
-    let released = !paths.is_empty();
     mermaid::release_images(&paths, window, cx);
-    for path in paths {
-        crate::views::lightbox::release_lightbox_image(&path, window, cx);
-    }
-    released
+    !paths.is_empty()
 }
 
 pub fn diagram_cache_has_pending_release() -> bool {

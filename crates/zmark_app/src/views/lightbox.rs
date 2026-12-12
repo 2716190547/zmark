@@ -104,6 +104,14 @@ impl LightboxState {
         self.svg_path.as_ref()
     }
 
+    // Only the path-only raster branch in render_lightbox loads an unowned asset.
+    // Removing the cache entry lets GPUI reap its texture after the last painted frame.
+    pub(super) fn release_raster_path(&self, cx: &mut App) {
+        if let Some(path) = self.svg_path.as_deref().filter(|path| !is_svg_path(path)) {
+            cx.remove_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(path)));
+        }
+    }
+
     /// Opens the lightbox with the given image/SVG path.
     pub fn open(&mut self, svg_path: PathBuf, code_hash: u64) {
         let size = lightbox_image_size(&svg_path);
@@ -372,7 +380,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     })
 }
 
-/// Lives until the final fade-out frame so closing never re-decodes the picture.
+/// Only the scrim and native controls outlive the image during fade-out.
 pub(crate) struct LightboxEffects {
     started: std::time::Instant,
     opacity: f32,
@@ -469,21 +477,19 @@ mod native {
 
 pub(crate) fn render_lightbox(
     effects: &LightboxEffects,
-    state: &mut LightboxState,
+    state: &LightboxState,
     sharp: Option<Arc<RenderImage>>,
     sharp_region: Option<(f32, f32, f32, f32)>,
     fallback_image: Option<Arc<RenderImage>>,
-    viewport: Size<Pixels>,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     cx: &mut Context<WorkspaceView>,
 ) -> impl IntoElement {
-    state.update_viewport(viewport);
     let (image_width, image_height) = state.natural_size;
     let pan_x = state.pan_x;
     let pan_y = state.pan_y;
     let opacity = effects.opacity;
-    let zoom = state.zoom * (0.97 + 0.03 * opacity);
+    let zoom = state.zoom;
     let (vw, vh) = state.viewport;
     let left = (vw - image_width * zoom) / 2. - LIGHTBOX_PADDING + pan_x;
     let top = (vh - LIGHTBOX_HUD_SPACE - image_height * zoom) / 2. - LIGHTBOX_PADDING + pan_y;
@@ -512,13 +518,17 @@ pub(crate) fn render_lightbox(
         .debug_selector(|| "diagram_lightbox_backdrop".into())
         .absolute()
         .inset_0()
-        .opacity(opacity)
-        .bg(rgba(0x000000e0))
+        // GPUI applies inherited opacity to each layer, exposing the preview under the crop.
+        .bg(rgba(0x000000e0).opacity(opacity))
         .occlude() // block background mouse interactions
         .flex()
         .items_center()
         .justify_center()
-        .overflow_hidden()
+        .overflow_hidden();
+    if effects.exit_from.is_some() {
+        return backdrop;
+    }
+    backdrop
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
@@ -743,10 +753,7 @@ pub(crate) fn render_lightbox(
                                 })),
                         ),
                 ),
-        );
-    backdrop.when(effects.exit_from.is_some(), |el| {
-        el.child(div().absolute().inset_0().occlude())
-    })
+        )
 }
 
 #[cfg(test)]

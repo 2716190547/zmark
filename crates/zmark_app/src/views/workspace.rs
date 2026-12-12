@@ -550,7 +550,11 @@ impl WorkspaceView {
                     drop_image_with_optional_window(cx, fallback, None, view.window_handle);
                 }
             }
-            if let Some(image) = view.lightbox_local_image.take() { images.retired.push(image); }
+            if let Some(image) = view.lightbox_local_image.take() {
+                images.retired.push(image);
+            } else {
+                view.lightbox.release_raster_path(cx);
+            }
             let mut released = std::collections::HashSet::new();
             for image in images.retired.drain(..) {
                 if !released.insert(Arc::as_ptr(&image)) { continue; }
@@ -2304,9 +2308,7 @@ impl WorkspaceView {
                 );
             }
         }
-        if let Some(image) = self.lightbox_local_image.take() {
-            if let Some(render) = &image.render { cx.drop_image(render.clone(), window.as_deref_mut()); }
-        }
+        self.release_lightbox_source(window, cx);
         self.find.invalidate();
         if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
             self.state.view_mode = ViewMode::Source;
@@ -2833,15 +2835,14 @@ impl WorkspaceView {
     }
 
     pub(crate) fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut App) {
+        let effects = self.lightbox_effects.take();
+        self.close_lightbox(window, cx);
         if !self.state.preferences.reduce_motion {
-            if let Some(fx) = &mut self.lightbox_effects {
-                self.lightbox.is_open = false;
-                self.lightbox.end_drag();
+            if let Some(mut fx) = effects {
                 fx.dismiss(cx);
-                return;
+                self.lightbox_effects = Some(fx);
             }
         }
-        self.close_lightbox(window, cx);
     }
 
     pub fn close_lightbox(&mut self, window: &mut Window, cx: &mut App) {
@@ -2859,12 +2860,27 @@ impl WorkspaceView {
                 crate::views::lightbox::drop_image_from_atlas(cx, fallback, window);
             }
         }
-        if let Some(image) = self.lightbox_local_image.take() {
-            let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
-                crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
-            if !shared { image.release(window, cx); }
-        }
+        self.release_lightbox_source(Some(window), cx);
         self.lightbox.close();
+    }
+
+    fn release_lightbox_source(&mut self, window: Option<&mut Window>, cx: &mut App) {
+        let Some(image) = self.lightbox_local_image.take() else {
+            self.lightbox.release_raster_path(cx);
+            return;
+        };
+        let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
+            crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
+        if shared {
+            return;
+        }
+        if let Some(window) = window {
+            image.release(window, cx);
+        } else if let Some(render) = &image.render {
+            cx.drop_image(render.clone(), None);
+        } else {
+            cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(image.path())));
+        }
     }
 
     pub fn open_lightbox(
@@ -5790,10 +5806,10 @@ impl Render for WorkspaceView {
         }
         if let Some(fx) = &mut self.lightbox_effects {
             if fx.advance(window, cx, self.state.preferences.reduce_motion) {
-                self.close_lightbox(window, cx);
+                self.lightbox_effects = None;
             }
         }
-        if self.lightbox.is_open || (self.lightbox_effects.is_none() && self.lightbox_sharp.is_some()) {
+        if self.lightbox.is_open || self.lightbox_sharp.is_some() {
             self.lightbox.update_viewport(window.viewport_size());
             self.schedule_lightbox_sharp(window, cx);
         }
@@ -6364,7 +6380,7 @@ impl Render for WorkspaceView {
                         let sharp_region = sharp.as_ref().and(self.lightbox_sharp_crop).map(|crop| crop.region);
                         let fallback_image = self.lightbox_fallback.clone()
                             .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
-                        root.child(render_lightbox(effects, &mut self.lightbox, sharp, sharp_region, fallback_image, window.viewport_size(), theme, strings, cx))
+                        root.child(render_lightbox(effects, &self.lightbox, sharp, sharp_region, fallback_image, theme, strings, cx))
                     })
                     .when(self.state.pending_remove_root.is_some(), |root| {
                         root.child(self.render_remove_root_modal(theme, cx))
