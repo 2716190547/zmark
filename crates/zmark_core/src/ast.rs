@@ -1057,26 +1057,53 @@ fn heading_level_to_u8(level: HeadingLevel) -> u8 {
 
 struct InlineCollector {
     items: Vec<(InlineItem, bool)>,
+    unwrapped_strong: bool,
 }
 
 impl InlineCollector {
     fn new() -> Self {
-        Self { items: Vec::new() }
+        Self {
+            items: Vec::new(),
+            unwrapped_strong: false,
+        }
     }
 
     fn push(&mut self, item: InlineItem, unescaped_text: bool) {
         self.items.push((item, unescaped_text));
     }
 
+    /// True when the trailing unescaped text run has an unclosed `**` that
+    /// CommonMark missed due to CJK/punctuation adjacency (or a follow-on `**`
+    /// left open after unwrapping an earlier mis-paired `Tag::Strong`).
+    fn has_pending_bold_recovery(&self) -> bool {
+        let mut tail = String::new();
+        let start = self
+            .items
+            .iter()
+            .rposition(|(item, unescaped)| !matches!(item, InlineItem::Text(_)) || !unescaped)
+            .map_or(0, |idx| idx + 1);
+        for (item, _) in &self.items[start..] {
+            if let InlineItem::Text(s) = item {
+                tail.push_str(s);
+            }
+        }
+        has_unclosed_bold_opener(&tail, self.unwrapped_strong)
+    }
+
     fn finish(self) -> InlineGroup {
         let mut out = InlineGroup::new();
         let mut raw_run = String::new();
+        let allow_plain_word_bold = self.unwrapped_strong;
         for (item, unescaped_text) in self.items {
             match item {
                 InlineItem::Text(s) if unescaped_text => raw_run.push_str(&s),
                 other => {
                     if !raw_run.is_empty() {
-                        push_unescaped_text_with_bold_recovery(&raw_run, &mut out);
+                        push_unescaped_text_with_bold_recovery(
+                            &raw_run,
+                            allow_plain_word_bold,
+                            &mut out,
+                        );
                         raw_run.clear();
                     }
                     out.push(other);
@@ -1084,7 +1111,7 @@ impl InlineCollector {
             }
         }
         if !raw_run.is_empty() {
-            push_unescaped_text_with_bold_recovery(&raw_run, &mut out);
+            push_unescaped_text_with_bold_recovery(&raw_run, allow_plain_word_bold, &mut out);
         }
         out
     }
@@ -1094,10 +1121,64 @@ fn is_bold_boundary_punct(ch: char) -> bool {
     !ch.is_alphanumeric() && !ch.is_whitespace()
 }
 
+fn find_bold_close(run: &str, after_open: usize, allow_plain_word_bold: bool) -> Option<usize> {
+    let first_char = run[after_open..].chars().next();
+    let mut search = after_open;
+    while let Some(rel_close) = run[search..].find("**") {
+        let close = search + rel_close;
+        let inner = &run[after_open..close];
+        if inner.contains('\n') || inner.contains('\r') {
+            return None;
+        }
+        if run[..close].ends_with('*') || run[close + 2..].starts_with('*') {
+            search = close + 2;
+            continue;
+        }
+        let last_char = inner.chars().next_back();
+        let valid_inner = !inner.is_empty()
+            && last_char.is_some_and(|c| !c.is_whitespace())
+            && (allow_plain_word_bold
+                || first_char.is_some_and(is_bold_boundary_punct)
+                || last_char.is_some_and(is_bold_boundary_punct));
+        return valid_inner.then_some(close);
+    }
+    None
+}
+
+fn has_unclosed_bold_opener(run: &str, allow_plain_word_bold: bool) -> bool {
+    let mut cursor = 0usize;
+    while cursor < run.len() {
+        let Some(rel_open) = run[cursor..].find("**") else {
+            break;
+        };
+        let open = cursor + rel_open;
+        let after_open = open + 2;
+        let preceded_by_star = run[..open].ends_with('*');
+        let followed_by_star = run[after_open..].starts_with('*');
+        let first_char = run[after_open..].chars().next();
+        if preceded_by_star || followed_by_star || first_char.is_some_and(char::is_whitespace) {
+            cursor = after_open;
+            continue;
+        }
+        if let Some(close) = find_bold_close(run, after_open, allow_plain_word_bold) {
+            cursor = close + 2;
+        } else if allow_plain_word_bold || first_char.is_some_and(is_bold_boundary_punct) {
+            return true;
+        } else {
+            cursor = after_open;
+        }
+    }
+    false
+}
+
 /// Recovers `**...**` bold spans that CommonMark leaves literal when a CJK or
 /// word character abuts `**` on the outside and punctuation abuts it on the
 /// inside (e.g. `干净的**“强租户隔离”**结构`). Only runs on unescaped raw text.
-fn push_unescaped_text_with_bold_recovery(run: &str, out: &mut InlineGroup) {
+fn push_unescaped_text_with_bold_recovery(
+    run: &str,
+    allow_plain_word_bold: bool,
+    out: &mut InlineGroup,
+) {
     let mut cursor = 0usize;
     let mut plain_start = 0usize;
 
@@ -1115,30 +1196,7 @@ fn push_unescaped_text_with_bold_recovery(run: &str, out: &mut InlineGroup) {
             continue;
         }
 
-        let mut search = after_open;
-        let mut matched_close = None;
-        while let Some(rel_close) = run[search..].find("**") {
-            let close = search + rel_close;
-            let inner = &run[after_open..close];
-            if inner.contains('\n') || inner.contains('\r') {
-                break;
-            }
-            if run[..close].ends_with('*') || run[close + 2..].starts_with('*') {
-                search = close + 2;
-                continue;
-            }
-            let last_char = inner.chars().next_back();
-            let valid_inner = !inner.is_empty()
-                && last_char.is_some_and(|c| !c.is_whitespace())
-                && (first_char.is_some_and(is_bold_boundary_punct)
-                    || last_char.is_some_and(is_bold_boundary_punct));
-            if valid_inner {
-                matched_close = Some(close);
-            }
-            break;
-        }
-
-        if let Some(close) = matched_close {
+        if let Some(close) = find_bold_close(run, after_open, allow_plain_word_bold) {
             if open > plain_start {
                 out.push(InlineItem::Text(run[plain_start..open].to_string()));
             }
@@ -1167,9 +1225,15 @@ where
 {
     match ev {
         Event::Text(t) => {
-            let unescaped = source
-                .get(source_range)
-                .is_some_and(|raw| raw == t.as_ref());
+            let backslashes = source.as_bytes()[..source_range.start]
+                .iter()
+                .rev()
+                .take_while(|&&b| b == b'\\')
+                .count();
+            let unescaped = backslashes % 2 == 0
+                && source
+                    .get(source_range)
+                    .is_some_and(|raw| raw == t.as_ref());
             inlines.push(InlineItem::Text(t.into_string()), unescaped);
             true
         }
@@ -1178,6 +1242,22 @@ where
             true
         }
         Event::Start(Tag::Strong) => {
+            if inlines.has_pending_bold_recovery()
+                && source
+                    .get(source_range.clone())
+                    .is_some_and(|raw| raw.starts_with("**") && raw.ends_with("**"))
+            {
+                inlines.unwrapped_strong = true;
+                inlines.push(InlineItem::Text("**".to_string()), true);
+                while let Some((sub_ev, sub_range)) = iter.next() {
+                    if matches!(sub_ev, Event::End(TagEnd::Strong)) {
+                        break;
+                    }
+                    handle_inline_event(sub_ev, sub_range, iter, source, inlines);
+                }
+                inlines.push(InlineItem::Text("**".to_string()), true);
+                return true;
+            }
             let (sub, _) = collect_inlines_until(
                 iter,
                 source,
@@ -1636,6 +1716,18 @@ mod tests {
                 InlineItem::Text("与".to_string()),
                 InlineItem::Text("*".to_string()),
                 InlineItem::Text("*“转义”**。".to_string()),
+            ]
+        );
+
+        let mixed = parse_markdown("foo **a **b**");
+        let BlockElement::Paragraph(mixed_inlines) = &mixed.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(
+            mixed_inlines.0,
+            vec![
+                InlineItem::Text("foo **a ".to_string()),
+                InlineItem::Bold("b".to_string()),
             ]
         );
     }
