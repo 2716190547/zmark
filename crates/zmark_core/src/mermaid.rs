@@ -2755,6 +2755,14 @@ pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64
             inner = set_or_insert_attr(&inner, axis, "0");
         }
     }
+    if rx >= -1e-4
+        && ry >= -1e-4
+        && rx + rw <= nat_w + 1e-4
+        && ry + rh <= nat_h + 1e-4
+        && find_attr_range(&inner, "filter").is_none()
+    {
+        inner = set_or_insert_attr(&inner, "overflow", "visible");
+    }
     format!(
         r#"{}<svg xmlns="http://www.w3.org/2000/svg" width="{rw}" height="{rh}" viewBox="{rx} {ry} {rw} {rh}">{inner}{}</svg>"#,
         &svg[..tag_start], &svg[tag_end..],
