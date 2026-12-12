@@ -1,10 +1,10 @@
 mod fan;
 pub mod ir;
 pub mod parser;
+mod routing;
 
 use rusty_mermaid_core::{
-    BBox, Color, PathSegment, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor,
-    TextStyle, Theme,
+    BBox, Color, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor, TextStyle, Theme,
     force_layout::{ForceConfig, ForceGraph, ForceNode, layout as force_layout},
 };
 
@@ -152,91 +152,19 @@ fn separate_labels(nodes: &mut [FlatNode]) {
     }
 }
 
-// Endpoints lie beneath the opaque node fills so the visible stroke meets
-// the actual outline, including circles and rounded corners.
-fn branch_curve(nodes: &[FlatNode], parent: usize, child: usize) -> Vec<PathSegment> {
-    let p = &nodes[parent];
-    let c = &nodes[child];
-    let start = Point::new(p.x, p.y);
-    let end = Point::new(c.x, c.y);
-    let dx = end.x - start.x;
-    let dy = end.y - start.y;
-    let len = dx.hypot(dy);
-    // Keep the tangent of a main branch close to its outward direction.
-    let blend = if parent == 0 { 0.27 } else { 0.0 };
-    let original = (
-        Point::new(p.x + dx * 0.5, p.y + dy * blend),
-        Point::new(c.x - dx * 0.5, c.y - dy * blend),
-    );
-    let alternatives = [0.0, 0.15, -0.15, 0.3, -0.3, 0.5, -0.5]
-        .into_iter()
-        .map(|bend| {
-            (
-                Point::new(p.x + dx / 3.0 - bend * dy, p.y + dy / 3.0 + bend * dx),
-                Point::new(c.x - dx / 3.0 - bend * dy, c.y - dy / 3.0 + bend * dx),
-            )
-        });
-    // Prefer the original S curve. If obstructed, minimize the length hidden
-    // by other labels, trying a straight line before increasingly wide arcs.
-    let steps = (len / 5.0).ceil().clamp(8.0, 256.0) as usize;
-    let mut best = (usize::MAX, start, end);
-    for (a, b) in std::iter::once(original).chain(alternatives) {
-        let mut hits = 0;
-        // The curve lies inside its control points' bounding box.
-        let left = p.x.min(c.x).min(a.x).min(b.x);
-        let right = p.x.max(c.x).max(a.x).max(b.x);
-        let top = p.y.min(c.y).min(a.y).min(b.y);
-        let bottom = p.y.max(c.y).max(a.y).max(b.y);
-        for (j, n) in nodes.iter().enumerate() {
-            let hw = n.width / 2.0 + 4.0;
-            let hh = n.height / 2.0 + 4.0;
-            if j == parent
-                || j == child
-                || n.x + hw < left
-                || n.x - hw > right
-                || n.y + hh < top
-                || n.y - hh > bottom
-            {
-                continue;
-            }
-            for i in 1..steps {
-                let t = i as f64 / steps as f64;
-                let u = 1.0 - t;
-                let x = u * u * u * p.x + 3.0 * u * t * (u * a.x + t * b.x) + t * t * t * c.x;
-                let y = u * u * u * p.y + 3.0 * u * t * (u * a.y + t * b.y) + t * t * t * c.y;
-                if (x - n.x).abs() < hw && (y - n.y).abs() < hh {
-                    hits += 1;
-                }
-            }
-            if hits >= best.0 {
-                break;
-            }
-        }
-        if hits < best.0 {
-            best = (hits, a, b);
-        }
-        if hits == 0 {
-            break;
-        }
-    }
-    vec![
-        PathSegment::MoveTo(start),
-        PathSegment::CubicTo {
-            cp1: best.1,
-            cp2: best.2,
-            to: end,
-        },
-    ]
-}
-
 fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(usize, usize)]) {
-    for &(parent_idx, child_idx) in edges {
+    let labels: Vec<_> = flat_nodes
+        .iter()
+        .map(|n| BBox::new(n.x, n.y, n.width, n.height))
+        .collect();
+    let paths = routing::route(&labels, edges);
+    for (&(parent_idx, child_idx), segments) in edges.iter().zip(paths) {
         let c = &flat_nodes[child_idx];
         let color = section_color(c.section);
         let primary = parent_idx == 0;
         let alpha_color = Color::rgba(color.r, color.g, color.b, if primary { 215 } else { 160 });
         scene.push(Primitive::Path {
-            segments: branch_curve(flat_nodes, parent_idx, child_idx),
+            segments,
             style: Style {
                 stroke: Some(alpha_color),
                 stroke_width: Some(if primary { 3.0 } else { 2.0 }),
@@ -427,6 +355,7 @@ fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusty_mermaid_core::PathSegment;
 
     fn render(input: &str) -> Scene {
         let d = parser::parse(input).unwrap();
