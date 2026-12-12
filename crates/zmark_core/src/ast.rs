@@ -723,8 +723,11 @@ where
     match ev {
         Event::Start(Tag::Heading { level, .. }) => {
             let lvl = heading_level_to_u8(level);
-            let (inlines, end_range) =
-                collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Heading(_))));
+            let (inlines, end_range) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Heading(_))),
+            );
             let end_offset = end_range.map(|r| r.end).unwrap_or(range.end);
             Some((
                 BlockElement::Heading {
@@ -735,8 +738,11 @@ where
             ))
         }
         Event::Start(Tag::Paragraph) => {
-            let (inlines, end_range) =
-                collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Paragraph)));
+            let (inlines, end_range) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Paragraph)),
+            );
             let end_offset = end_range.map(|r| r.end).unwrap_or(range.end);
             Some(paragraph_or_toc(inlines, end_offset))
         }
@@ -981,7 +987,7 @@ where
             Some((BlockElement::List { ordered, items }, end_offset))
         }
         Event::Start(Tag::Table(_)) => {
-            let (headers, rows, end_offset) = collect_table(iter, range.end);
+            let (headers, rows, end_offset) = collect_table(iter, source, range.end);
             Some((BlockElement::Table { headers, rows }, end_offset))
         }
         Event::Start(Tag::BlockQuote(_)) => {
@@ -1015,18 +1021,19 @@ where
         }
         Event::Rule => Some((BlockElement::Rule, range.end)),
         _ if is_inline_start(&ev) => {
-            let mut inlines = InlineGroup::new();
+            let mut collector = InlineCollector::new();
             let mut end_offset = range.end;
-            handle_inline_event(ev, range.clone(), iter, &mut inlines);
+            handle_inline_event(ev, range.clone(), iter, source, &mut collector);
             while let Some((sub_ev, _)) = iter.peek() {
                 if is_inline_start(sub_ev) {
                     let (next_ev, next_r) = iter.next().unwrap();
                     end_offset = next_r.end;
-                    handle_inline_event(next_ev, next_r, iter, &mut inlines);
+                    handle_inline_event(next_ev, next_r, iter, source, &mut collector);
                 } else {
                     break;
                 }
             }
+            let inlines = collector.finish();
             if inlines.0.is_empty() {
                 None
             } else {
@@ -1048,73 +1055,203 @@ fn heading_level_to_u8(level: HeadingLevel) -> u8 {
     }
 }
 
+struct InlineCollector {
+    items: Vec<(InlineItem, bool)>,
+}
+
+impl InlineCollector {
+    fn new() -> Self {
+        Self { items: Vec::new() }
+    }
+
+    fn push(&mut self, item: InlineItem, unescaped_text: bool) {
+        self.items.push((item, unescaped_text));
+    }
+
+    fn finish(self) -> InlineGroup {
+        let mut out = InlineGroup::new();
+        let mut raw_run = String::new();
+        for (item, unescaped_text) in self.items {
+            match item {
+                InlineItem::Text(s) if unescaped_text => raw_run.push_str(&s),
+                other => {
+                    if !raw_run.is_empty() {
+                        push_unescaped_text_with_bold_recovery(&raw_run, &mut out);
+                        raw_run.clear();
+                    }
+                    out.push(other);
+                }
+            }
+        }
+        if !raw_run.is_empty() {
+            push_unescaped_text_with_bold_recovery(&raw_run, &mut out);
+        }
+        out
+    }
+}
+
+fn is_bold_boundary_punct(ch: char) -> bool {
+    !ch.is_alphanumeric() && !ch.is_whitespace()
+}
+
+/// Recovers `**...**` bold spans that CommonMark leaves literal when a CJK or
+/// word character abuts `**` on the outside and punctuation abuts it on the
+/// inside (e.g. `干净的**“强租户隔离”**结构`). Only runs on unescaped raw text.
+fn push_unescaped_text_with_bold_recovery(run: &str, out: &mut InlineGroup) {
+    let mut cursor = 0usize;
+    let mut plain_start = 0usize;
+
+    while cursor < run.len() {
+        let Some(rel_open) = run[cursor..].find("**") else {
+            break;
+        };
+        let open = cursor + rel_open;
+        let after_open = open + 2;
+        let preceded_by_star = run[..open].ends_with('*');
+        let followed_by_star = run[after_open..].starts_with('*');
+        let first_char = run[after_open..].chars().next();
+        if preceded_by_star || followed_by_star || first_char.is_none_or(char::is_whitespace) {
+            cursor = after_open;
+            continue;
+        }
+
+        let mut search = after_open;
+        let mut matched_close = None;
+        while let Some(rel_close) = run[search..].find("**") {
+            let close = search + rel_close;
+            let inner = &run[after_open..close];
+            if inner.contains('\n') || inner.contains('\r') {
+                break;
+            }
+            if run[..close].ends_with('*') || run[close + 2..].starts_with('*') {
+                search = close + 2;
+                continue;
+            }
+            let last_char = inner.chars().next_back();
+            let valid_inner = !inner.is_empty()
+                && last_char.is_some_and(|c| !c.is_whitespace())
+                && (first_char.is_some_and(is_bold_boundary_punct)
+                    || last_char.is_some_and(is_bold_boundary_punct));
+            if valid_inner {
+                matched_close = Some(close);
+            }
+            break;
+        }
+
+        if let Some(close) = matched_close {
+            if open > plain_start {
+                out.push(InlineItem::Text(run[plain_start..open].to_string()));
+            }
+            out.push(InlineItem::Bold(run[after_open..close].to_string()));
+            plain_start = close + 2;
+            cursor = plain_start;
+        } else {
+            cursor = after_open;
+        }
+    }
+
+    if plain_start < run.len() {
+        out.push(InlineItem::Text(run[plain_start..].to_string()));
+    }
+}
+
 fn handle_inline_event<'a, I>(
     ev: Event<'a>,
     source_range: std::ops::Range<usize>,
     iter: &mut std::iter::Peekable<I>,
-    inlines: &mut InlineGroup,
+    source: &str,
+    inlines: &mut InlineCollector,
 ) -> bool
 where
     I: Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
 {
     match ev {
         Event::Text(t) => {
-            inlines.push(InlineItem::Text(t.into_string()));
+            let unescaped = source
+                .get(source_range)
+                .is_some_and(|raw| raw == t.as_ref());
+            inlines.push(InlineItem::Text(t.into_string()), unescaped);
             true
         }
         Event::Code(c) => {
-            inlines.push(InlineItem::Code(c.into_string()));
+            inlines.push(InlineItem::Code(c.into_string()), false);
             true
         }
         Event::Start(Tag::Strong) => {
-            let (sub, _) = collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Strong)));
+            let (sub, _) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Strong)),
+            );
             let text = sub.0.into_iter().map(inline_to_string).collect();
-            inlines.push(InlineItem::Bold(text));
+            inlines.push(InlineItem::Bold(text), false);
             true
         }
         Event::Start(Tag::Emphasis) => {
-            let (sub, _) = collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Emphasis)));
+            let (sub, _) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Emphasis)),
+            );
             let text = sub.0.into_iter().map(inline_to_string).collect();
-            inlines.push(InlineItem::Italic(text));
+            inlines.push(InlineItem::Italic(text), false);
             true
         }
         Event::Start(Tag::Strikethrough) => {
-            let (sub, _) = collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Strikethrough)));
+            let (sub, _) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Strikethrough)),
+            );
             let text = sub.0.into_iter().map(inline_to_string).collect();
-            inlines.push(InlineItem::Strikethrough(text));
+            inlines.push(InlineItem::Strikethrough(text), false);
             true
         }
         Event::Start(Tag::Link { dest_url, title, .. }) => {
-            let (sub, _) = collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Link)));
+            let (sub, _) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Link)),
+            );
             let text = sub.0.into_iter().map(inline_to_string).collect();
             let title = if title.is_empty() { None } else { Some(title.into_string()) };
-            inlines.push(InlineItem::Link {
-                text,
-                url: dest_url.into_string(),
-                title,
-            });
+            inlines.push(
+                InlineItem::Link {
+                    text,
+                    url: dest_url.into_string(),
+                    title,
+                },
+                false,
+            );
             true
         }
         Event::Start(Tag::Image { dest_url, title, .. }) => {
-            let (sub, _) = collect_inlines_until(iter, &mut |e| matches!(e, Event::End(TagEnd::Image)));
+            let (sub, _) = collect_inlines_until(
+                iter,
+                source,
+                &mut |e| matches!(e, Event::End(TagEnd::Image)),
+            );
             let alt = sub.0.into_iter().map(inline_to_string).collect();
             let title = if title.is_empty() { None } else { Some(title.into_string()) };
-            inlines.push(InlineItem::Image {
-                alt,
-                url: dest_url.into_string(),
-                title,
-                source_range: Some(source_range),
-            });
+            inlines.push(
+                InlineItem::Image {
+                    alt,
+                    url: dest_url.into_string(),
+                    title,
+                    source_range: Some(source_range),
+                },
+                false,
+            );
             true
         }
         Event::SoftBreak | Event::HardBreak => {
-            inlines.push(InlineItem::Text(" ".to_string()));
+            inlines.push(InlineItem::Text(" ".to_string()), false);
             true
         }
         Event::InlineHtml(html) | Event::Html(html) => {
             if let Some(count) = parse_html_break_count(&html) {
                 for _ in 0..count {
-                    inlines.push(InlineItem::LineBreak);
+                    inlines.push(InlineItem::LineBreak, false);
                 }
                 true
             } else {
@@ -1127,23 +1264,24 @@ where
 
 fn collect_inlines_until<'a, I>(
     iter: &mut std::iter::Peekable<I>,
+    source: &str,
     is_end: &mut dyn FnMut(&Event<'_>) -> bool,
 ) -> (InlineGroup, Option<std::ops::Range<usize>>)
 where
     I: Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
 {
-    let mut inlines = InlineGroup::new();
+    let mut collector = InlineCollector::new();
     let mut last_range = None;
 
     while let Some((ev, range)) = iter.next() {
         if is_end(&ev) {
-            return (inlines, Some(range));
+            return (collector.finish(), Some(range));
         }
         last_range = Some(range.clone());
-        handle_inline_event(ev, range, iter, &mut inlines);
+        handle_inline_event(ev, range, iter, source, &mut collector);
     }
 
-    (inlines, last_range)
+    (collector.finish(), last_range)
 }
 
 fn inline_to_string(item: InlineItem) -> String {
@@ -1230,6 +1368,7 @@ where
 
 fn collect_table<'a, I>(
     iter: &mut std::iter::Peekable<I>,
+    source: &str,
     default_end: usize,
 ) -> (Vec<InlineGroup>, Vec<Vec<InlineGroup>>, usize)
 where
@@ -1257,7 +1396,7 @@ where
                 }
             }
             Event::Start(Tag::TableCell) => {
-                let (cell_inlines, _) = collect_inlines_until(iter, &mut |e| {
+                let (cell_inlines, _) = collect_inlines_until(iter, source, &mut |e| {
                     matches!(e, Event::End(TagEnd::TableCell))
                 });
                 if in_head {
@@ -1479,6 +1618,26 @@ mod tests {
         assert_eq!(cb8.lines[1].source_line_idx, 1);
         assert_eq!(cb8.lines[1].prefix_len, 4);
         assert_eq!(cb8.lines[1].content_len, 3); // "bar"
+    }
+
+    #[test]
+    fn cjk_punctuation_bold_parses_as_bold_and_respects_escapes() {
+        let doc = parse_markdown("这套系统设计了一个很干净的**“强租户隔离”**结构：并包含**（说明）**与\\**“转义”**。");
+        let BlockElement::Paragraph(inlines) = &doc.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(
+            inlines.0,
+            vec![
+                InlineItem::Text("这套系统设计了一个很干净的".to_string()),
+                InlineItem::Bold("“强租户隔离”".to_string()),
+                InlineItem::Text("结构：并包含".to_string()),
+                InlineItem::Bold("（说明）".to_string()),
+                InlineItem::Text("与".to_string()),
+                InlineItem::Text("*".to_string()),
+                InlineItem::Text("*“转义”**。".to_string()),
+            ]
+        );
     }
 }
 
