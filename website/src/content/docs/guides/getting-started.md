@@ -19,9 +19,9 @@ Auto-save runs when the editor is idle or the window loses focus, for files that
 
 ## Mermaid diagrams
 
-Write a fenced `mermaid` code block (flowcharts or sequence diagrams, including `%%{init}%%` theme variables and `rect` blocks). ZMark renders it locally to SVG. Click a diagram or a local image to zoom and pan in the lightbox.
+Write a flowchart, sequence diagram, or radial mind map in a fenced `mermaid` code block. ZMark renders it locally to SVG. Click a diagram or a local image to zoom and pan in the lightbox.
 
-By default diagrams use Mermaid's own colors (and respect `%%{init}%%` directives). Turn off **Use default Mermaid colors** in **Settings → Appearance** to match diagrams to your palette.
+By default diagrams use Mermaid's own colors (and respect `%%{init}%%` directives). Turn off **Use default Mermaid colors** in **Settings → Theme** to match diagrams to your palette.
 
 ## Images
 
@@ -29,7 +29,9 @@ Local PNG, JPEG, GIF, WebP, and SVG files display relative to the document or by
 
 ## Themes and fonts
 
-**Settings → Appearance** has Light, Dark, and System modes, 8 palettes, a custom theme editor, separate body and code fonts, font size, reading width, and interface zoom (80% to 150%).
+- **Theme** lets you choose Light, Dark, or System mode, edit a custom theme, pick one of 8 palettes, and set the text selection highlight.
+- **Display & Fonts** controls body and code fonts, font size, interface zoom, and reading mode (Standard, Newsprint, Book, or Compact).
+- **Editor & Save** lets you set the preview column to full width and show line numbers in both the source editor and preview code blocks.
 
 ## Export
 

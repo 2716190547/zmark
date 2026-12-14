@@ -94,9 +94,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.20`** adds Mermaid `%%{init}%%` theme variables, sequence `rect` regions, spanning `Note over`, HTML `<table>` rendering, `StyledText`-accurate preview selection/link hit-testing, persistent view mode & sidebar folder expansion, a native macOS menu bar, adaptive Linux CSD/SSD window chrome, and an updated auto-versioned website. [Release Notes](docs/releases/v0.2.20.md)
-
-**Beta `v0.2.21-beta.2`** adds radial sector layout and collision/routing avoidance for Mermaid mindmaps, isolates the lightbox into `LightboxOverlayView` with viewport crop reuse and immediate cleanup on close, splits Settings into **Theme** and **Display & Fonts** with a System/Theme text selection color toggle, adds a rebindable `Cmd+E` / `Ctrl+E` shortcut and notice banner for **Edit in Preview**, improves CJK punctuation bold recovery, and upgrades `gpui-pre` / `gpui-component`. [Beta release notes](docs/releases/v0.2.21-beta.2.md) · [v0.2.21-beta.1](docs/releases/v0.2.21-beta.1.md)
+**Stable release `v0.2.21`** adds four reading modes, a full-width preview, line numbers in preview code blocks, and a shortcut for editing Markdown in place (`Cmd+E` / `Ctrl+E`). It also improves Mermaid mind map layout, lightbox rendering, and bold text next to CJK punctuation. [Release notes](docs/releases/v0.2.21.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

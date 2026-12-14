@@ -44,12 +44,12 @@ const copy = zh
 					points: [
 						'拖入 .md 文件、文件夹或本地图片即可打开，支持失焦与定时自动保存',
 						'基于 pulldown-cmark SIMD 解析与 syntect 多语言高亮，原生支持 GFM 与 HTML 表格',
-						'可单独切换正文与代码字体、字号、行高与阅读栏宽，重启自动恢复视图与目录展开状态',
+						'标准、报刊、书刊、紧凑四种阅读模式，支持全宽预览与代码块行号',
 					],
 				},
 				{
 					title: '本机渲染 Mermaid 图表与高清矢量灯箱',
-					body: '无需外接浏览器内核，由 rusty-mermaid 在本机直接生成矢量 SVG，支持流程图、时序图 rect/Note 与 %%{init}%% 主题变量，自动处理中文与 UTF-8 长标签换行。点击任意图表或本地图片，即可进入支持缩放与拖拽的高清灯箱。',
+					body: 'rusty-mermaid 在本机将流程图、时序图和放射式思维导图渲染成 SVG，支持 rect/Note 与 %%{init}%% 主题变量。点击图表或本地图片，即可在高清灯箱里缩放和拖动。',
 					points: [
 						'支持切换「Mermaid 默认配色」、识别图表 init 主题变量或跟随工作区调色板',
 						'本地解码 PNG / JPEG / GIF / WebP / SVG，绝不静默请求远程图片',
@@ -61,7 +61,7 @@ const copy = zh
 					body: '一个侧栏同时管理多个工作区文件夹、外部单文件与未保存草稿。按文件名模糊过滤、秒切文档大纲，批量移除支持 5 秒内撤销，零云端账号绑定。',
 					points: [
 						'8 套精选调色板与浅/深色独立的 19 项颜色自定义编辑器',
-						'17 项快捷键可点击重录，支持导出排版完整的独立 HTML',
+						'18 项快捷键可自定义，支持切换「预览中点击编辑」和导出独立 HTML',
 						'macOS 原生菜单栏、Linux CSD/SSD 自适应与 10 种界面语言',
 					],
 				},
@@ -98,12 +98,12 @@ const copy = zh
 					points: [
 						'Drag in .md files, folders, or local images; auto-saves on idle and blur',
 						'SIMD pulldown-cmark parsing and syntect highlighting with GFM & HTML tables',
-						'Independent body/code fonts, reading width, and persistent view & folder expansion state',
+						'Four reading modes, full-width preview, and optional line numbers in code blocks',
 					],
 				},
 				{
 					title: 'On-device Mermaid diagrams & HiDPI lightbox',
-					body: 'No headless browser required. rusty-mermaid renders flowcharts and sequence diagrams locally to crisp SVG, supporting %%{init}%% themeVariables, rect blocks, and full UTF-8/CJK wrapping. Click any diagram or local image to inspect and pan in the HiDPI lightbox.',
+					body: 'rusty-mermaid renders flowcharts, sequence diagrams, and radial mind maps locally as SVG, with support for %%{init}%% themeVariables and rect blocks. Click a diagram or local image to zoom and pan in the HiDPI lightbox.',
 					points: [
 						'Respects Mermaid %%{init}%% themes, native colors, or your active workspace palette',
 						'Decodes local PNG, JPEG, GIF, WebP, and SVG with zero remote HTTP image fetches',
@@ -115,7 +115,7 @@ const copy = zh
 					body: 'Manage multiple folder roots, external single files, and unsaved drafts in one quiet sidebar. Filter files live, jump to any heading outline, undo removals within 5 seconds, and export standalone HTML anytime.',
 					points: [
 						'8 curated themes plus a 19-slot custom color editor for light and dark modes',
-						'17 rebindable shortcuts and clean standalone HTML export',
+						'18 customizable shortcuts, including Edit in Preview and standalone HTML export',
 						'Native macOS menu bar, adaptive Linux CSD/SSD controls, and 10 UI languages',
 					],
 				},

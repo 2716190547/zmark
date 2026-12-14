@@ -94,9 +94,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.20`** 新增 Mermaid `%%{init}%%` 主题变量与时序图 `rect`/跨参与者 `Note`、常见 HTML `<table>` 原生渲染、基于 GPUI `StyledText` 的精准预览选区与链接命中、视图模式与侧边栏目录展开状态持久化、macOS 原生菜单栏与 Linux CSD/SSD 窗口控制自适应，并同步更新支持自动读取版本号的官网。[版本更新说明](docs/releases/v0.2.20.md)
-
-**Beta `v0.2.21-beta.2`** 重做 Mermaid 思维导图放射扇区布局与连线避让、将灯箱抽离为独立 `LightboxOverlayView` 并优化高分辨率裁剪复用与关闭释放、将设置拆分为「主题配色」与「显示与字体」并新增主题选中高亮色选项、新增「预览中点击编辑」快捷键（`Cmd+E` / `Ctrl+E`）与状态提示横幅、兼容中文标点紧邻加粗，并升级底层 `gpui-pre` / `gpui-component` 依赖。[Beta 更新说明](docs/releases/v0.2.21-beta.2.md) · [v0.2.21-beta.1](docs/releases/v0.2.21-beta.1.md)
+**稳定版 `v0.2.21`** 新增四种阅读模式、全宽预览、预览代码块行号和「预览中点击编辑」快捷键（`Cmd+E` / `Ctrl+E`），改进 Mermaid 思维导图布局与高清灯箱渲染，修复中文标点相邻的加粗文本解析问题。[版本更新说明](docs/releases/v0.2.21.md)
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
