@@ -5092,6 +5092,15 @@ impl WorkspaceView {
         let strings = self.state.strings;
         let export_view = cx.entity().downgrade();
         let view_mode = self.state.view_mode;
+        let preview_find_active = self.find.open && self.find.preview_target;
+        let preview_text_selection = if preview_find_active {
+            self.find.preview_selection
+        } else {
+            self.preview_selection
+        };
+        let preview_selection_active = window.is_window_active()
+            && !self.search_focused
+            && (preview_find_active || view_mode == ViewMode::Preview || self.preview_focused);
         let has_conflict = self.state.has_conflict();
         let parse_paused = self.parse_paused;
 
@@ -5801,9 +5810,9 @@ impl WorkspaceView {
                                                 visible_range.clone(),
                                                 copied_code_hash,
                                                 preview_callbacks.clone(),
-                                                self.preview_selection,
+                                                preview_text_selection,
                                                 self.is_preview_selecting,
-                                                window.is_window_active() && !self.search_focused,
+                                                preview_selection_active,
                                                 self.rendered_regions.clone(),
                                                 self.syntax_cache.clone(),
                                                 &preview_failures,
@@ -5956,9 +5965,9 @@ impl WorkspaceView {
                                                             visible_range.clone(),
                                                             copied_code_hash,
                                                             preview_callbacks,
-                                                            self.preview_selection,
+                                                            preview_text_selection,
                                                             self.is_preview_selecting,
-                                                            window.is_window_active() && self.preview_focused && !self.search_focused,
+                                                            preview_selection_active,
                                                             self.rendered_regions.clone(),
                                                             self.syntax_cache.clone(),
                                                             &preview_failures,

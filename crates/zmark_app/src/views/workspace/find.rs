@@ -6,8 +6,12 @@ use std::ops::Range;
 pub(super) struct FindState {
     pub open: bool,
     pub input: Option<Entity<InputState>>,
+    pub(super) preview_target: bool,
+    pub(super) preview_selection: Option<crate::views::preview::PreviewSelection>,
     query: String,
     revision: Option<usize>,
+    parsed_revision: Option<usize>,
+    preview_blocks: Vec<PreviewBlockSpan>,
     matches: Arc<FindMatches>,
     scroll: UniformListScrollHandle,
     current: usize,
@@ -15,6 +19,7 @@ pub(super) struct FindState {
 
 // Keep one immutable revision and a bounded index instead of storing every match range and line.
 const MAX_FIND_CHECKPOINTS: usize = 1024;
+type PreviewBlockSpan = (usize, usize, usize);
 
 #[derive(Default)]
 struct FindMatches {
@@ -98,9 +103,67 @@ impl FindMatches {
 impl FindState {
     pub fn invalidate(&mut self) {
         self.revision = None;
+        self.parsed_revision = None;
         self.current = 0;
         self.matches = Arc::default();
+        self.preview_selection = None;
+        self.preview_blocks.clear();
     }
+}
+
+fn preview_block_spans(parsed: &zmark_core::ast::ParsedDocument) -> Vec<PreviewBlockSpan> {
+    let mut blocks = Vec::new();
+    let mut char_offset = 0;
+    let mut previous_ends_with_newline = false;
+    for (block_ix, block) in parsed.blocks.iter().enumerate() {
+        let block_text = block.to_plain_text();
+        if block_text.is_empty() {
+            continue;
+        }
+        if char_offset > 0 && !previous_ends_with_newline {
+            char_offset += 1;
+        }
+        let start = char_offset;
+        char_offset += block_text.chars().count();
+        blocks.push((block_ix, start, char_offset));
+        previous_ends_with_newline = block_text.ends_with('\n');
+    }
+    blocks
+}
+
+fn preview_selection_for_range(
+    blocks: &[PreviewBlockSpan],
+    text_len: usize,
+    range: Range<usize>,
+) -> Option<crate::views::preview::PreviewSelection> {
+    if range.start >= range.end || range.end > text_len {
+        return None;
+    }
+
+    let start = blocks
+        .iter()
+        .find(|(_, block_start, block_end)| range.start >= *block_start && range.start < *block_end)
+        .or_else(|| {
+            blocks
+                .iter()
+                .find(|(_, _, block_end)| range.start == *block_end)
+        })
+        .map(|(block_ix, block_start, _)| {
+            crate::views::preview::PreviewCharPosition::new(*block_ix, range.start - block_start)
+        })?;
+    let end = blocks
+        .iter()
+        .find(|(_, block_start, block_end)| range.end > *block_start && range.end <= *block_end)
+        .or_else(|| {
+            blocks
+                .iter()
+                .find(|(_, block_start, _)| range.end == *block_start)
+        })
+        .map(|(block_ix, block_start, _)| {
+            crate::views::preview::PreviewCharPosition::new(*block_ix, range.end - block_start)
+        })?;
+
+    Some(crate::views::preview::PreviewSelection::new(start, end))
 }
 
 impl WorkspaceView {
@@ -115,6 +178,11 @@ impl WorkspaceView {
             return;
         }
         self.cancel_source_composition();
+        self.find.preview_target = self.state.view_mode == ViewMode::Preview
+            || (self.state.view_mode == ViewMode::Split && self.preview_focused);
+        self.find.preview_selection = None;
+        self.find.revision = None;
+        self.find.parsed_revision = None;
         if self.find.input.is_none() {
             let placeholder = self.state.strings.find_in_file;
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -125,6 +193,7 @@ impl WorkspaceView {
                     InputEvent::Change => {
                         this.find.query = input.read(cx).value().to_string();
                         this.find.revision = None;
+                        this.find.parsed_revision = None;
                         this.find.current = 0;
                         this.refresh_find();
                         this.jump_find(0, window, cx);
@@ -146,25 +215,53 @@ impl WorkspaceView {
     }
 
     pub(super) fn refresh_find(&mut self) {
-        if !self.find.open
-            || self.state.active.is_none()
-            || self.find.revision == Some(self.state.editor.revision)
-        {
+        if !self.find.open || self.state.active.is_none() {
             return;
         }
+        let parsed_revision = self
+            .find
+            .preview_target
+            .then(|| Arc::as_ptr(&self.state.doc().parsed) as usize);
+        if self.find.preview_target {
+            if self.find.parsed_revision == parsed_revision {
+                return;
+            }
+        } else if self.find.revision == Some(self.state.editor.revision) {
+            return;
+        }
+        let text = if self.find.preview_target {
+            self.find.preview_blocks = preview_block_spans(&self.state.doc().parsed);
+            self.state.doc().parsed.to_plain_text()
+        } else {
+            self.find.preview_blocks.clear();
+            self.state.editor.to_text()
+        };
         self.find.matches = if self.find.query.is_empty() {
             Arc::default()
         } else {
-            Arc::new(FindMatches::new(
-                self.state.editor.to_text(),
-                &self.find.query,
-            ))
+            Arc::new(FindMatches::new(text, &self.find.query))
         };
         self.find.current = self
             .find
             .current
             .min(self.find.matches.count.saturating_sub(1));
-        self.find.revision = Some(self.state.editor.revision);
+        if self.find.preview_target {
+            let current_range = self
+                .find
+                .matches
+                .get(self.find.current)
+                .map(|found| found.range);
+            self.find.preview_selection = current_range.and_then(|range| {
+                preview_selection_for_range(
+                    &self.find.preview_blocks,
+                    self.find.matches.text.chars().count(),
+                    range,
+                )
+            });
+            self.find.parsed_revision = parsed_revision;
+        } else {
+            self.find.revision = Some(self.state.editor.revision);
+        }
     }
 
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -173,6 +270,7 @@ impl WorkspaceView {
         }
         self.find.open = false;
         self.find.invalidate();
+        self.find.preview_target = false;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -207,11 +305,33 @@ impl WorkspaceView {
 
     fn jump_find(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(found) = self.find.matches.get(index) else {
+            if self.find.preview_target {
+                self.find.preview_selection = None;
+            }
             cx.notify();
             return;
         };
         let range = found.range;
         self.cancel_source_composition();
+        if self.find.preview_target {
+            self.find.preview_selection = preview_selection_for_range(
+                &self.find.preview_blocks,
+                self.find.matches.text.chars().count(),
+                range,
+            );
+            self.find.current = index;
+            if let Some(selection) = self.find.preview_selection {
+                let (start, _) = selection.normalized();
+                let target = self
+                    .preview_list
+                    .offset_for_block(start.block_ix, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.preview_focused = true;
+                self.animate_preview_scroll_to(target, window, cx);
+            }
+            cx.notify();
+            return;
+        }
         if self.state.view_mode == ViewMode::Preview {
             self.apply_view_mode(ViewMode::Split, false, cx);
         }
@@ -323,12 +443,19 @@ impl WorkspaceView {
                             }
                         }),
                     )
-                    .child(svg().path(icon).size(ui_rem(14.)).text_color(theme.text_muted)),
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(ui_rem(14.))
+                            .text_color(theme.text_muted),
+                    ),
             );
         }
         panel = panel.child(bar);
         let lines = self.state.editor.lines.clone();
         let matches = self.find.matches.clone();
+        let result_text = matches.text.clone();
+        let preview_target = self.find.preview_target;
         let current = self.find.current;
         let selected = theme.control_selection_bg();
         let foreground = theme.selection_text();
@@ -342,7 +469,12 @@ impl WorkspaceView {
                                 .get(index)
                                 .expect("result index is within count")
                                 .line;
-                            let snippet: String = lines[line].trim().chars().take(240).collect();
+                            let source_line = if preview_target {
+                                result_text.lines().nth(line).unwrap_or("")
+                            } else {
+                                lines.get(line).map(String::as_str).unwrap_or("")
+                            };
+                            let snippet: String = source_line.trim().chars().take(240).collect();
                             let view = view.clone();
                             div()
                                 .id(("find_result", index))
@@ -385,7 +517,12 @@ impl WorkspaceView {
 
 #[cfg(test)]
 mod tests {
-    use super::{FindMatches, FindState, MAX_FIND_CHECKPOINTS};
+    use super::{
+        FindMatches, FindState, MAX_FIND_CHECKPOINTS, preview_block_spans,
+        preview_selection_for_range,
+    };
+    use crate::views::preview::{PreviewCharPosition, PreviewSelection};
+    use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
 
     fn ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
         let matches = FindMatches::new(text.to_owned(), query);
@@ -433,5 +570,32 @@ mod tests {
         assert!(previous.upgrade().is_none());
         assert!(find.matches.text.is_empty());
         assert_eq!(find.matches.checkpoints.capacity(), 0);
+    }
+
+    #[test]
+    fn preview_find_offsets_map_to_rendered_blocks() {
+        let parsed = ParsedDocument {
+            blocks: vec![
+                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("前🙂中".into())])),
+                BlockElement::Rule,
+                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("目标文字".into())])),
+            ],
+            ..ParsedDocument::default()
+        };
+
+        assert_eq!(
+            preview_selection_for_range(&preview_block_spans(&parsed), 8, 4..8),
+            Some(PreviewSelection::new(
+                PreviewCharPosition::new(2, 0),
+                PreviewCharPosition::new(2, 4),
+            ))
+        );
+        assert_eq!(
+            preview_selection_for_range(&preview_block_spans(&parsed), 8, 1..3),
+            Some(PreviewSelection::new(
+                PreviewCharPosition::new(0, 1),
+                PreviewCharPosition::new(0, 3),
+            ))
+        );
     }
 }
