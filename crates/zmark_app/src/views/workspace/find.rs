@@ -1,10 +1,51 @@
 use super::*;
 use gpui_component::input::{InputEvent, InputState};
 use std::ops::Range;
+use std::time::Instant;
+
+const BAR_HEIGHT: f32 = 26.;
+const ROW_HEIGHT: f32 = 28.;
+const PANEL_PADDING: f32 = 8.;
+const RESULT_GAP: f32 = 4.;
+
+#[derive(Default)]
+struct FindMotion {
+    height: f32,
+    from: f32,
+    target: f32,
+    started: Option<Instant>,
+}
+
+impl FindMotion {
+    fn sample(&mut self, target: f32, window: &mut Window, cx: &App) -> f32 {
+        if self.started.is_none() && target == self.target {
+            return self.height;
+        }
+        let now = cx.background_executor().now();
+        if target != self.target {
+            self.from = self.height;
+            self.target = target;
+            self.started = Some(now);
+        }
+        if let Some(start) = self.started {
+            let duration = if target > self.from { 0.18 } else { 0.14 };
+            let t = now.saturating_duration_since(start).as_secs_f32() / duration;
+            if cx.reduce_motion() || t >= 1. || self.from == target {
+                self.started = None;
+                self.height = target;
+            } else {
+                self.height = self.from + (target - self.from) * (1. - (1. - t).powi(3));
+                window.request_animation_frame();
+            }
+        }
+        self.height
+    }
+}
 
 #[derive(Default)]
 pub(super) struct FindState {
     pub open: bool,
+    motion: FindMotion,
     pub input: Option<Entity<InputState>>,
     pub(super) preview_target: bool,
     pub(super) preview_selection: Option<crate::views::preview::PreviewSelection>,
@@ -269,8 +310,8 @@ impl WorkspaceView {
             return;
         }
         self.find.open = false;
-        self.find.invalidate();
-        self.find.preview_target = false;
+        // Keep the outgoing rows for painting until the panel has collapsed.
+        self.find.preview_selection = None;
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
@@ -359,7 +400,34 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(super) fn render_find(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_find(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = self.find.matches.count.min(5);
+        let bar_height = BAR_HEIGHT + 2. * PANEL_PADDING;
+        let results_height = if rows == 0 {
+            0.
+        } else {
+            RESULT_GAP + ROW_HEIGHT * rows as f32
+        };
+        let target = if self.find.open {
+            bar_height + results_height
+        } else {
+            0.
+        };
+        let height = self.find.motion.sample(target, window, cx);
+        if !self.find.open && height == 0. {
+            if self.find.preview_target
+                || self.find.revision.is_some()
+                || self.find.matches.count > 0
+            {
+                self.find.invalidate();
+                self.find.preview_target = false;
+            }
+            return None;
+        }
         let theme = &self.state.theme;
         let strings = self.state.strings;
         let count = self.find.matches.count;
@@ -368,17 +436,16 @@ impl WorkspaceView {
         } else {
             self.editor_text_start_offset(window)
         };
-        let gutter = (px(text_start) - ui_px(16., window)).max(px(0.));
+        let gutter = px(text_start).max(ui_px(32., window));
         let mut panel = div()
             .key_context("FileFind")
             .flex()
             .flex_col()
-            .px_4()
-            .py_2()
-            .gap_1()
-            .bg(theme.surface)
-            .border_b_1()
-            .border_color(theme.text_muted.opacity(0.2));
+            .pr_4()
+            .py(ui_rem(PANEL_PADDING))
+            .gap(ui_rem(RESULT_GAP))
+            .flex_shrink_0()
+            .opacity((height / bar_height).min(1.));
         let mut bar = div().pl(gutter).flex().items_center().gap_2();
         if let Some(input) = &self.find.input {
             bar = bar.child(
@@ -422,7 +489,7 @@ impl WorkspaceView {
             bar = bar.child(
                 div()
                     .id(id)
-                    .size(ui_rem(26.))
+                    .size(ui_rem(BAR_HEIGHT))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -454,7 +521,6 @@ impl WorkspaceView {
         panel = panel.child(bar);
         let lines = self.state.editor.lines.clone();
         let matches = self.find.matches.clone();
-        let result_text = matches.text.clone();
         let preview_target = self.find.preview_target;
         let current = self.find.current;
         let selected = theme.control_selection_bg();
@@ -470,7 +536,7 @@ impl WorkspaceView {
                                 .expect("result index is within count")
                                 .line;
                             let source_line = if preview_target {
-                                result_text.lines().nth(line).unwrap_or("")
+                                matches.text.lines().nth(line).unwrap_or("")
                             } else {
                                 lines.get(line).map(String::as_str).unwrap_or("")
                             };
@@ -479,7 +545,7 @@ impl WorkspaceView {
                             div()
                                 .id(("find_result", index))
                                 .debug_selector(move || format!("find_result_{index}"))
-                                .h(ui_rem(28.))
+                                .h(ui_rem(ROW_HEIGHT))
                                 .pr_0()
                                 .py_1()
                                 .rounded(ui_rem(4.))
@@ -495,9 +561,10 @@ impl WorkspaceView {
                                 })
                                 .child(
                                     div()
-                                        .w(gutter)
+                                        .min_w(gutter)
                                         .flex_shrink_0()
                                         .pr_2()
+                                        .whitespace_nowrap()
                                         .text_right()
                                         .text_color(foreground.opacity(0.65))
                                         .child((line + 1).to_string()),
@@ -506,12 +573,29 @@ impl WorkspaceView {
                         })
                         .collect()
                 })
-                .h(ui_rem(28. * count.min(5) as f32))
+                .h(ui_rem(ROW_HEIGHT * rows as f32))
                 .w_full()
                 .track_scroll(&self.find.scroll),
             );
         }
-        panel.into_any_element()
+        // Clip the full-sized list so its scroll viewport stays stable during the reveal.
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .overflow_hidden()
+                .h(ui_px(height, window) + px(1.))
+                .bg(theme.surface)
+                .border_b_1()
+                .border_color(theme.text_muted.opacity(0.2))
+                .child(panel)
+                .when(!self.find.open, |el| {
+                    el.child(div().absolute().inset_0().occlude())
+                })
+                .into_any_element(),
+        )
     }
 }
 

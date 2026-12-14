@@ -5070,6 +5070,7 @@ impl WorkspaceView {
 
         let block_editor = self.block_editor_slot(window, cx);
         let block_motions = self.sample_block_motions(window);
+        let find_panel = self.render_find(window, cx);
         let is_dirty = self.state.is_dirty();
         (self.dirty_pulse_generation, self.was_dirty) = crate::views::motion::advance_dirty_generation(
             self.was_dirty,
@@ -5153,7 +5154,7 @@ impl WorkspaceView {
                 reduce_motion,
                 cx,
             ))
-            .when(self.find.open, |el| el.child(self.render_find(window, cx)))
+            .children(find_panel)
             // Error Feedback Banner
             .when_some(self.error_banner.clone(), |el, err_msg| {
                 el.child(
