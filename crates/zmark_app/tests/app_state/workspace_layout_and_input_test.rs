@@ -56,12 +56,13 @@ fn hidden_panes_defer_layout_until_they_are_shown(cx: &mut gpui::TestAppContext)
         ws.state.preferences.max_column_width += 10.0;
     }));
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| view.update(cx, |ws, _| {
+    cx.update(|window, cx| view.update(cx, |ws, cx| {
         assert!(ws.preview_list.ensure_layout(&ws.state.doc().parsed, ws.state.preferences.max_column_width,
             ws.state.preferences.font_size, ws.state.preferences.line_height, f32::from(window.rem_size())),
             "hidden preview layout must remain invalid until actually requested");
         ws.state.editor.insert_text("追加");
         ws.state.mark_editor_dirty();
+        cx.notify();
     }));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|_, cx| {

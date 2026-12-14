@@ -40,6 +40,10 @@ pub struct PreviewScrollState {
     last_parsed_ptr: usize,
     /// Font size and family key the measured heights were taken with.
     last_font_key: u32,
+    /// Active reading mode (changes spacing, line-height, and serif family).
+    reading_mode: zmark_core::config::ReadingMode,
+    /// Whether preview code blocks show line numbers in their gutter.
+    show_line_numbers: bool,
     pending: MeasurementSink,
     last_range: std::ops::Range<usize>,
     /// Real prepaint heights, kept across estimate rebuilds for the same AST.
@@ -77,6 +81,8 @@ impl PreviewScrollState {
             layout_key: 0,
             last_parsed_ptr: 0,
             last_font_key: 0,
+            reading_mode: zmark_core::config::ReadingMode::Standard,
+            show_line_numbers: true,
             pending: Rc::new(RefCell::new(Vec::new())),
             last_range: 0..0,
             measured: Vec::new(),
@@ -93,6 +99,27 @@ impl PreviewScrollState {
 
     pub fn scroll_handle(&self) -> &ScrollHandle {
         &self.scroll
+    }
+
+    pub fn set_reading_mode(&mut self, mode: zmark_core::config::ReadingMode) {
+        if self.reading_mode != mode {
+            self.reading_mode = mode;
+            // Clear stale measured heights so blocks re-measure under the new mode's typography.
+            for slot in &mut self.measured {
+                *slot = None;
+            }
+            self.pending.borrow_mut().clear();
+        }
+    }
+
+    pub fn set_show_line_numbers(&mut self, enabled: bool) {
+        if self.show_line_numbers != enabled {
+            self.show_line_numbers = enabled;
+            for slot in &mut self.measured {
+                *slot = None;
+            }
+            self.pending.borrow_mut().clear();
+        }
     }
 
     pub fn measurement_sink(&self) -> MeasurementSink {
@@ -268,7 +295,15 @@ impl PreviewScrollState {
         line_height: f32,
         rem: f32,
     ) -> bool {
-        let key = layout_key(parsed, max_width, font_size, line_height, rem);
+        let key = layout_key(
+            parsed,
+            max_width,
+            font_size,
+            line_height,
+            rem,
+            self.reading_mode,
+            self.show_line_numbers,
+        );
         if key == self.layout_key && self.sizes.len() == parsed.blocks.len() {
             return false;
         }
@@ -302,7 +337,7 @@ impl PreviewScrollState {
         }
         self.padding_top = rem * 1.5;
         self.padding_bottom = rem * 1.5;
-        self.sizes = estimate_sizes(parsed, max_width, font_size, line_height, rem)
+        self.sizes = estimate_sizes(parsed, max_width, font_size, line_height, rem, self.reading_mode)
             .into_iter()
             .enumerate()
             .map(|(ix, estimate)| self.measured.get(ix).copied().flatten().unwrap_or(estimate))
@@ -587,13 +622,17 @@ fn layout_key(
     font_size: f32,
     line_height: f32,
     rem: f32,
+    reading_mode: zmark_core::config::ReadingMode,
+    show_line_numbers: bool,
 ) -> u128 {
     let ptr = Arc::as_ptr(parsed) as usize as u128;
     let width = max_width.round() as u32 as u128;
     let font = crate::platform::font_layout_key(font_size) as u128;
     let lh = line_height.to_bits() as u128;
     let rem_bits = rem.to_bits() as u128;
-    ptr << 64 | width << 40 | font << 20 | lh << 10 | rem_bits
+    let mode_bits = (reading_mode as u8 as u128) << 60;
+    let line_num_bit = u128::from(show_line_numbers) << 62;
+    (ptr << 64) ^ mode_bits ^ line_num_bit | (width << 40) | (font << 20) | (lh << 10) | rem_bits
 }
 
 fn wrapped_lines(chars: usize, chars_per_line: f32) -> f32 {
@@ -606,12 +645,24 @@ fn estimate_sizes(
     font_size: f32,
     line_height: f32,
     rem: f32,
+    reading_mode: zmark_core::config::ReadingMode,
 ) -> Vec<f32> {
-    let lh = font_size * line_height.clamp(1.0, 3.0);
+    use zmark_core::config::ReadingMode;
+    let mode_lh = match reading_mode {
+        ReadingMode::Standard => line_height,
+        ReadingMode::Newsprint => (line_height + 0.05).min(2.1),
+        ReadingMode::Book => (line_height + 0.15).min(2.2),
+        ReadingMode::Compact => (line_height - 0.20).max(1.35),
+    };
+    let lh = font_size * mode_lh.clamp(1.0, 3.0);
     // Deliberately conservative: CJK wraps earlier than this estimate, and real
     // prepaint bounds grow the entry instead of clipping content.
     let chars_per_line = (max_width.max(240.0) / (font_size * 0.62)).max(16.0);
-    let item_pad = rem; // pb_4 on each virtualized item
+    let item_pad = match reading_mode {
+        ReadingMode::Standard | ReadingMode::Newsprint => rem,
+        ReadingMode::Book => rem * 1.25,
+        ReadingMode::Compact => rem * 0.5,
+    };
     parsed
         .blocks
         .iter()

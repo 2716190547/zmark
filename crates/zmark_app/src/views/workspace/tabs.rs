@@ -157,8 +157,11 @@ impl WorkspaceView {
 
             let click_key = key.clone();
             let drop_key = key.clone();
-            div()
-                .id(("doc_tab", ix))
+            let tooltip_colors = theme.tooltip_colors();
+            gpui_base::Tab::new(("doc_tab", ix))
+                .selected(is_active)
+                .accessibility_label(title.clone())
+                .set_position(ix + 1, self.state.open_docs.len())
                 .group(group)
                 .debug_selector(move || format!("doc_tab_{ix}"))
                 .flex_none()
@@ -174,10 +177,16 @@ impl WorkspaceView {
                 .line_height(ui_rem(18.))
                 .text_color(text)
                 .cursor_pointer()
-                .map(|el| if is_active { el.bg(selected_bg).font_weight(FontWeight::MEDIUM) } else { el.hover(|s| s.bg(hover_bg)) })
+                .map(|el| {
+                    if is_active {
+                        el.bg(selected_bg).shadow_xs().font_weight(FontWeight::MEDIUM)
+                    } else {
+                        el.hover(|s| s.bg(hover_bg).text_color(theme.text_primary))
+                    }
+                })
                 .tooltip(move |_window, cx| {
                     let t = tooltip.clone();
-                    cx.new(|_| TooltipView { text: t }).into()
+                    cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
                 })
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if this.workspace_shortcut_blocked() {
@@ -235,7 +244,7 @@ impl WorkspaceView {
                     .debug_selector(|| "canvas_tab_bar".into())
                     .flex()
                     .items_center()
-                    .gap_0p5()
+                    .gap_1()
                     .min_w(ui_rem(0.))
                     .h_full()
                     .overflow_x_scroll()

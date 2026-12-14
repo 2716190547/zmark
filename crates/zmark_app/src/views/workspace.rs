@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use crate::actions::{
     CancelRename, CloseActiveDoc, ExportHtml, NewDraft, OpenFileDialog, SaveFile, ToggleDrawer,
-    TogglePreviewMode, ToggleSettings, ToggleSidebarTab, ToggleSourceMode, ToggleSplitMode,
+    TogglePreviewInlineEdit, TogglePreviewMode, ToggleSettings, ToggleSidebarTab,
+    ToggleSourceMode, ToggleSplitMode,
 };
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
 use crate::views::editor::render_editor_pane;
-use crate::views::lightbox::{render_lightbox, LightboxState};
+use crate::views::lightbox::{LightboxEffects, LightboxOverlayView, LightboxState};
 use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
@@ -123,27 +124,56 @@ const FOLDER_MOTION_PER_ROW_MS: u64 = 8;
 const FOLDER_MOTION_MIN_MS: u64 = 160;
 const FOLDER_MOTION_MAX_MS: u64 = 450;
 
+#[allow(dead_code)]
 fn folder_motion_ms(rows: usize) -> u64 {
     (FOLDER_MOTION_BASE_MS + FOLDER_MOTION_PER_ROW_MS * rows as u64)
         .clamp(FOLDER_MOTION_MIN_MS, FOLDER_MOTION_MAX_MS)
 }
 
 /// Rows a folder shows when open: its children, plus those of every child folder that is open.
+#[allow(dead_code)]
 fn folder_rows(node: &crate::state::FileTreeNode) -> usize {
     folder_rows_in(&node.children)
 }
 
+#[allow(dead_code)]
 fn folder_rows_in(nodes: &[crate::state::FileTreeNode]) -> usize {
     nodes.iter().map(|n| 1 + if n.is_dir && n.is_expanded { folder_rows(n) } else { 0 }).sum()
 }
 
+struct WorkspaceCanvasView {
+    workspace: WeakEntity<WorkspaceView>,
+}
+
+impl WorkspaceCanvasView {
+    fn new(workspace: Entity<WorkspaceView>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        Self {
+            workspace: workspace.downgrade(),
+        }
+    }
+}
+
+impl Render for WorkspaceCanvasView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return div().into_any_element();
+        };
+        workspace.update(cx, |ws, ws_cx| ws.render_canvas(window, ws_cx))
+    }
+}
+
 pub struct WorkspaceView {
     pub state: AppState,
-    sidebar_selection: crate::views::sidebar_selection::SharedSelection,
+    pub(crate) sidebar_selection: crate::views::sidebar_selection::SharedSelection,
     sidebar_busy: bool,
     find: find::FindState,
-    sidebar_undo: Option<Vec<PathBuf>>,
+    pub(crate) sidebar_undo: Option<Vec<PathBuf>>,
     sidebar_undo_task: Option<Task<()>>,
+    sidebar_view: Entity<crate::views::sidebar_view::SidebarView>,
+    canvas_view: Entity<WorkspaceCanvasView>,
+    lightbox_overlay: Entity<LightboxOverlayView>,
+    last_window_sync: Option<(bool, bool, f32, bool)>,
     pub focus_handle: FocusHandle,
     pub editor_scroll_handle: UniformListScrollHandle,
     editor_scrollbar_dirty: Rc<Cell<bool>>,
@@ -171,7 +201,7 @@ pub struct WorkspaceView {
     pub rename_target: Option<crate::state::DocKey>,
     pub rename_in_sidebar: bool,
     pub selected_directory: Option<PathBuf>,
-    pub folder_transitions: HashMap<PathBuf, gpui_base::motion::TransitionState<f32>>,
+    pub collapsed_outline_nodes: HashMap<crate::state::DocKey, std::collections::HashSet<crate::views::drawer::OutlineNodeKey>>,
     /// Native input states are created when this view is first mounted in a window.
     pub rename_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub workspace_width: f32,
@@ -183,9 +213,11 @@ pub struct WorkspaceView {
     drawer_close_task: Option<Task<()>>,
     pub settings_window: Option<WindowHandle<gpui_component::Root>>,
     pub settings_view: Option<WeakEntity<crate::views::settings::SettingsWindowView>>,
+    settings_opening: bool,
     pub copied_code_hash: Option<(u64, std::time::Instant)>,
     pub last_scroll_origin: Option<(ScrollOrigin, std::time::Instant)>,
     pub lightbox: LightboxState,
+    pub(crate) lightbox_effects: Option<LightboxEffects>,
     pub window_handle: Option<AnyWindowHandle>,
     window_activation_subscription: Option<Subscription>,
     window_was_active: bool,
@@ -194,6 +226,10 @@ pub struct WorkspaceView {
     pub export_notice: Option<(String, PathBuf)>,
     export_notice_generation: u64,
     export_notice_closing: bool,
+    /// Brief notice shown when toggling `preview_inline_edit` via shortcut/menu.
+    pub inline_edit_notice: Option<bool>,
+    inline_edit_notice_generation: u64,
+    inline_edit_notice_closing: bool,
     was_dirty: bool,
     dirty_pulse_generation: u64,
     export_press_generation: u64,
@@ -209,6 +245,8 @@ pub struct WorkspaceView {
     pub preview_focused: bool,
     pub search_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub preview_selection: Option<crate::views::preview::PreviewSelectionRange>,
+    pub(crate) preview_selection_granularity: usize,
+    pub(crate) preview_selection_anchor_range: Option<(crate::views::preview::PreviewCharPosition, crate::views::preview::PreviewCharPosition)>,
     pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
     pub preview_autoscroll_task: Option<gpui::Task<()>>,
@@ -255,6 +293,7 @@ pub struct WorkspaceView {
     /// Crisp re-rasterization of the open SVG lightbox at its current zoom, with its pixel size.
     pub lightbox_sharp: Option<(Arc<gpui::RenderImage>, (u32, u32))>,
     pub lightbox_sharp_want: (u32, u32),
+    pub(crate) lightbox_sharp_rendered_want: (u32, u32),
     /// Visible slice the pending/current sharp image covers when the whole diagram is
     /// over the raster budget; `None` means it covers the whole diagram.
     pub lightbox_sharp_want_crop: Option<crate::views::lightbox::SharpCrop>,
@@ -264,7 +303,6 @@ pub struct WorkspaceView {
     pub lightbox_sharp_task: Option<gpui::Task<()>>,
     pub lightbox_sharp_cancel: Option<Arc<AtomicBool>>,
     lightbox_render_lock: Arc<futures::lock::Mutex<()>>,
-    pub lightbox_parsed_svg: Option<(std::path::PathBuf, Arc<gpui::ParsedSvg>)>,
     pub syntax_active_task: Option<gpui::Task<()>>,
     pub syntax_pending_request: Option<SyntaxBatchRequest>,
     pub syntax_cancel_flag: Arc<AtomicBool>,
@@ -349,6 +387,10 @@ impl WorkspaceView {
         let mut preview_list = PreviewScrollState::new();
         preview_list.reset(state.doc().parsed.blocks.len());
         let preview_doc = state.active.clone();
+        let workspace_entity = cx.entity().clone();
+        let sidebar_view = cx.new(|cx| crate::views::sidebar_view::SidebarView::new(workspace_entity.clone(), cx));
+        let lightbox_overlay = cx.new(|cx| LightboxOverlayView::new(workspace_entity.clone(), cx));
+        let canvas_view = cx.new(|cx| WorkspaceCanvasView::new(workspace_entity, cx));
         let mut view = Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -381,7 +423,11 @@ impl WorkspaceView {
             find: find::FindState::default(),
             sidebar_undo: None,
             sidebar_undo_task: None,
-            folder_transitions: HashMap::new(),
+            sidebar_view,
+            canvas_view,
+            lightbox_overlay,
+            last_window_sync: None,
+            collapsed_outline_nodes: HashMap::new(),
             rename_input: None,
             workspace_width: 1200.0,
             auto_save_tasks: HashMap::new(),
@@ -392,9 +438,11 @@ impl WorkspaceView {
             drawer_close_task: None,
             settings_window: None,
             settings_view: None,
+            settings_opening: false,
             copied_code_hash: None,
             last_scroll_origin: None,
             lightbox: LightboxState::new(),
+            lightbox_effects: None,
             window_handle: None,
             window_activation_subscription: None,
             window_was_active: false,
@@ -402,6 +450,9 @@ impl WorkspaceView {
             export_notice: None,
             export_notice_generation: 0,
             export_notice_closing: false,
+            inline_edit_notice: None,
+            inline_edit_notice_generation: 0,
+            inline_edit_notice_closing: false,
             was_dirty: false,
             dirty_pulse_generation: 0,
             export_press_generation: 0,
@@ -417,6 +468,8 @@ impl WorkspaceView {
             preview_focused: false,
             search_input: None,
             preview_selection: None,
+            preview_selection_granularity: 1,
+            preview_selection_anchor_range: None,
             pending_preview_link: None,
             is_preview_selecting: false,
             preview_autoscroll_task: None,
@@ -451,6 +504,7 @@ impl WorkspaceView {
             local_image_task: None,
             lightbox_sharp: None,
             lightbox_sharp_want: (0, 0),
+            lightbox_sharp_rendered_want: (0, 0),
             lightbox_sharp_want_crop: None,
             lightbox_sharp_crop: None,
             lightbox_fallback: None,
@@ -458,7 +512,6 @@ impl WorkspaceView {
             lightbox_sharp_task: None,
             lightbox_sharp_cancel: None,
             lightbox_render_lock: Arc::default(),
-            lightbox_parsed_svg: None,
             syntax_active_task: None,
             syntax_pending_request: None,
             syntax_cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -508,7 +561,11 @@ impl WorkspaceView {
                     drop_image_with_optional_window(cx, fallback, None, view.window_handle);
                 }
             }
-            if let Some(image) = view.lightbox_local_image.take() { images.retired.push(image); }
+            if let Some(image) = view.lightbox_local_image.take() {
+                images.retired.push(image);
+            } else {
+                view.lightbox.release_raster_path(cx);
+            }
             let mut released = std::collections::HashSet::new();
             for image in images.retired.drain(..) {
                 if !released.insert(Arc::as_ptr(&image)) { continue; }
@@ -1114,7 +1171,7 @@ impl WorkspaceView {
         self.state.preferences.font_size * self.state.preferences.ui_scale()
     }
 
-    fn drawer_width(&self, window: &Window) -> f32 {
+    pub(crate) fn drawer_width(&self, window: &Window) -> f32 {
         let zoom = self.state.preferences.ui_scale();
         let available = (f32::from(window.viewport_size().width) - 240.0 * zoom)
             .max(zmark_core::config::MIN_DRAWER_WIDTH * zoom);
@@ -2000,6 +2057,167 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// Jumps to a heading from the outline sidebar across Source, Split, and Preview modes.
+    pub fn jump_to_heading(&mut self, block_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pending_preview_seek();
+        self.end_preview_scroll_drag();
+        self.cancel_synced_scroll();
+
+        let target_line = self
+            .state
+            .doc()
+            .parsed
+            .anchors
+            .get(block_idx)
+            .filter(|a| a.block_index == block_idx)
+            .or_else(|| {
+                self.state
+                    .doc()
+                    .parsed
+                    .anchors
+                    .iter()
+                    .find(|a| a.block_index == block_idx)
+            })
+            .map(|a| a.source_line_start.saturating_sub(1));
+
+        match self.state.view_mode {
+            ViewMode::Source => {
+                if let Some(phys_line) = target_line {
+                    self.cancel_source_composition();
+                    self.state.editor.set_cursor(phys_line, 0);
+                    self.scroll_editor_to_physical_line(phys_line, window, cx);
+                }
+            }
+            ViewMode::Preview => {
+                let target = self
+                    .preview_list
+                    .offset_for_block(block_idx, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.animate_preview_scroll_to(target, window, cx);
+            }
+            ViewMode::Split => {
+                if let Some(phys_line) = target_line {
+                    self.cancel_source_composition();
+                    self.state.editor.set_cursor(phys_line, 0);
+                }
+                let target = self
+                    .preview_list
+                    .offset_for_block(block_idx, 0.0)
+                    .clamp(0.0, self.preview_list.max_scroll());
+                self.animate_preview_scroll_to(target, window, cx);
+                if self.state.doc().is_parse_stale() {
+                    if let Some(phys_line) = target_line {
+                        self.scroll_editor_to_physical_line_immediate(phys_line, window, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn editor_target_for_physical_line(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+    ) -> Option<(usize, f32, f32)> {
+        let visual_lines = self.compute_visual_lines(window);
+        if visual_lines.is_empty() {
+            return None;
+        }
+        let target_vis_idx = visual_lines
+            .iter()
+            .position(|vl| vl.physical_line_idx >= phys_line)
+            .unwrap_or(visual_lines.len() - 1);
+        let (_, editor_max, _) = self.editor_scroll_metrics();
+        let row_h = crate::views::editor::calculate_line_row_height(
+            self.editor_font_size(),
+            self.state.preferences.line_height,
+        )
+        .max(1.0);
+        let target_y = (target_vis_idx as f32 * row_h).clamp(0.0, editor_max);
+        Some((target_vis_idx, editor_max, target_y))
+    }
+
+    fn scroll_editor_to_physical_line_immediate(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target_vis_idx, editor_max, target_y)) =
+            self.editor_target_for_physical_line(phys_line, window)
+        else {
+            cx.notify();
+            return;
+        };
+        if editor_max <= 0.5 {
+            self.editor_scroll_handle
+                .scroll_to_item_strict(target_vis_idx, ScrollStrategy::Top);
+            cx.notify();
+        } else {
+            self.apply_editor_outline_scroll(target_y, cx);
+        }
+    }
+
+    fn scroll_editor_to_physical_line(
+        &mut self,
+        phys_line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((target_vis_idx, editor_max, target_y)) =
+            self.editor_target_for_physical_line(phys_line, window)
+        else {
+            cx.notify();
+            return;
+        };
+        if editor_max <= 0.5 {
+            self.editor_scroll_handle
+                .scroll_to_item_strict(target_vis_idx, ScrollStrategy::Top);
+            cx.notify();
+        } else {
+            self.animate_editor_scroll_to(target_y, window, cx);
+        }
+    }
+
+    fn animate_editor_scroll_to(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let (start, _, _) = self.editor_scroll_metrics();
+        let ms = outline_scroll_duration_ms(target - start);
+        if self.state.preferences.reduce_motion || ms == 0 {
+            self.apply_editor_outline_scroll(target, cx);
+            return;
+        }
+        let began = std::time::Instant::now();
+        let view = cx.entity().downgrade();
+        let handle = window.window_handle();
+        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
+            app.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
+            let offset = start + (target - start) * outline_scroll_ease(t);
+            let alive = handle
+                .update(app, |_, _window, app| {
+                    view.update(app, |this, cx| {
+                        this.apply_editor_outline_scroll(offset, cx);
+                        if t >= 1.0 {
+                            this.outline_scroll_task = None;
+                        }
+                    })
+                    .is_ok()
+                })
+                .unwrap_or(false);
+            if !alive || t >= 1.0 {
+                break;
+            }
+        }));
+    }
+
+    fn apply_editor_outline_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
+        let handle = self.editor_scroll_handle.0.borrow().base_handle.clone();
+        let max_y = f32::from(handle.max_offset().y).max(0.0);
+        let clamped = offset.clamp(0.0, max_y);
+        handle.set_offset(point(handle.offset().x, px(-clamped)));
+        cx.notify();
+    }
+
     fn preview_scroll_to_ratio(&mut self, ratio: f32, window: &mut Window, cx: &mut Context<Self>) {
         let ratio = ratio.clamp(0.0, 1.0);
         self.cancel_pending_preview_seek();
@@ -2084,7 +2302,7 @@ impl WorkspaceView {
         if let Some(cancel) = self.lightbox_sharp_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.lightbox_parsed_svg = None;
+        self.lightbox_sharp_rendered_want = (0, 0);
         self.lightbox_sharp_want = (0, 0);
         self.lightbox_sharp_want_crop = None;
         self.lightbox_sharp_crop = None;
@@ -2101,9 +2319,7 @@ impl WorkspaceView {
                 );
             }
         }
-        if let Some(image) = self.lightbox_local_image.take() {
-            if let Some(render) = &image.render { cx.drop_image(render.clone(), window.as_deref_mut()); }
-        }
+        self.release_lightbox_source(window, cx);
         self.find.invalidate();
         if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
             self.state.view_mode = ViewMode::Source;
@@ -2115,6 +2331,7 @@ impl WorkspaceView {
         self.preview_selection = None;
         self.is_preview_selecting = false;
         self.search_focused = false;
+        self.lightbox_effects = None;
         self.lightbox.close();
         // Park the outgoing document's preview layout; it is keyed by the buffer
         // it was measured for, so an edited or reloaded document starts fresh.
@@ -2292,7 +2509,7 @@ impl WorkspaceView {
         }
         self.last_preview_sync_offset = self.preview_list.offset();
 
-        if let Some(sel) = self.preview_selection {
+        if self.preview_selection.is_some() {
             let reg = self.rendered_regions.lock().unwrap();
             if let Some(head) = crate::views::preview::hit_test_point_across_all_regions(
                 &reg,
@@ -2300,15 +2517,52 @@ impl WorkspaceView {
                 mouse_pos,
                 &self.state.doc().parsed.blocks,
             ) {
-                self.preview_selection = Some(crate::views::preview::PreviewSelection::new(
-                    sel.anchor, head,
-                ));
+                if let Some(next) = self.extend_preview_selection_to(head) {
+                    self.preview_selection = Some(next);
+                }
             }
         }
     }
 
+    pub(crate) fn extend_preview_selection_to(
+        &self,
+        head: crate::views::preview::PreviewCharPosition,
+    ) -> Option<crate::views::preview::PreviewSelection> {
+        if self.preview_selection_granularity > 1 {
+            if let Some((a_start, a_end)) = self.preview_selection_anchor_range {
+                let range = self
+                    .state
+                    .doc()
+                    .parsed
+                    .blocks
+                    .get(head.block_ix)
+                    .map(|block| {
+                        if self.preview_selection_granularity == 2 {
+                            crate::views::preview::preview_word_range_in_block(block, head.char_offset)
+                        } else {
+                            crate::views::preview::preview_paragraph_range_in_block(block, head.char_offset)
+                        }
+                    })
+                    .unwrap_or(head.char_offset..head.char_offset);
+                let h_start = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.start);
+                let h_end = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.end);
+                return if head < a_start {
+                    Some(crate::views::preview::PreviewSelection::new(a_end, h_start))
+                } else if head > a_end {
+                    Some(crate::views::preview::PreviewSelection::new(a_start, h_end))
+                } else {
+                    Some(crate::views::preview::PreviewSelection::new(a_start, a_end))
+                };
+            }
+        }
+        self.preview_selection
+            .map(|sel| crate::views::preview::PreviewSelection::new(sel.anchor, head))
+    }
+
     fn end_preview_selection(&mut self) {
         self.is_preview_selecting = false;
+        self.preview_selection_granularity = 1;
+        self.preview_selection_anchor_range = None;
         self.preview_autoscroll_task = None;
         self.preview_autoscroll_accum = 0.0;
         self.preview_mouse_window_pos = None;
@@ -2386,13 +2640,17 @@ impl WorkspaceView {
         &self.state.theme
     }
 
+    pub(crate) fn notify_lightbox(&self, cx: &mut App) {
+        self.lightbox_overlay.update(cx, |_, cx| cx.notify());
+    }
+
     /// Drops the crisp re-render and cancels any pending one.
     fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
         self.lightbox_sharp_task = None;
         if let Some(cancel) = self.lightbox_sharp_cancel.take() {
             cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        self.lightbox_parsed_svg = None;
+        self.lightbox_sharp_rendered_want = (0, 0);
         self.lightbox_sharp_want = (0, 0);
         self.lightbox_sharp_want_crop = None;
         self.lightbox_sharp_crop = None;
@@ -2403,17 +2661,26 @@ impl WorkspaceView {
 
     /// After zoom settles, re-rasterizes the SVG at zoom x screen scale so enlarged
     /// diagrams stay sharp. The old image stays on screen until the new one is ready.
-    fn schedule_lightbox_sharp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let crop = crate::views::lightbox::sharp_crop(&self.lightbox, window.scale_factor());
+    pub(crate) fn schedule_lightbox_sharp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let scale_factor = window.scale_factor();
+        let crop = crate::views::lightbox::sharp_crop(&self.lightbox, scale_factor);
         let want = match crop {
             Some(crop) => crop.px,
-            None => crate::views::lightbox::sharp_target_px(&self.lightbox, window.scale_factor()),
+            None => crate::views::lightbox::sharp_target_px(&self.lightbox, scale_factor),
         };
-        // Reuse the already-decoded preview raster when the whole SVG fits within it.
+        let effective_fallback = self
+            .lightbox_fallback
+            .as_ref()
+            .or_else(|| self.lightbox_local_image.as_ref().and_then(|img| img.render.as_ref()));
+        // Reuse the already-decoded preview raster when it covers the actual display need.
         let fallback_covers_want = crop.is_none()
-            && self.lightbox_fallback.as_ref().is_some_and(|fb| {
+            && effective_fallback.is_some_and(|fb| {
                 let s = fb.size(0);
-                s.width.0 >= want.0 as i32 && s.height.0 >= want.1 as i32
+                crate::views::lightbox::fallback_covers_sharp_target(
+                    &self.lightbox,
+                    scale_factor,
+                    (s.width.0, s.height.0),
+                )
             });
         if want == (0, 0) || fallback_covers_want {
             if self.lightbox_sharp.is_some() || self.lightbox_sharp_task.is_some() {
@@ -2421,7 +2688,34 @@ impl WorkspaceView {
             }
             return;
         }
-        let current = self.lightbox_sharp.as_ref().map(|(_, px)| *px);
+        if self.lightbox.is_dragging && (self.lightbox_sharp.is_some() || effective_fallback.is_some()) {
+            self.lightbox_sharp_task = None;
+            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.lightbox_sharp_want = (0, 0);
+            self.lightbox_sharp_want_crop = None;
+            return;
+        }
+        if let (Some(wanted_crop), Some(current_crop)) = (crop, self.lightbox_sharp_crop) {
+            if self.lightbox_sharp.is_some()
+                && crate::views::lightbox::sharp_crop_covers_viewport(
+                    &self.lightbox,
+                    scale_factor,
+                    current_crop,
+                    wanted_crop,
+                )
+            {
+                self.lightbox_sharp_task = None;
+                if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.lightbox_sharp_want = self.lightbox_sharp_rendered_want;
+                self.lightbox_sharp_want_crop = Some(current_crop);
+                return;
+            }
+        }
+        let current = self.lightbox_sharp.as_ref().map(|_| self.lightbox_sharp_rendered_want);
         let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
         if pending {
             return;
@@ -2442,14 +2736,6 @@ impl WorkspaceView {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.lightbox_sharp_cancel = Some(cancel.clone());
-        let cached_parsed = if crop.is_none() {
-            self.lightbox_parsed_svg
-                .as_ref()
-                .filter(|(p, _)| p == &path)
-                .map(|(_, svg)| svg.clone())
-        } else {
-            None
-        };
         let natural = self.lightbox.natural_size;
         let renderer = cx.svg_renderer();
         let render_lock = self.lightbox_render_lock.clone();
@@ -2465,32 +2751,36 @@ impl WorkspaceView {
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
                     }
-                    let (svg, parsed_to_cache) = if let Some(svg) = cached_parsed {
-                        (svg, None)
-                    } else {
-                        let mut bytes = std::fs::read(&bg_path).ok()?;
-                        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                            return None;
-                        }
-                        if let Some(crop) = crop {
-                            let (x, y, w, h) = crop.region;
-                            let text = String::from_utf8(bytes).ok()?;
-                            bytes = zmark_core::mermaid::crop_svg_to_region(
-                                &text,
-                                (natural.0 as f64, natural.1 as f64),
-                                (x as f64, y as f64, w as f64, h as f64),
-                            )
-                            .into_bytes();
-                        }
-                        let svg = Arc::new(renderer.parse_svg(&bytes).ok()?);
-                        let to_cache = crop.is_none().then(|| svg.clone());
-                        (svg, to_cache)
-                    };
+                    let mut bytes = std::fs::read(&bg_path).ok()?;
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
                     }
-                    let image = render_svg_exact(&renderer, &svg, want.0, want.1)?;
-                    Some((parsed_to_cache, image))
+                    let mut render_px = want;
+                    if let Some(crop) = crop {
+                        let (x, y, w, h) = crop.region;
+                        let text = String::from_utf8(bytes).ok()?;
+                        if crate::views::lightbox::svg_may_isolate_layers(&text) {
+                            render_px = crate::views::lightbox::clamp_isolated_crop_px(
+                                natural,
+                                crop.region,
+                                want,
+                            );
+                        }
+                        bytes = zmark_core::mermaid::crop_svg_to_region(
+                            &text,
+                            (natural.0 as f64, natural.1 as f64),
+                            (x as f64, y as f64, w as f64, h as f64),
+                        )
+                        .into_bytes();
+                    }
+                    let svg = renderer.parse_svg(&bytes).ok()?;
+                    drop(bytes);
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return None;
+                    }
+                    let image = render_svg_exact(&renderer, &svg, render_px.0, render_px.1)?;
+                    drop(svg);
+                    Some((render_px, image))
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -2504,15 +2794,13 @@ impl WorkspaceView {
                     }
                     return;
                 }
-                if let Some((parsed_to_cache, image)) = result {
-                    if let Some(svg) = parsed_to_cache {
-                        this.lightbox_parsed_svg = Some((path, svg));
-                    }
+                if let Some((render_px, image)) = result {
                     this.lightbox_sharp_crop = crop;
-                    if let Some((old, _)) = this.lightbox_sharp.replace((image, want)) {
+                    this.lightbox_sharp_rendered_want = want;
+                    if let Some((old, _)) = this.lightbox_sharp.replace((image, render_px)) {
                         crate::views::lightbox::drop_image_from_atlas(cx, old, window);
                     }
-                    cx.notify();
+                    this.notify_lightbox(cx);
                 }
             });
         }));
@@ -2591,7 +2879,33 @@ impl WorkspaceView {
         }
     }
 
+    pub(crate) fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut App) {
+        if self.state.preferences.reduce_motion || self.lightbox_effects.is_none() {
+            self.close_lightbox(window, cx);
+            return;
+        }
+        // Cancel any pending background rasterization immediately on dismiss.
+        self.lightbox_sharp_task = None;
+        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.lightbox_sharp_want = (0, 0);
+        self.lightbox_sharp_want_crop = None;
+        self.lightbox.end_drag();
+        self.end_source_drag();
+        self.end_preview_selection();
+        self.end_preview_scroll_drag();
+        self.is_resizing_split = false;
+        self.end_drawer_resize();
+        self.end_column_resize();
+        self.lightbox.is_open = false;
+        if let Some(fx) = &mut self.lightbox_effects {
+            fx.dismiss(cx);
+        }
+    }
+
     pub fn close_lightbox(&mut self, window: &mut Window, cx: &mut App) {
+        self.lightbox_effects = None;
         // Opening a modal on mouse-down can hide the matching mouse-up from the panes.
         self.end_source_drag();
         self.end_preview_selection();
@@ -2605,12 +2919,27 @@ impl WorkspaceView {
                 crate::views::lightbox::drop_image_from_atlas(cx, fallback, window);
             }
         }
-        if let Some(image) = self.lightbox_local_image.take() {
-            let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
-                crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
-            if !shared { image.release(window, cx); }
-        }
+        self.release_lightbox_source(Some(window), cx);
         self.lightbox.close();
+    }
+
+    fn release_lightbox_source(&mut self, window: Option<&mut Window>, cx: &mut App) {
+        let Some(image) = self.lightbox_local_image.take() else {
+            self.lightbox.release_raster_path(cx);
+            return;
+        };
+        let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
+            crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
+        if shared {
+            return;
+        }
+        if let Some(window) = window {
+            image.release(window, cx);
+        } else if let Some(render) = &image.render {
+            cx.drop_image(render.clone(), None);
+        } else {
+            cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(image.path())));
+        }
     }
 
     pub fn open_lightbox(
@@ -2731,7 +3060,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn workspace_shortcut_blocked(&self) -> bool {
+    pub fn workspace_shortcut_blocked(&self) -> bool {
         self.sidebar_busy
             || self.lightbox.is_open
             || self.is_renaming
@@ -2761,6 +3090,10 @@ impl WorkspaceView {
                 return;
             }
         }
+        if self.settings_opening {
+            return;
+        }
+        self.settings_opening = true;
         let workspace = cx.entity().clone();
         let ws = cx.entity().downgrade();
         let preferences = self.state.preferences.clone();
@@ -2770,8 +3103,10 @@ impl WorkspaceView {
 
         cx.defer(move |cx| {
             let bounds = Bounds::centered(None, size(px(680.), px(540.)), cx);
-            let mut settings_view_weak: Option<WeakEntity<SettingsWindowView>> = None;
-            let handle = cx.open_window(
+            let settings_view_slot: std::rc::Rc<
+                std::cell::RefCell<Option<WeakEntity<SettingsWindowView>>>,
+            > = std::rc::Rc::new(std::cell::RefCell::new(None));
+            let opening = cx.open_window(
                 WindowOptions {
                     titlebar: crate::platform::auxiliary_titlebar_options(
                         &format!("ZMark - {}", strings.settings),
@@ -2781,27 +3116,44 @@ impl WorkspaceView {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     ..Default::default()
                 },
-                |window, cx| {
-                    window
-                        .observe_window_appearance(|_window, cx| {
-                            cx.refresh_windows();
-                        })
-                        .detach();
-                    let view = cx.new(|cx| {
-                        SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
-                    });
-                    settings_view_weak = Some(view.downgrade());
-                    let focus_handle = view.read(cx).focus_handle.clone();
-                    window.focus(&focus_handle, cx);
-                    cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                {
+                    let settings_view_slot = settings_view_slot.clone();
+                    move |window, cx| {
+                        window
+                            .observe_window_appearance(|_window, cx| {
+                                cx.refresh_windows();
+                            })
+                            .detach();
+                        let view = cx.new(|cx| {
+                            SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
+                        });
+                        *settings_view_slot.borrow_mut() = Some(view.downgrade());
+                        let focus_handle = view.read(cx).focus_handle.clone();
+                        window.focus(&focus_handle, cx);
+                        cx.new(|cx| gpui_component::Root::new(view, window, cx))
+                    }
                 },
             );
-            if let Ok(h) = handle {
-                let _ = workspace.update(cx, |this, _cx| {
-                    this.settings_window = Some(h);
-                    this.settings_view = settings_view_weak;
+            cx.spawn(async move |cx| {
+                let handle = opening.await;
+                let _ = workspace.update(cx, |this, cx| {
+                    this.settings_opening = false;
+                    if let Ok(h) = handle {
+                        this.settings_window = Some(h);
+                        this.settings_view = settings_view_slot.borrow().clone();
+                        if let Some(view) = this.settings_view.as_ref().and_then(|v| v.upgrade()) {
+                            let tab = this.state.settings_tab;
+                            view.update(cx, |settings, cx| {
+                                if settings.current_tab != tab {
+                                    settings.current_tab = tab;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
                 });
-            }
+            })
+            .detach();
         });
     }
 
@@ -2929,7 +3281,7 @@ impl WorkspaceView {
         if let Some(path) = &self.selected_directory {
             if let Some(mapped) = zmark_core::file_ops::remap_path(path, old, new) { self.selected_directory = Some(mapped); }
         }
-        self.folder_transitions.retain(|path, _| !path.starts_with(old));
+        self.sidebar_view.update(cx, |sidebar, _| sidebar.prune_renamed_prefix(old));
         self.local_image_task = None;
         self.local_images.lock().unwrap().refresh();
         self.syntax_cancel_flag.store(true, Ordering::Relaxed);
@@ -2940,14 +3292,66 @@ impl WorkspaceView {
 
     pub fn toggle_folder(&mut self, root: usize, path: &Path, cx: &mut Context<Self>) {
         let Some(expanded) = self.state.folder_expanded(path) else { return; };
-        self.folder_transitions.entry(path.to_path_buf()).or_default();
+        let seed = if !expanded {
+            self.state.workspace_roots.get(root).and_then(|r| {
+                fn find_children<'a>(nodes: &'a [crate::state::FileTreeNode], target: &Path) -> Option<&'a [crate::state::FileTreeNode]> {
+                    for n in nodes {
+                        if n.is_dir && n.path == target { return Some(&n.children); }
+                        if n.is_dir && target.starts_with(&n.path) {
+                            if let Some(found) = find_children(&n.children, target) { return Some(found); }
+                        }
+                    }
+                    None
+                }
+                let children = if r.path == path { Some(r.tree.as_slice()) } else { find_children(&r.tree, path) }?;
+                if crate::views::drawer::folder_has_retained_file(
+                    children,
+                    path,
+                    &self.sidebar_selection,
+                    &self.state.preferences.sidebar_hidden_paths,
+                ) {
+                    let rows = crate::views::drawer::visible_folder_rows(
+                        children,
+                        &self.state.search_query,
+                        &self.state.preferences.sidebar_hidden_paths,
+                    );
+                    let est_h = (rows as f32 * 52.0).max(52.0);
+                    Some((52.0 / est_h).clamp(0.08, 0.65))
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        if let Some(pos) = seed {
+            let now = cx.background_executor().now();
+            self.sidebar_view.update(cx, |sidebar, _| {
+                sidebar.seed_folder_expand(path, pos, now);
+            });
+        }
         if self.state.toggle_root_folder(root, path) {
             if expanded && self.rename_target.as_ref().and_then(|k| k.as_path()).is_some_and(|p| p != path && p.starts_with(path)) {
                 self.finish_rename(false, cx);
             }
             self.state.persist_expanded_folders();
-            cx.notify();
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
+    }
+
+    pub fn toggle_outline_node(
+        &mut self,
+        key: &crate::views::drawer::OutlineNodeKey,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active_key) = self.state.active.clone() else {
+            return;
+        };
+        let set = self.collapsed_outline_nodes.entry(active_key).or_default();
+        if !set.insert(key.clone()) {
+            set.remove(key);
+        }
+        self.sidebar_view.update(cx, |_, cx| cx.notify());
     }
 
     pub fn trigger_save(&mut self, cx: &mut Context<Self>) {
@@ -3051,6 +3455,72 @@ impl WorkspaceView {
         .detach();
     }
 
+    /// Toggles click-to-edit in preview mode, syncs open settings, and shows a brief notice.
+    pub fn toggle_preview_inline_edit(&mut self, cx: &mut Context<Self>) {
+        let enabled = !self.state.preferences.preview_inline_edit;
+        self.state.set_preview_inline_edit(enabled);
+        if !enabled {
+            self.exit_block_edit(cx);
+        }
+        if let Some(view) = self.settings_view.as_ref().and_then(|v| v.upgrade()) {
+            view.update(cx, |settings, cx| {
+                settings.preferences.preview_inline_edit = enabled;
+                cx.notify();
+            });
+        }
+        self.show_inline_edit_notice(enabled, cx);
+    }
+
+    fn show_inline_edit_notice(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.inline_edit_notice_generation = self.inline_edit_notice_generation.wrapping_add(1);
+        let generation = self.inline_edit_notice_generation;
+        self.inline_edit_notice = Some(enabled);
+        self.inline_edit_notice_closing = false;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_this, app| {
+            app.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = view.update(app, |this, cx| {
+                if this.inline_edit_notice_generation == generation {
+                    this.begin_inline_edit_notice_exit(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Plays the 120ms exit animation before unmounting the inline-edit notice.
+    fn begin_inline_edit_notice_exit(&mut self, cx: &mut Context<Self>) {
+        if self.inline_edit_notice.is_none() || self.inline_edit_notice_closing {
+            return;
+        }
+        if self.state.preferences.reduce_motion {
+            self.inline_edit_notice = None;
+            self.inline_edit_notice_closing = false;
+            cx.notify();
+            return;
+        }
+        self.inline_edit_notice_closing = true;
+        cx.notify();
+        let generation = self.inline_edit_notice_generation;
+        let view = cx.entity().downgrade();
+        cx.spawn(async move |_this, app| {
+            app.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
+            let _ = view.update(app, |this, cx| {
+                if this.inline_edit_notice_generation == generation {
+                    this.inline_edit_notice = None;
+                    this.inline_edit_notice_closing = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Plays the 120ms exit animation before unmounting the export notice.
     fn begin_export_notice_exit(&mut self, cx: &mut Context<Self>) {
         if self.export_notice.is_none() || self.export_notice_closing {
@@ -3090,7 +3560,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn sidebar_row_click(&mut self, key: &crate::state::DocKey, event: &MouseDownEvent, name: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn sidebar_row_click(&mut self, key: &crate::state::DocKey, event: &MouseDownEvent, name: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_busy { return; }
         if let crate::state::DocKey::Path(path) = key {
             if self.state.folder_expanded(path).is_some() {
@@ -3100,12 +3570,12 @@ impl WorkspaceView {
                 // name renames, every other press toggles, so fast clicking keeps working.
                 if name && event.click_count == 2 {
                     self.begin_rename_target(key.clone(), true, window, cx);
+                    cx.notify();
                 } else {
                     if let Some(root) = self.state.workspace_roots.iter().position(|r| path.starts_with(&r.path)) {
                         self.toggle_folder(root, path, cx);
                     }
                 }
-                cx.notify();
                 return;
             }
         }
@@ -3136,7 +3606,7 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn open_or_add_workspace_dir(
+    pub(crate) fn open_or_add_workspace_dir(
         &mut self,
         path: &Path,
         cx: &mut Context<Self>,
@@ -3186,12 +3656,12 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn restore_sidebar_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(crate) fn restore_sidebar_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let paths = self.state.preferences.sidebar_hidden_paths.iter().filter(|hidden| path.starts_with(hidden)).cloned().collect::<Vec<_>>();
         if !paths.is_empty() { self.persist_sidebar_hidden(paths, false, cx); }
     }
 
-    fn persist_sidebar_hidden(&mut self, paths: Vec<PathBuf>, hide: bool, cx: &mut Context<Self>) {
+    pub(crate) fn persist_sidebar_hidden(&mut self, paths: Vec<PathBuf>, hide: bool, cx: &mut Context<Self>) {
         if self.sidebar_busy { return; }
         let old = self.state.preferences.sidebar_hidden_paths.clone();
         if hide {
@@ -3227,7 +3697,7 @@ impl WorkspaceView {
         self.trash_sidebar_paths(paths, window, cx);
     }
 
-    fn trash_sidebar_paths(&mut self, mut paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn trash_sidebar_paths(&mut self, mut paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.sidebar_busy { return; }
         paths.sort(); paths.dedup();
         // A selected parent owns its descendants; never trash a child twice.
@@ -3277,7 +3747,7 @@ impl WorkspaceView {
         }).detach();
     }
 
-    fn trigger_trash_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_trash_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.trash_sidebar_paths(vec![path], window, cx);
     }
 
@@ -3900,6 +4370,7 @@ impl WorkspaceView {
                             .into_any_element()
                     } else {
                         let tooltip = tooltip_text.clone();
+                        let tooltip_colors = theme.tooltip_colors();
                         div()
                             .id("canvas_document_title")
                             .flex()
@@ -3912,7 +4383,7 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .tooltip(move |_window, cx| {
                                 let t = tooltip.clone();
-                                cx.new(|_| TooltipView { text: t }).into()
+                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -4342,7 +4813,7 @@ impl WorkspaceView {
         let padding = calculate_title_header_padding(
             is_macos, is_fullscreen, drawer_open, self.state.view_mode,
             f32::from(window.viewport_size().width) / zoom,
-            self.state.preferences.max_column_width,
+            self.state.preferences.effective_column_width(),
             self.editor_text_start_offset(window) / zoom,
             self.drawer_width(window) / zoom,
         );
@@ -4362,41 +4833,7 @@ impl WorkspaceView {
         self.state.save_preferences();
         cx.notify();
     }
-}
-
-impl Render for WorkspaceView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.refresh_find();
-        if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
-            self.state.view_mode = ViewMode::Source;
-        }
-        if self.lightbox.is_open || self.lightbox_sharp.is_some() {
-            self.lightbox.update_viewport(window.viewport_size());
-            self.schedule_lightbox_sharp(window, cx);
-        }
-        if self.syntax_warm_pending {
-            self.syntax_warm_pending = false;
-            self.start_warm_coordination_task(cx);
-        }
-        if !self.preview_scroll_activation_observed {
-            cx.observe_window_activation(window, |this, window, cx| {
-                if !window.is_window_active() {
-                    this.cancel_source_composition();
-                    this.end_source_drag();
-                    this.end_preview_scroll_drag();
-                    this.cancel_synced_scroll();
-                    this.editor_scrollbar_dragging.set(false);
-                }
-                this.state.theme.native_selection = None;
-                cx.notify();
-            })
-            .detach();
-            self.preview_scroll_activation_observed = true;
-        }
-        // Preview blocks request their images during prepaint (`MeasuredBlocks`),
-        // after this render returns. Finish a pending decode while `wanted` still
-        // holds the previous frame's requests; after `begin_frame` clears it the
-        // decode would be discarded as hidden and restarted forever.
+    fn render_canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.complete_local_image_decode(window, cx);
         {
             let mut images = self.local_images.lock().unwrap();
@@ -4409,22 +4846,17 @@ impl Render for WorkspaceView {
         }
         crate::views::preview::release_evicted_diagram_images(window, cx);
         let image_view = cx.entity().clone();
-        cx.defer(move |cx| image_view.update(cx, |this, cx| this.process_local_images(cx)));
-        let is_sys_dark = matches!(
-            window.appearance(),
-            WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
-        self.state.update_appearance(is_sys_dark);
-        self.state.theme.refresh_native_selection(window.is_window_active());
+        cx.defer(move |cx| image_view.update(cx, |this, cx| {
+            let vp = this.preview_list.viewport_bounds().size;
+            if this.preview_viewport_size.is_some_and(|old| old != vp) {
+                this.cancel_pending_preview_seek();
+                this.preview_list.cancel_scrollbar_drag();
+                this.cancel_synced_scroll();
+                cx.notify();
+            }
+            this.process_local_images(cx);
+        }));
         let ui_scale = self.state.preferences.ui_scale();
-        crate::theme::sync_component_theme(&self.state.theme, ui_scale, window, cx);
-        cx.set_reduce_motion(self.state.preferences.reduce_motion);
-        let locale = self.state.preferences.locale.resolve();
-        if let Some((_, tag, _)) = zmark_core::i18n::SupportedLocale::all().iter().find(|(candidate, _, _)| *candidate == locale) {
-            let tag = if *tag == "pt" { "pt-BR" } else { *tag };
-            if &*gpui_component::locale() != tag { gpui_component::set_locale(tag); }
-        }
-        self.ensure_inputs(window, cx);
         // A newly mounted Input may not yet have a focus path when it takes focus.
         if !self.source_accepts_input(window, cx) {
             self.cancel_source_composition();
@@ -4448,7 +4880,27 @@ impl Render for WorkspaceView {
         let rem = f32::from(window.rem_size());
         let font_size = self.editor_font_size();
         let line_height = self.state.preferences.line_height;
-        let max_width = self.state.preferences.max_column_width * ui_scale;
+        let reading_mode = self.state.preferences.reading_mode;
+        let effective_column_width = self.state.preferences.effective_column_width();
+        let show_column_handles =
+            effective_column_width.is_some() && self.state.preferences.preview_width_resizable;
+        let viewport_size = self.preview_list.viewport_bounds().size;
+        let max_width = match effective_column_width {
+            Some(col) => col * ui_scale,
+            None => {
+                let pane_w = if viewport_size.width > px(1.0) {
+                    f32::from(viewport_size.width)
+                } else {
+                    let drawer_w = if self.state.drawer_open { self.drawer_width(window) } else { 0.0 };
+                    let canvas_w = (self.workspace_width - drawer_w).max(0.0);
+                    match self.state.view_mode {
+                        ViewMode::Split => canvas_w * (1.0 - self.split_ratio),
+                        _ => canvas_w,
+                    }
+                };
+                (pane_w - PREVIEW_COLUMN_GUTTER * ui_scale).max(40.0 * ui_scale)
+            }
+        };
         if self.editor_scrollbar_dirty.replace(false) {
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
@@ -4468,7 +4920,6 @@ impl Render for WorkspaceView {
             self.cancel_pending_preview_seek();
             self.last_scroll_origin = Some((ScrollOrigin::Preview, std::time::Instant::now()));
         }
-        let viewport_size = self.preview_list.viewport_bounds().size;
         if self
             .preview_viewport_size
             .is_some_and(|old| old != viewport_size)
@@ -4480,6 +4931,8 @@ impl Render for WorkspaceView {
         self.preview_viewport_size = Some(viewport_size);
         let drag_ratio = self.preview_list.active_drag_ratio();
         let (visible_range, measured_changed, layout_changed, range_changed) = if self.state.view_mode != ViewMode::Source {
+            self.preview_list.set_reading_mode(reading_mode);
+            self.preview_list.set_show_line_numbers(self.state.preferences.show_line_numbers);
             let measured_changed = self.preview_list.apply_measured(drag_ratio);
             let layout_changed = self.preview_list.ensure_layout(&parsed, max_width, font_size, line_height, rem);
             let (range, range_changed) = self.preview_list.visible_range(32.0);
@@ -4615,30 +5068,6 @@ impl Render for WorkspaceView {
             });
         }
 
-        let folder_targets = self.state.workspace_roots.iter().flat_map(|root| {
-            fn paths(nodes: &[crate::state::FileTreeNode], out: &mut Vec<(PathBuf, (bool, usize))>) {
-                for node in nodes.iter().filter(|node| node.is_dir) { out.push((node.path.clone(), (node.is_expanded, folder_rows(node)))); paths(&node.children, out); }
-            }
-            let mut out = vec![(root.path.clone(), (root.is_expanded, folder_rows_in(&root.tree)))];
-            paths(&root.tree, &mut out);
-            out
-        }).collect::<HashMap<_, _>>();
-        self.folder_transitions.retain(|path, _| folder_targets.contains_key(path));
-        let mut folder_values = HashMap::new();
-        for (path, (expanded, rows)) in folder_targets {
-            let transition = self.folder_transitions.entry(path.clone()).or_default();
-            let target = if expanded { 1.0 } else { 0.0 };
-            let policy = gpui_base::motion::Transition::new(std::time::Duration::from_millis(folder_motion_ms(rows))).ease(gpui::ease_out_quint());
-            let value = transition.sample(target, policy, window, cx);
-            folder_values.insert(path, value.value);
-        }
-        if !self.sidebar_selection.lock().unwrap().initialized {
-            if let Some(key) = self.state.active.clone() {
-                let mut selection = self.sidebar_selection.lock().unwrap();
-                selection.initialized = true; selection.focus = Some(key.clone()); selection.selected.insert(key);
-            }
-        }
-
         let block_editor = self.block_editor_slot(window, cx);
         let block_motions = self.sample_block_motions(window);
         let is_dirty = self.state.is_dirty();
@@ -4651,7 +5080,15 @@ impl Render for WorkspaceView {
         let reduce_motion = self.state.preferences.reduce_motion;
         let export_notice_closing = self.export_notice_closing;
         let export_notice_generation = self.export_notice_generation;
+        let inline_edit_notice_closing = self.inline_edit_notice_closing;
+        let inline_edit_notice_generation = self.inline_edit_notice_generation;
         let theme = &self.state.theme;
+        let inline_edit_notice_bg = theme.bg;
+        let inline_edit_notice_border = theme.border;
+        let inline_edit_notice_accent = theme.accent;
+        let inline_edit_notice_fg = theme.text_primary;
+        let inline_edit_notice_muted = theme.text_muted;
+        let inline_edit_notice_hover = theme.hover_bg();
         let strings = self.state.strings;
         let export_view = cx.entity().downgrade();
         let view_mode = self.state.view_mode;
@@ -4668,214 +5105,12 @@ impl Render for WorkspaceView {
             },
         );
 
-        let view_drawer = cx.entity().clone();
-        let on_select_file = Arc::new(
-            move |path: &std::path::PathBuf, window: &mut Window, cx: &mut App| {
-                view_drawer.update(cx, |this, cx| {
-                                    match this.state.load_file(path.clone()) {
-                                        Ok(()) => this.on_document_swapped(Some(window), cx),
-                                        Err(error) => this.error_banner = Some(format!("打开失败：{error}")),
-                                    }
-                                    cx.notify();
-                });
-            },
-        );
-
-        let view_rename = cx.entity().clone();
-        let on_rename_file = Arc::new(
-            move |path: &std::path::PathBuf, window: &mut Window, cx: &mut App| {
-                view_rename.update(cx, |this, cx| {
-                    this.begin_rename_target(crate::state::DocKey::Path(path.clone()), true, window, cx);
-                });
-            },
-        );
-
-        let view_directory = cx.entity().clone();
-        let on_select_directory = Arc::new(move |path: &PathBuf, rename: bool, window: &mut Window, cx: &mut App| {
-            view_directory.update(cx, |this, cx| {
-                this.selected_directory = Some(path.clone());
-                if rename {
-                    this.begin_rename_target(crate::state::DocKey::Path(path.clone()), true, window, cx);
-                } else if let Some(root) = this.state.workspace_roots.iter().position(|root| path.starts_with(&root.path)) {
-                    this.toggle_folder(root, path, cx);
-                }
-                cx.notify();
-            });
-        });
-        let view_cancel_rename = cx.entity().clone();
-        let on_cancel_rename = Arc::new(move |_window: &mut Window, cx: &mut App| {
-            view_cancel_rename.update(cx, |this, cx| this.finish_rename(false, cx));
-        });
-
-        let view_doc_switch = cx.entity().clone();
-        let on_select_doc = Arc::new(
-            move |key: &crate::state::DocKey, rename: bool, window: &mut Window, cx: &mut App| {
-                view_doc_switch.update(cx, |this, cx| {
-                    if rename {
-                        this.begin_rename_target(key.clone(), true, window, cx);
-                    } else if this.state.active.as_ref() != Some(key) {
-                        this.state.switch_document(key);
-                        this.on_document_swapped(Some(window), cx);
-                    }
-                    cx.notify();
-                });
-            },
-        );
-
-        let view_doc_close = cx.entity().clone();
-        let on_close_doc = Arc::new(
-            move |key: &crate::state::DocKey, window: &mut Window, cx: &mut App| {
-                view_doc_close.update(cx, |this, cx| {
-                    if let crate::state::DocKey::Path(path) = key {
-                        this.trigger_trash_file(path.clone(), window, cx);
-                    } else {
-                        this.trigger_close_doc(key, Some(window), cx);
-                    }
-                });
-            },
-        );
-
-        let view_draft = cx.entity().clone();
-        let on_new_draft = Arc::new(move |window: &mut Window, cx: &mut App| {
-            view_draft.update(cx, |this, cx| {
-                this.trigger_draft(Some(window), cx);
-            });
-        });
-
-        let view_tab = cx.entity().clone();
-        let on_select_tab = Arc::new(
-            move |tab: crate::state::DrawerTab, _window: &mut Window, cx: &mut App| {
-                view_tab.update(cx, |this, cx| {
-                    this.state.set_drawer_tab(tab);
-                    cx.notify();
-                });
-            },
-        );
-
         let view_heading = cx.entity().clone();
-        let on_select_heading =
-            Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
-                view_heading.update(cx, |this, cx| {
-                    this.cancel_pending_preview_seek();
-                    this.end_preview_scroll_drag();
-                    this.cancel_synced_scroll();
-                    let target = this
-                        .preview_list
-                        .offset_for_block(block_idx, 0.0)
-                        .clamp(0.0, this.preview_list.max_scroll());
-                    this.animate_preview_scroll_to(target, window, cx);
-                });
-            });
-
-        let view_folder = cx.entity().clone();
-        let on_open_folder = Arc::new(move |_window: &mut Window, cx: &mut App| {
-            let rx = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: true,
-                multiple: false,
-                prompt: None,
-            });
-            view_folder.update(cx, |_this, cx| {
-                cx.spawn(async move |this, app| {
-                    if let Ok(Ok(Some(mut paths))) = rx.await {
-                        if let Some(path) = paths.pop() {
-                            let _ = this.update(app, |this, cx| {
-                                let path = path.canonicalize().unwrap_or(path);
-                                if path.is_file() {
-                                    this.restore_sidebar_path(&path, cx);
-                                    match this.state.load_file(path) {
-                                        Ok(()) => this.on_document_swapped(None, cx),
-                                        Err(e) => this.error_banner = Some(e.to_string()),
-                                    }
-                                    cx.notify();
-                                    return;
-                                }
-                                match this.open_or_add_workspace_dir(&path, cx) {
-                                    Ok(()) => {
-                                        this.error_banner = None;
-                                        this.state.clear_error();
-                                    }
-                                    Err(msg) => {
-                                        this.error_banner = Some(msg.clone());
-                                        this.state.set_error(msg);
-                                    }
-                                }
-                                cx.notify();
-                            });
-                        }
-                    }
-                })
-                .detach();
+        let on_select_heading = Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
+            view_heading.update(cx, |this, cx| {
+                this.jump_to_heading(block_idx, window, cx);
             });
         });
-
-        let view_toggle = cx.entity().clone();
-        let on_toggle_drawer = Arc::new(move |_window: &mut Window, cx: &mut App| {
-            view_toggle.update(cx, |this, cx| {
-                this.toggle_drawer(cx);
-            });
-        });
-
-        let view_toggle_root = cx.entity().clone();
-        let on_toggle_root =
-            Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-                view_toggle_root.update(cx, |this, cx| {
-                    if root_idx < this.state.workspace_roots.len() {
-                        let path = this.state.workspace_roots[root_idx].path.clone();
-                        this.toggle_folder(root_idx, &path, cx);
-                    }
-                });
-            });
-
-        let view_remove_root = cx.entity().clone();
-        let on_remove_root =
-            Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-                view_remove_root.update(cx, |this, cx| {
-                    this.state.request_remove_workspace_root(root_idx);
-                    cx.notify();
-                });
-            });
-
-        let view_refresh_root = cx.entity().clone();
-        let on_refresh_root =
-            Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-                view_refresh_root.update(cx, |this, cx| {
-                    this.state.refresh_root(root_idx);
-                    cx.notify();
-                });
-            });
-
-        let view_tree = cx.entity().clone();
-        let on_toggle_folder = Arc::new(
-            move |root_idx: usize,
-                  path: &std::path::PathBuf,
-                  _window: &mut Window,
-                  cx: &mut App| {
-                view_tree.update(cx, |this, cx| {
-                    this.toggle_folder(root_idx, path, cx);
-                });
-            },
-        );
-
-        let view_new_file = cx.entity().clone();
-        let on_new_file_in_dir = Arc::new(
-            move |dir: &std::path::PathBuf, window: &mut Window, cx: &mut App| {
-                view_new_file.update(cx, |this, cx| {
-                    match this.state.create_file_in_dir(dir) {
-                        Ok(_) => {
-                            this.on_document_swapped(Some(window), cx);
-                        }
-                        Err(e) => {
-                            this.state
-                                .set_error(format!("Failed to create file: {}", e));
-                        }
-                    }
-                    cx.notify();
-                });
-            },
-        );
-
-        let loose_docs = self.state.loose_docs();
 
         let view_lb = cx.entity().clone();
         let on_open_lightbox = Arc::new(
@@ -4894,6 +5129,948 @@ impl Render for WorkspaceView {
             },
         );
 
+        let canvas_el = div()
+            .size_full()
+            .bg(theme.reading_surface())
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(self.render_canvas_header(
+                window,
+                theme,
+                is_fullscreen,
+                is_dirty,
+                dirty_generation,
+                reduce_motion,
+                cx,
+            ))
+            .when(self.find.open, |el| el.child(self.render_find(window, cx)))
+            // Error Feedback Banner
+            .when_some(self.error_banner.clone(), |el, err_msg| {
+                el.child(
+                    div()
+                        .id("workspace_error_banner")
+                        .h(ui_rem(36.))
+                        .px_4()
+                        .bg(rgba(0xef44441a))
+                        .border_b_1()
+                        .border_color(rgba(0xef444433))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .path("icons/info.svg")
+                                        .size(ui_rem(14.))
+                                        .text_color(rgb(0xef4444)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xef4444))
+                                        .child(err_msg),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("btn_close_error_banner")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(rgb(0xef4444))
+                                .hover(|s| s.bg(rgba(0xef444422)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _window, cx| {
+                                        this.error_banner = None;
+                                        this.state.clear_error();
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("×"),
+                        ),
+                )
+            })
+            // HTML export success notice (auto-dismisses after 3s)
+            .when_some(self.export_notice.clone(), |el, (name, path)| {
+                let reveal_path = path.clone();
+                let close_view = export_view.clone();
+                el.child(crate::views::motion::animated(
+                    div()
+                        .id("export_success_banner")
+                        .h(ui_rem(32.))
+                        .px_4()
+                        .bg(rgba(0x22c55e1a))
+                        .border_b_1()
+                        .border_color(rgba(0x22c55e33))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .path("icons/check.svg")
+                                        .size(ui_rem(14.))
+                                        .text_color(rgb(0x22c55e)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0x16a34a))
+                                        .child(format!("{} {}", strings.export_done, name)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("btn_reveal_export")
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(rgb(0x16a34a))
+                                        .hover(|s| s.bg(rgba(0x22c55e22)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_, _, cx| {
+                                                crate::platform::reveal_in_folder(&reveal_path, cx);
+                                            },
+                                        )
+                                        .child(strings.reveal_in_folder),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn_close_export_banner")
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .text_color(rgb(0x16a34a))
+                                        .hover(|s| s.bg(rgba(0x22c55e22)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            move |_, _, cx| {
+                                                let _ = close_view.update(cx, |this, cx| {
+                                                    this.begin_export_notice_exit(cx);
+                                                });
+                                            },
+                                        )
+                                        .child("×"),
+                                ),
+                        ),
+                    reduce_motion,
+                    format!("export_banner_{export_notice_generation}_{export_notice_closing}"),
+                    160,
+                    move |el, delta| {
+                        let value = if export_notice_closing { 1.0 - delta } else { delta };
+                        el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
+                    },
+                ))
+            })
+            // Inline-edit toggle notice (auto-dismisses after 2s)
+            .when_some(self.inline_edit_notice, |el, enabled| {
+                let close_view = export_view.clone();
+                let message = if enabled {
+                    strings.preview_inline_edit_enabled_notice
+                } else {
+                    strings.preview_inline_edit_disabled_notice
+                };
+                let icon_color = if enabled {
+                    inline_edit_notice_accent
+                } else {
+                    inline_edit_notice_muted
+                };
+                el.child(crate::views::motion::animated(
+                    div()
+                        .id("inline_edit_toggle_banner")
+                        .h(ui_rem(32.))
+                        .px_4()
+                        .bg(inline_edit_notice_bg)
+                        .border_b_1()
+                        .border_color(inline_edit_notice_border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .path("icons/pencil.svg")
+                                        .size(ui_rem(14.))
+                                        .text_color(icon_color),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(inline_edit_notice_fg)
+                                        .child(message),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("btn_close_inline_edit_banner")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_xs()
+                                .text_color(inline_edit_notice_muted)
+                                .hover(move |s| s.bg(inline_edit_notice_hover))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |_, _, cx| {
+                                        let _ = close_view.update(cx, |this, cx| {
+                                            this.begin_inline_edit_notice_exit(cx);
+                                        });
+                                    },
+                                )
+                                .child("×"),
+                        ),
+                    reduce_motion,
+                    format!("inline_edit_banner_{inline_edit_notice_generation}_{inline_edit_notice_closing}"),
+                    160,
+                    move |el, delta| {
+                        let value = if inline_edit_notice_closing { 1.0 - delta } else { delta };
+                        el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
+                    },
+                ))
+            })
+            // Conflict Warning Banner
+            .when(has_conflict, |el| {
+                el.child(
+                    div()
+                        .h(ui_rem(36.))
+                        .px_4()
+                        .bg(theme.conflict_bg)
+                        .border_b_1()
+                        .border_color(theme.conflict_border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(0xfef08a))
+                                .child(strings.conflict_warning),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .bg(theme.surface)
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _window, cx| {
+                                                this.state.doc_mut().resolve_conflict_keep_local();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(strings.keep_local),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .bg(theme.surface)
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, window, cx| {
+                                                match this.state.reload_active_document() {
+                                                    Ok(()) => this.on_document_swapped(Some(window), cx),
+                                                    Err(error) => this.error_banner = Some(format!("重载失败：{error}")),
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .child(strings.reload_disk),
+                                ),
+                        ),
+                )
+            })
+            // Large Document Parse Pause Banner
+            .when(parse_paused, |el| {
+                el.child(
+                    div()
+                        .h(ui_rem(36.))
+                        .px_4()
+                        .bg(theme.surface)
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.text_muted)
+                                .child(strings.parse_paused),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(theme.bg)
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_xs()
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(theme.accent))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _window, cx| {
+                                        this.reset_syntax_attempts_and_refresh(cx);
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(strings.refresh_preview),
+                        ),
+                )
+            })
+                    .child({
+                        let copied_code_hash = self.copied_code_hash;
+                        let on_copy = {
+                            let view_entity = cx.entity().clone();
+                            Arc::new(move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
+                                app.write_to_clipboard(ClipboardItem::new_string(code_text));
+                                let view_entity = view_entity.clone();
+                                view_entity.update(app, |view, cx| {
+                                    view.copied_code_hash = Some((hash, std::time::Instant::now()));
+                                    cx.notify();
+                                    cx.spawn(async move |this, app| {
+                                        app.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+                                        let _ = this.update(app, |view, cx| {
+                                            if let Some((curr_h, _)) = view.copied_code_hash {
+                                                if curr_h == hash {
+                                                    view.copied_code_hash = None;
+                                                    cx.notify();
+                                                }
+                                            }
+                                        });
+                                    }).detach();
+                                });
+                            })
+                        };
+
+                        let view_for_sel = cx.entity().clone();
+                        let on_selection_change: crate::views::preview::OnPreviewSelectionCallback = Arc::new(move |sel, is_selecting, window, app| {
+                            let view = view_for_sel.clone();
+                            view.update(app, |this, cx| {
+                                if this.lightbox.is_open { return; }
+                                let was_selecting = this.is_preview_selecting;
+                                let mut sel = sel;
+                                // A press outside the open block closes it; the hit was
+                                // made on the parse before the edit, so shift it.
+                                if is_selecting && this.block_edit.is_some() {
+                                    if let Some(shift) = this.exit_block_edit(cx) {
+                                        sel = sel.map(|s| crate::views::preview::PreviewSelection::new(
+                                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.anchor.block_ix), s.anchor.char_offset),
+                                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.head.block_ix), s.head.char_offset),
+                                        ));
+                                    }
+                                }
+                                if is_selecting && !was_selecting {
+                                    this.preview_selection_granularity = 1;
+                                    this.preview_selection_anchor_range = None;
+                                } else if is_selecting && was_selecting && this.preview_selection_granularity > 1 {
+                                    if let Some(incoming) = sel {
+                                        sel = this.extend_preview_selection_to(incoming.head);
+                                    }
+                                }
+                                if is_selecting
+                                    && was_selecting
+                                    && sel == this.preview_selection
+                                    && this.preview_focused
+                                    && this.block_edit.is_none()
+                                {
+                                    this.preview_mouse_window_pos = Some(window.mouse_position());
+                                    this.trigger_preview_autoscroll_if_needed(cx);
+                                    return;
+                                }
+                                if !is_selecting {
+                                    let changed = was_selecting || (sel.is_none() && this.preview_selection.is_some());
+                                    if sel.is_none() {
+                                        this.preview_selection = None;
+                                    }
+                                    this.end_preview_selection();
+                                    if changed {
+                                        cx.notify();
+                                    }
+                                    return;
+                                }
+                                this.preview_selection = sel;
+                                this.is_preview_selecting = true;
+                                this.preview_focused = true;
+                                this.preview_autoscroll_accum = 0.0;
+                                window.focus(&this.focus_handle, cx);
+                                this.preview_mouse_window_pos = Some(window.mouse_position());
+                                this.trigger_preview_autoscroll_if_needed(cx);
+                                cx.notify();
+                            });
+                        });
+
+                        let view_for_scroll = cx.entity().clone();
+                        let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback = Arc::new(move |velocity, window, app| {
+                            let view = view_for_scroll.clone();
+                            view.update(app, |this, cx| {
+                                this.preview_mouse_window_pos = Some(window.mouse_position());
+                                if let (Some(mouse_pos), Some(bounds)) = (this.preview_mouse_window_pos, this.preview_content_bounds) {
+                                    this.step_preview_autoscroll(velocity, mouse_pos, bounds, window.text_system(), cx);
+                                }
+                                this.trigger_preview_autoscroll_if_needed(cx);
+                            });
+                        });
+
+                        let recovery_view = cx.entity().clone();
+                        let recovery_doc = self.state.active.clone();
+                        let recovery_revision = self.state.editor.revision;
+                        let on_image_recovery: crate::views::preview::OnImageRecoveryCallback = Arc::new(move |range, url, candidate, _window, app| {
+                            let doc = recovery_doc.clone();
+                            let view = recovery_view.clone();
+                            view.update(app, |this, cx| {
+                                if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
+                                    this.error_banner = Some("文档已变化，请刷新预览后重试图片修复".into());
+                                    cx.notify();
+                                    return;
+                                }
+                                let document = this.state.doc().path.clone();
+                                cx.spawn(async move |view, app| {
+                                    let check_url = url.clone();
+                                    let check_candidate = candidate.clone();
+                                    let valid = app.background_executor().spawn(async move {
+                                        crate::local_images::validate_image_recovery(&check_url, document.as_deref(), &check_candidate)
+                                    }).await;
+                                    let _ = view.update(app, |this, cx| {
+                                        if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
+                                            this.error_banner = Some("图片候选或文档已变化，请刷新预览后重试".into());
+                                            cx.notify();
+                                            return;
+                                        }
+                                        let source = this.state.editor.to_text();
+                                        let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
+                                            this.error_banner = Some("无法安全定位这处图片路径，请手动修复".into());
+                                            cx.notify();
+                                            return;
+                                        };
+                                        let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
+                                            this.error_banner = Some("图片路径无法安全转换，请手动修复".into());
+                                            cx.notify();
+                                            return;
+                                        };
+                                        let expected = &source[target.clone()];
+                                        if !this.state.editor.replace_source_range(target, expected, &replacement) {
+                                            this.error_banner = Some("图片路径无法撤销地修改（文档可能超过 8 MiB），请手动修复".into());
+                                            cx.notify();
+                                            return;
+                                        }
+                                        this.preview_selection = None;
+                                        this.is_preview_selecting = false;
+                                        this.preview_autoscroll_task = None;
+                                        this.preview_mouse_window_pos = None;
+                                        this.error_banner = None;
+                                        this.state.sync_from_editor();
+                                        this.schedule_parse(cx);
+                                        this.trigger_auto_save(cx);
+                                        cx.notify();
+                                    });
+                                }).detach();
+                            });
+                        });
+
+                        let task_view = cx.entity().clone();
+                        let task_doc = self.state.active.clone();
+                        let on_toggle_task: crate::views::preview::OnToggleTaskCallback = Arc::new(move |marker, checked, _window, app| {
+                            task_view.update(app, |this, cx| {
+                                // The AST ranges are only valid for the document they came from.
+                                if this.state.active == task_doc { this.toggle_task(marker, checked, cx); }
+                            });
+                        });
+
+                        let wheel_view = cx.entity().clone();
+                        let on_wheel: crate::views::preview::OnPreviewWheelCallback =
+                            Arc::new(move |event, window, app| {
+                                wheel_view.update(app, |this, cx| {
+                                    this.handle_preview_scroll_wheel(event, window, cx);
+                                });
+                            });
+
+                        let press_view = cx.entity().clone();
+                        let on_block_press: crate::views::preview::OnBlockPressCallback =
+                            Arc::new(move |ix, offset, clicks, shift, position, window, app| {
+                                press_view.update(app, |this, cx| {
+                                    this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+                                });
+                            });
+
+                        let right_view = cx.entity().clone();
+                        let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
+                            Arc::new(move |block_ix, offset, position, hit_url, window, app| {
+                                right_view.update(app, |this, cx| {
+                                    this.preview_right_click(
+                                        block_ix,
+                                        offset,
+                                        position,
+                                        hit_url,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            });
+
+                        let link_view = cx.entity().clone();
+                        let on_open_link: crate::views::preview::OnOpenLinkCallback =
+                            Arc::new(move |url, window, app| {
+                                link_view.update(app, |this, cx| {
+                                    this.open_preview_link(&url, window, cx);
+                                });
+                            });
+
+                        let preview_callbacks = crate::views::preview::PreviewCallbacks {
+                            on_copy: Some(on_copy.clone()),
+                            on_open_lightbox: Some(on_open_lightbox.clone()),
+                            on_selection_change: Some(on_selection_change),
+                            on_autoscroll: Some(on_autoscroll),
+                            on_image_recovery: Some(on_image_recovery),
+                            on_toggle_task: Some(on_toggle_task),
+                            on_select_heading: Some(on_select_heading.clone()),
+                            on_wheel: Some(on_wheel),
+                            on_block_press: Some(on_block_press),
+                            on_right_click: Some(on_right_click),
+                            on_open_link: Some(on_open_link),
+                        };
+
+                        div()
+                            .flex_1()
+                            .min_w(ui_rem(0.))
+                            .min_h(ui_rem(0.))
+                            .size_full()
+                            .overflow_hidden()
+                            .child(if self.state.active.is_none() {
+                                div()
+                                    .size_full()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_3()
+                                    .text_color(theme.text_muted)
+                                    .child(
+                                        svg()
+                                            .path("icons/files.svg")
+                                            .size(ui_rem(40.))
+                                            .text_color(theme.text_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ui_rem(14.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text_primary)
+                                            .child(strings.no_document_open),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ui_rem(12.))
+                                            .child(strings.no_document_open_desc),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                let text_start = self.editor_text_start_offset(window);
+                                let gutter_width = text_start - crate::views::editor::editor_text_start_offset(0.) * ui_scale;
+                                match view_mode {
+                                    ViewMode::Source => {
+                                        let view_bounds = cx.entity().clone();
+                                        div()
+                                            .size_full()
+                                            .flex()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .h_full()
+                                                    .relative()
+                                                    .min_w(ui_rem(0.))
+                                                    .on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, _cx| {
+                                                        this.cancel_pending_preview_seek();
+                                                    }))
+                                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                                                        window.focus(&this.focus_handle, cx);
+                                                        this.search_focused = false;
+                                                        cx.notify();
+                                                    }))
+                                                    .child(
+                                                        canvas(
+                                                            move |bounds, _window, cx| {
+                                                                view_bounds.update(cx, |this, _cx| {
+                                                                    this.editor_content_bounds = Some(bounds);
+                                                                    this.preview_content_bounds = None;
+                                                                });
+                                                            },
+                                                            |_bounds, _, _window, _cx| {},
+                                                        )
+                                                        .absolute()
+                                                        .size_full(),
+                                                    )
+                                                    .child(render_editor_pane(
+                                                        self.source_display_lines(),
+                                                        self.state.editor.char_count,
+                                                        visual_lines.clone(),
+                                                        self.document_layout_cache.line_offsets.clone(),
+                                                        self.syntax_cache.clone(),
+                                                        self.source_code_blocks.clone(),
+                                                        !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
+                                                        self.source_display_cursor(),
+                                                        theme,
+                                                        strings,
+                                                        self.editor_font_size(),
+                                                        self.state.preferences.line_height,
+                                                        self.state.preferences.show_line_numbers,
+                                                        &self.editor_scroll_handle,
+                                                        gutter_width,
+                                                        on_click_line.clone(),
+                                                        cx.entity().clone(),
+                                                        Arc::new(self.source_display_selection_ranges()),
+                                                        self.source_marked_range(),
+                                                        &editor_failures,
+                                                    ))
+                                                    .child(self.render_editor_scrollbar()),
+                                            )
+                                            .into_any_element()
+                                    }
+                                    ViewMode::Preview => {
+                                        let view_bounds = cx.entity().clone();
+                                        div().size_full().flex()
+                                            .child(div()
+                                            .flex_1().h_full().relative()
+                                            .min_w(ui_rem(0.))
+                                            .child(
+                                                canvas(
+                                                    move |bounds, _window, cx| {
+                                                        view_bounds.update(cx, |this, _cx| {
+                                                            this.preview_content_bounds = Some(bounds);
+                                                            this.editor_content_bounds = None;
+                                                        });
+                                                    },
+                                                    |_bounds, _, _window, _cx| {},
+                                                )
+                                                .absolute()
+                                                .size_full(),
+                                            )
+                                            .child(crate::views::preview::render_preview_pane_with_callbacks(
+                                                self.state.doc().parsed.clone(),
+                                                theme,
+                                                strings,
+                                                effective_column_width,
+                                                reading_mode,
+                                                self.state.preferences.show_line_numbers,
+                                                ui_scale,
+                                                self.state.preferences.font_size,
+                                                &self.preview_list,
+                                                visible_range.clone(),
+                                                copied_code_hash,
+                                                preview_callbacks.clone(),
+                                                self.preview_selection,
+                                                self.is_preview_selecting,
+                                                window.is_window_active() && !self.search_focused,
+                                                self.rendered_regions.clone(),
+                                                self.syntax_cache.clone(),
+                                                &preview_failures,
+                                                self.local_images.clone(),
+                                                reduce_motion,
+                                                block_editor.clone(),
+                                                block_motions.clone(),
+                                            ))
+                                            .when(show_column_handles, |el| {
+                                                el.child(self.render_column_resize_handles(cx))
+                                            })
+                                            .child(self.render_preview_scrollbar()))
+                                            .into_any_element()
+                                    }
+                                    ViewMode::Split => div()
+                                        .size_full()
+                                        .flex()
+                                        .overflow_hidden()
+                                        // Left Editor Pane
+                                        .child({
+                                            let view_bounds = cx.entity().clone();
+                                            div()
+                                                .w(relative(self.split_ratio))
+                                                .min_w(ui_rem(0.))
+                                                .min_h(ui_rem(0.))
+                                                .h_full()
+                                                .flex()
+                                                .overflow_hidden()
+                                                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                                    this.handle_editor_scroll_wheel(event, window, cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(ui_rem(0.))
+                                                        .min_h(ui_rem(0.))
+                                                        .h_full()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .relative()
+                                                        .overflow_hidden()
+                                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                                                            window.focus(&this.focus_handle, cx);
+                                                            this.search_focused = false;
+                                                            cx.notify();
+                                                        }))
+                                                        .child(
+                                                            canvas(
+                                                                move |bounds, _window, cx| {
+                                                                    view_bounds.update(cx, |this, _cx| {
+                                                                        this.editor_content_bounds = Some(bounds);
+                                                                    });
+                                                                },
+                                                                |_bounds, _, _window, _cx| {},
+                                                            )
+                                                            .absolute()
+                                                            .size_full(),
+                                                        )
+                                                        .child(render_editor_pane(
+                                                            self.source_display_lines(),
+                                                            self.state.editor.char_count,
+                                                            visual_lines.clone(),
+                                                            self.document_layout_cache.line_offsets.clone(),
+                                                            self.syntax_cache.clone(),
+                                                            self.source_code_blocks.clone(),
+                                                            !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
+                                                            self.source_display_cursor(),
+                                                            theme,
+                                                            strings,
+                                                            self.editor_font_size(),
+                                                            self.state.preferences.line_height,
+                                                            self.state.preferences.show_line_numbers,
+                                                            &self.editor_scroll_handle,
+                                                            gutter_width,
+                                                            on_click_line,
+                                                            cx.entity().clone(),
+                                                            Arc::new(self.source_display_selection_ranges()),
+                                                            self.source_marked_range(),
+                                                            &editor_failures,
+                                                        ))
+                                                        .child(self.render_editor_scrollbar()),
+                                                )
+                                        })
+                                        // Draggable Resizable Divider: 5px hit zone with 1px hairline
+                                        .child(
+                                            div()
+                                                .w(ui_rem(5.))
+                                                .h_full()
+                                                .flex()
+                                                .justify_center()
+                                                .items_center()
+                                                .cursor_col_resize()
+                                                .bg(theme.reading_surface())
+                                                .hover(|s| s.bg(theme.accent))
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                                                        if event.click_count == 2 {
+                                                            this.split_ratio = 0.5;
+                                                            cx.notify();
+                                                        } else {
+                                                            this.is_resizing_split = true;
+                                                        }
+                                                    }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w(ui_rem(1.))
+                                                        .h_full()
+                                                        .bg(theme.border),
+                                                ),
+                                        )
+                                        // Right Preview Pane
+                                        .child(
+                                            div()
+                                                .w(relative(1.0 - self.split_ratio))
+                                                .min_w(ui_rem(0.))
+                                                .min_h(ui_rem(0.))
+                                                .h_full()
+                                                .flex()
+                                                .flex_col()
+                                                .overflow_hidden()
+                                                .child({
+                                                    let view_bounds = cx.entity().clone();
+                                                    div().size_full().flex().child(div()
+                                                        .flex_1().h_full().relative()
+                                                        .min_w(ui_rem(0.))
+                                                        .child(
+                                                            canvas(
+                                                                move |bounds, _window, cx| {
+                                                                    view_bounds.update(cx, |this, _cx| {
+                                                                        this.preview_content_bounds = Some(bounds);
+                                                                    });
+                                                                },
+                                                                |_bounds, _, _window, _cx| {},
+                                                            )
+                                                            .absolute()
+                                                            .size_full(),
+                                                        )
+                                                        .child(crate::views::preview::render_preview_pane_with_callbacks(
+                                                            self.state.doc().parsed.clone(),
+                                                            theme,
+                                                            strings,
+                                                            effective_column_width,
+                                                            reading_mode,
+                                                            self.state.preferences.show_line_numbers,
+                                                            ui_scale,
+                                                            self.state.preferences.font_size,
+                                                            &self.preview_list,
+                                                            visible_range.clone(),
+                                                            copied_code_hash,
+                                                            preview_callbacks,
+                                                            self.preview_selection,
+                                                            self.is_preview_selecting,
+                                                            window.is_window_active() && self.preview_focused && !self.search_focused,
+                                                            self.rendered_regions.clone(),
+                                                            self.syntax_cache.clone(),
+                                                            &preview_failures,
+                                                            self.local_images.clone(),
+                                                            reduce_motion,
+                                                            block_editor.clone(),
+                                                            block_motions.clone(),
+                                                        ))
+                                                        .when(show_column_handles, |el| {
+                                                el.child(self.render_column_resize_handles(cx))
+                                            })
+                                                        .child(self.render_preview_scrollbar()))
+                                                }),
+                                        )
+                                        .into_any_element(),
+                                }
+                            })
+                    })
+            .into_any_element();
+        let pinned_diagram = self.lightbox.svg_path.clone();
+        let release_hidden = std::mem::take(&mut self.release_hidden_diagrams)
+            || self.state.view_mode == ViewMode::Source;
+        window.on_next_frame(move |window, cx| {
+            let evicted = crate::views::preview::finish_diagram_frame(pinned_diagram.as_deref());
+            let released = release_hidden && crate::views::preview::release_hidden_diagram_images(
+                pinned_diagram.as_deref(), window, cx,
+            );
+            if evicted || released {
+                window.refresh();
+            }
+        });
+        if crate::views::preview::diagram_cache_has_pending_release() {
+            // The current frame may have evicted diagrams while building the
+            // preview. Re-render once so their textures can be released before
+            // the next interaction.
+            window.request_animation_frame();
+        }
+        canvas_el
+    }
+}
+
+impl Render for WorkspaceView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_find();
+        if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
+            self.state.view_mode = ViewMode::Source;
+        }
+        if self.syntax_warm_pending {
+            self.syntax_warm_pending = false;
+            self.start_warm_coordination_task(cx);
+        }
+        if !self.preview_scroll_activation_observed {
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.cancel_source_composition();
+                    this.end_source_drag();
+                    this.end_preview_scroll_drag();
+                    this.cancel_synced_scroll();
+                    this.editor_scrollbar_dragging.set(false);
+                }
+                this.state.theme.native_selection = None;
+                cx.notify();
+            })
+            .detach();
+            self.preview_scroll_activation_observed = true;
+        }
+        // Preview blocks request their images during prepaint (`MeasuredBlocks`),
+        // after this render returns. Finish a pending decode while `wanted` still
+        // holds the previous frame's requests; after `begin_frame` clears it the
+        // decode would be discarded as hidden and restarted forever.
+        let is_sys_dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        self.state.update_appearance(is_sys_dark);
+        self.state.theme.refresh_native_selection(window.is_window_active());
+        let ui_scale = self.state.preferences.ui_scale();
+        crate::theme::sync_component_theme(&self.state.theme, ui_scale, window, cx);
+        cx.set_reduce_motion(self.state.preferences.reduce_motion);
+        let locale = self.state.preferences.locale.resolve();
+        if let Some((_, tag, _)) = zmark_core::i18n::SupportedLocale::all().iter().find(|(candidate, _, _)| *candidate == locale) {
+            let tag = if *tag == "pt" { "pt-BR" } else { *tag };
+            if &*gpui_component::locale() != tag { gpui_component::set_locale(tag); }
+        }
+        self.ensure_inputs(window, cx);
+        self.workspace_width = f32::from(window.viewport_size().width);
+        self.window_handle = Some(window.window_handle());
+        if !self.sidebar_selection.lock().unwrap().initialized {
+            if let Some(key) = self.state.active.clone() {
+                let mut selection = self.sidebar_selection.lock().unwrap();
+                selection.initialized = true;
+                selection.focus = Some(key.clone());
+                selection.selected.insert(key);
+            }
+        }
+        let window_active = window.is_window_active();
+        let sync_key = (
+            is_sys_dark,
+            window_active,
+            ui_scale,
+            self.state.preferences.reduce_motion,
+        );
+        if self.last_window_sync.is_some_and(|prev| prev != sync_key) {
+            let sidebar = self.sidebar_view.clone();
+            let canvas = self.canvas_view.clone();
+            cx.defer(move |cx| {
+                sidebar.update(cx, |_, cx| cx.notify());
+                canvas.update(cx, |_, cx| cx.notify());
+            });
+        }
+        self.last_window_sync = Some(sync_key);
+        let theme = &self.state.theme;
         let show_drawer = self.state.drawer_open || self.drawer_closing;
         let drawer_w = self.drawer_width(window);
         let is_drawer_closing = self.drawer_closing;
@@ -4944,7 +6121,9 @@ impl Render for WorkspaceView {
                     cx.notify();
                 }
                 if this.is_resizing_column {
-                    if !this.state.preferences.preview_width_resizable {
+                    if this.state.preferences.preview_full_width
+                        || !this.state.preferences.preview_width_resizable
+                    {
                         this.is_resizing_column = false;
                     } else if event.pressed_button == Some(MouseButton::Left) {
                         if let Some(bounds) = this.preview_content_bounds {
@@ -5027,6 +6206,11 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, _: &TogglePreviewMode, _window, cx| {
                 if !this.workspace_shortcut_blocked() {
                     this.set_view_mode(ViewMode::Preview, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TogglePreviewInlineEdit, _window, cx| {
+                if !this.workspace_shortcut_blocked() {
+                    this.toggle_preview_inline_edit(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleDrawer, _window, cx| {
@@ -5165,8 +6349,20 @@ impl Render for WorkspaceView {
             .on_action(cx.listener(|this, _: &crate::actions::SourceDelete, window, cx| this.source_command(SourceCommand::Delete, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceBold, window, cx| this.source_command(SourceCommand::Bold, window, cx)))
             .on_action(cx.listener(|this, _: &crate::actions::SourceNumberedList, window, cx| this.source_command(SourceCommand::NumberedList, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| this.source_command(SourceCommand::Indent, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| this.source_command(SourceCommand::Outdent, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| {
+                if !this.source_accepts_input(window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                this.source_command(SourceCommand::Indent, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| {
+                if !this.source_accepts_input(window, cx) {
+                    cx.propagate();
+                    return;
+                }
+                this.source_command(SourceCommand::Outdent, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::actions::MenuCopy, window, cx| {
                 let preview = this.state.view_mode == ViewMode::Preview
                     || (this.state.view_mode == ViewMode::Split && this.preview_focused);
@@ -5206,8 +6402,8 @@ impl Render for WorkspaceView {
                 if this.sidebar_busy { cx.stop_propagation(); return; }
                 if this.lightbox.is_open {
                     if event.keystroke.key == "escape" {
-                        this.close_lightbox(window, cx);
-                        cx.notify();
+                        this.dismiss_lightbox(window, cx);
+                        this.notify_lightbox(cx);
                     }
                     // Skip hidden-source editing without swallowing native window shortcuts.
                     return;
@@ -5315,7 +6511,6 @@ impl Render for WorkspaceView {
             .text_color(theme.text_primary)
             // 1. Left Drawer (Files & TOC) with Bidirectional 180ms Animation
             .when(show_drawer, |body| {
-                let on_select_heading_drawer = on_select_heading.clone();
                 body.child(
                     div()
                         .id(if is_drawer_closing { "animated_drawer_closing" } else { "animated_drawer_opening" })
@@ -5329,155 +6524,7 @@ impl Render for WorkspaceView {
                                 .border_color(theme.border)
                                 .bg(theme.bg)
                                 .overflow_hidden()
-                                .child({
-                                    let view_search = cx.entity().clone();
-                                    let si_clear = self.search_input.clone();
-                                    let on_clear_search = {
-                                        let view = view_search.clone();
-                                        Arc::new(move |window: &mut Window, cx: &mut App| {
-                                            if let Some(ref input) = si_clear {
-                                                input.update(cx, |inp, cx| {
-                                                    inp.set_value("", window, cx);
-                                                });
-                                            }
-                                            view.update(cx, |this, cx| {
-                                                this.state.clear_search();
-                                                cx.notify();
-                                            });
-                                        })
-                                    };
-                                    let si_focus = self.search_input.clone();
-                                    let on_focus_search = {
-                                        let view = view_search;
-                                        Arc::new(move |window: &mut Window, cx: &mut App| {
-                                            if let Some(ref input) = si_focus {
-                                                let handle = input.read(cx).focus_handle(cx);
-                                                window.focus(&handle, cx);
-                                            }
-                                            view.update(cx, |this, cx| {
-                                                this.search_focused = true;
-                                                cx.notify();
-                                            });
-                                        })
-                                    };
-                                    let row_view = cx.entity().clone();
-                                    let on_row = Arc::new(move |key: &crate::state::DocKey, event: &MouseDownEvent, name: bool, window: &mut Window, cx: &mut App| {
-                                        row_view.update(cx, |this,cx| this.sidebar_row_click(key,event,name,window,cx));
-                                    });
-                                    let trash_view = cx.entity().clone();
-                                    let on_trash_directory = Arc::new(move |path: &PathBuf, window: &mut Window, cx: &mut App| {
-                                        trash_view.update(cx, |this,cx| this.trash_sidebar_paths(vec![path.clone()],window,cx));
-                                    });
-                                    let remove_view = cx.entity().clone();
-                                    let on_remove_path = Arc::new(move |path: &PathBuf, _: &mut Window, cx: &mut App| {
-                                        remove_view.update(cx, |this,cx| this.persist_sidebar_hidden(vec![path.clone()],true,cx));
-                                    });
-                                    let pin_view = cx.entity().clone();
-                                    let on_toggle_pin = Arc::new(move |path: &PathBuf, _: &mut Window, cx: &mut App| {
-                                        pin_view.update(cx, |this, cx| { this.state.toggle_sidebar_pin(path); cx.notify(); });
-                                    });
-                                    let new_file_view = cx.entity().clone();
-                                    let on_new_file = Arc::new(move |dir: &PathBuf, window: &mut Window, cx: &mut App| {
-                                        new_file_view.update(cx, |this, cx| {
-                                            match this.state.create_file_in_dir(dir) {
-                                                Ok(_) => this.on_document_swapped(Some(window), cx),
-                                                Err(e) => this.state.set_error(format!("Failed to create file: {}", e)),
-                                            }
-                                            cx.notify();
-                                        });
-                                    });
-                                    let new_folder_view = cx.entity().clone();
-                                    let on_new_folder = Arc::new(move |dir: &PathBuf, window: &mut Window, cx: &mut App| {
-                                        new_folder_view.update(cx, |this, cx| {
-                                            let name = this.state.strings.untitled_folder;
-                                            match this.state.create_folder_in_dir(dir, name) {
-                                                Ok(path) => {
-                                                    this.selected_directory = Some(path.clone());
-                                                    this.begin_rename_target(crate::state::DocKey::Path(path), true, window, cx);
-                                                }
-                                                Err(e) => this.state.set_error(format!("Failed to create folder: {}", e)),
-                                            }
-                                            cx.notify();
-                                        });
-                                    });
-                                    let undo_view = cx.entity().clone();
-                                    let on_undo = Arc::new(move |_: &mut Window, cx: &mut App| {
-                                        undo_view.update(cx, |this,cx| {
-                                            if let Some(paths) = this.sidebar_undo.clone() { this.persist_sidebar_hidden(paths,false,cx); }
-                                        });
-                                    });
-                                    let os = cx.platform_info().os;
-                                    let search_params = crate::views::drawer::DrawerSearchParams {
-                                        search_query: self.state.search_query.clone(),
-                                        has_search_matches: self.state.has_search_matches(),
-                                        search_in_progress: self.state.search_in_progress,
-                                        search_truncated: self.state.search_truncated,
-                                        on_clear_search: Some(on_clear_search),
-                                        on_focus_search: Some(on_focus_search),
-                                        search_input: self.search_input.clone(),
-                                        focused: self.search_focused,
-                                        selected_directory: self.selected_directory.clone(),
-                                        selection: self.sidebar_selection.clone(),
-                                        hidden_paths: self.state.preferences.sidebar_hidden_paths.clone(),
-                                        pinned_paths: self.state.preferences.sidebar_pinned_paths.clone(),
-                                        on_toggle_pin: Some(on_toggle_pin),
-                                        on_new_file: Some(on_new_file),
-                                        on_new_folder: Some(on_new_folder),
-                                        reduce_motion,
-                                        on_row: Some(on_row),
-                                        on_trash_directory: Some(on_trash_directory),
-                                        undo_available: self.sidebar_undo.as_ref().is_some_and(|paths| !paths.is_empty()),
-                                        on_undo: Some(on_undo),
-                                        on_remove_path: Some(on_remove_path),
-                                        folder_values: folder_values.clone(),
-                                        rename_target: if self.is_renaming && self.rename_in_sidebar { self.rename_target.clone() } else { None },
-                                        rename_input: self.rename_input.clone().filter(|_| self.is_renaming && self.rename_in_sidebar),
-                                        on_select_directory: Some(on_select_directory),
-                                        on_cancel_rename: Some(on_cancel_rename),
-                                        collapse_shortcut_hint: crate::actions::shortcut_display_for_action(
-                                            &self.state.preferences,
-                                            zmark_core::config::ShortcutActionId::ToggleDrawer,
-                                            os,
-                                        ),
-                                        switch_tab_shortcut_hint: crate::actions::shortcut_display_for_action(
-                                            &self.state.preferences,
-                                            zmark_core::config::ShortcutActionId::ToggleSidebarTab,
-                                            os,
-                                        ),
-                                        new_draft_shortcut_hint: crate::actions::shortcut_display_for_action(
-                                            &self.state.preferences,
-                                            zmark_core::config::ShortcutActionId::NewDraft,
-                                            os,
-                                        ),
-                                    };
-                                    crate::views::drawer::render_drawer_with_search(
-                                        is_fullscreen,
-                                        self.state.drawer_tab,
-                                        &self.state.workspace_roots,
-                                        &loose_docs,
-                                        &self.state.open_docs,
-                                        self.state.active.as_ref(),
-                                        &self.state.doc().parsed.headings(),
-                                        theme,
-                                        strings,
-                                        &self.drawer_scroll_handle,
-                                        &search_params,
-                                        on_select_tab,
-                                        on_toggle_root,
-                                        on_remove_root,
-                                        on_refresh_root,
-                                        on_toggle_folder,
-                                        on_select_file,
-                                        on_rename_file,
-                                        on_select_doc,
-                                        on_close_doc,
-                                        on_new_draft,
-                                        on_select_heading_drawer,
-                                        on_open_folder,
-                                        on_toggle_drawer,
-                                        on_new_file_in_dir,
-                                    )
-                                }),
+                                .child(self.sidebar_view.clone().cached(StyleRefinement::default().size_full())),
                         )
                         .with_animation(
                             if is_drawer_closing { "drawer_slide_out" } else { "drawer_slide_in" },
@@ -5489,755 +6536,16 @@ impl Render for WorkspaceView {
                         ),
                 )
             })
-            // 2. Center Content Canvas (Seamless edge-to-edge surface with integrated 38px header)
+            // 2. Center Content Canvas (Cached independent entity so sidebar animations skip canvas redraws)
             .child(
                 div()
                     .flex_1()
                     .min_w(ui_rem(0.))
                     .min_h(ui_rem(0.))
                     .h_full()
-                    .bg(theme.reading_surface())
-                    .flex()
-                    .flex_col()
                     .overflow_hidden()
-                    .child(self.render_canvas_header(
-                        window,
-                        theme,
-                        is_fullscreen,
-                        is_dirty,
-                        dirty_generation,
-                        reduce_motion,
-                        cx,
-                    ))
-                    .when(self.find.open, |el| el.child(self.render_find(window, cx)))
-                    // Error Feedback Banner
-                    .when_some(self.error_banner.clone(), |el, err_msg| {
-                        el.child(
-                            div()
-                                .id("workspace_error_banner")
-                                .h(ui_rem(36.))
-                                .px_4()
-                                .bg(rgba(0xef44441a))
-                                .border_b_1()
-                                .border_color(rgba(0xef444433))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            svg()
-                                                .path("icons/info.svg")
-                                                .size(ui_rem(14.))
-                                                .text_color(rgb(0xef4444)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(0xef4444))
-                                                .child(err_msg),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn_close_error_banner")
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(rgb(0xef4444))
-                                        .hover(|s| s.bg(rgba(0xef444422)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _window, cx| {
-                                                this.error_banner = None;
-                                                this.state.clear_error();
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child("×"),
-                                ),
-                        )
-                    })
-                    // HTML export success notice (auto-dismisses after 3s)
-                    .when_some(self.export_notice.clone(), |el, (name, path)| {
-                        let reveal_path = path.clone();
-                        let close_view = export_view.clone();
-                        el.child(crate::views::motion::animated(
-                            div()
-                                .id("export_success_banner")
-                                .h(ui_rem(32.))
-                                .px_4()
-                                .bg(rgba(0x22c55e1a))
-                                .border_b_1()
-                                .border_color(rgba(0x22c55e33))
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            svg()
-                                                .path("icons/check.svg")
-                                                .size(ui_rem(14.))
-                                                .text_color(rgb(0x22c55e)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(0x16a34a))
-                                                .child(format!("{} {}", strings.export_done, name)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .id("btn_reveal_export")
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(rgb(0x16a34a))
-                                                .hover(|s| s.bg(rgba(0x22c55e22)))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    move |_, _, cx| {
-                                                        crate::platform::reveal_in_folder(&reveal_path, cx);
-                                                    },
-                                                )
-                                                .child(strings.reveal_in_folder),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("btn_close_export_banner")
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .cursor_pointer()
-                                                .text_xs()
-                                                .text_color(rgb(0x16a34a))
-                                                .hover(|s| s.bg(rgba(0x22c55e22)))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    move |_, _, cx| {
-                                                        let _ = close_view.update(cx, |this, cx| {
-                                                            this.begin_export_notice_exit(cx);
-                                                        });
-                                                    },
-                                                )
-                                                .child("×"),
-                                        ),
-                                ),
-                            reduce_motion,
-                            format!("export_banner_{export_notice_generation}_{export_notice_closing}"),
-                            160,
-                            move |el, delta| {
-                                let value = if export_notice_closing { 1.0 - delta } else { delta };
-                                el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
-                            },
-                        ))
-                    })
-                    // Conflict Warning Banner
-                    .when(has_conflict, |el| {
-                        el.child(
-                            div()
-                                .h(ui_rem(36.))
-                                .px_4()
-                                .bg(theme.conflict_bg)
-                                .border_b_1()
-                                .border_color(theme.conflict_border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xfef08a))
-                                        .child(strings.conflict_warning),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .bg(theme.surface)
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, _window, cx| {
-                                                        this.state.doc_mut().resolve_conflict_keep_local();
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child(strings.keep_local),
-                                        )
-                                        .child(
-                                            div()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .bg(theme.surface)
-                                                .text_xs()
-                                                .cursor_pointer()
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, _, window, cx| {
-                                                        match this.state.reload_active_document() {
-                                                            Ok(()) => this.on_document_swapped(Some(window), cx),
-                                                            Err(error) => this.error_banner = Some(format!("重载失败：{error}")),
-                                                        }
-                                                        cx.notify();
-                                                    }),
-                                                )
-                                                .child(strings.reload_disk),
-                                        ),
-                                ),
-                        )
-                    })
-                    // Large Document Parse Pause Banner
-                    .when(parse_paused, |el| {
-                        el.child(
-                            div()
-                                .h(ui_rem(36.))
-                                .px_4()
-                                .bg(theme.surface)
-                                .border_b_1()
-                                .border_color(theme.border)
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.text_muted)
-                                        .child(strings.parse_paused),
-                                )
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .bg(theme.bg)
-                                        .border_1()
-                                        .border_color(theme.border)
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .hover(|s| s.text_color(theme.accent))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _window, cx| {
-                                                this.reset_syntax_attempts_and_refresh(cx);
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(strings.refresh_preview),
-                                ),
-                        )
-                    })
-                            .child({
-                                let copied_code_hash = self.copied_code_hash;
-                                let on_copy = {
-                                    let view_entity = cx.entity().clone();
-                                    Arc::new(move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
-                                        app.write_to_clipboard(ClipboardItem::new_string(code_text));
-                                        let view_entity = view_entity.clone();
-                                        view_entity.update(app, |view, cx| {
-                                            view.copied_code_hash = Some((hash, std::time::Instant::now()));
-                                            cx.notify();
-                                            cx.spawn(async move |this, app| {
-                                                app.background_executor().timer(std::time::Duration::from_millis(1200)).await;
-                                                let _ = this.update(app, |view, cx| {
-                                                    if let Some((curr_h, _)) = view.copied_code_hash {
-                                                        if curr_h == hash {
-                                                            view.copied_code_hash = None;
-                                                            cx.notify();
-                                                        }
-                                                    }
-                                                });
-                                            }).detach();
-                                        });
-                                    })
-                                };
-
-                                let view_for_sel = cx.entity().clone();
-                                let on_selection_change: crate::views::preview::OnPreviewSelectionCallback = Arc::new(move |sel, is_selecting, window, app| {
-                                    let view = view_for_sel.clone();
-                                    view.update(app, |this, cx| {
-                                        if this.lightbox.is_open { return; }
-                                        let mut sel = sel;
-                                        // A press outside the open block closes it; the hit was
-                                        // made on the parse before the edit, so shift it.
-                                        if is_selecting && this.block_edit.is_some() {
-                                            if let Some(shift) = this.exit_block_edit(cx) {
-                                                sel = sel.map(|s| crate::views::preview::PreviewSelection::new(
-                                                    crate::views::preview::PreviewCharPosition::new(shift.apply(s.anchor.block_ix), s.anchor.char_offset),
-                                                    crate::views::preview::PreviewCharPosition::new(shift.apply(s.head.block_ix), s.head.char_offset),
-                                                ));
-                                            }
-                                        }
-                                        if is_selecting || sel.is_none() {
-                                            this.preview_selection = sel;
-                                        }
-                                        this.is_preview_selecting = is_selecting;
-                                        if is_selecting {
-                                            this.preview_focused = true;
-                                            this.preview_autoscroll_accum = 0.0;
-                                            window.focus(&this.focus_handle, cx);
-                                            this.preview_mouse_window_pos = Some(window.mouse_position());
-                                            this.trigger_preview_autoscroll_if_needed(cx);
-                                        } else {
-                                            this.end_preview_selection();
-                                        }
-                                        cx.notify();
-                                    });
-                                });
-
-                                let view_for_scroll = cx.entity().clone();
-                                let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback = Arc::new(move |velocity, window, app| {
-                                    let view = view_for_scroll.clone();
-                                    view.update(app, |this, cx| {
-                                        this.preview_mouse_window_pos = Some(window.mouse_position());
-                                        if let (Some(mouse_pos), Some(bounds)) = (this.preview_mouse_window_pos, this.preview_content_bounds) {
-                                            this.step_preview_autoscroll(velocity, mouse_pos, bounds, window.text_system(), cx);
-                                        }
-                                        this.trigger_preview_autoscroll_if_needed(cx);
-                                    });
-                                });
-
-                                let recovery_view = cx.entity().clone();
-                                let recovery_doc = self.state.active.clone();
-                                let recovery_revision = self.state.editor.revision;
-                                let on_image_recovery: crate::views::preview::OnImageRecoveryCallback = Arc::new(move |range, url, candidate, _window, app| {
-                                    let doc = recovery_doc.clone();
-                                    let view = recovery_view.clone();
-                                    view.update(app, |this, cx| {
-                                        if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                            this.error_banner = Some("文档已变化，请刷新预览后重试图片修复".into());
-                                            cx.notify();
-                                            return;
-                                        }
-                                        let document = this.state.doc().path.clone();
-                                        cx.spawn(async move |view, app| {
-                                            let check_url = url.clone();
-                                            let check_candidate = candidate.clone();
-                                            let valid = app.background_executor().spawn(async move {
-                                                crate::local_images::validate_image_recovery(&check_url, document.as_deref(), &check_candidate)
-                                            }).await;
-                                            let _ = view.update(app, |this, cx| {
-                                                if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                                    this.error_banner = Some("图片候选或文档已变化，请刷新预览后重试".into());
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                                let source = this.state.editor.to_text();
-                                                let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
-                                                    this.error_banner = Some("无法安全定位这处图片路径，请手动修复".into());
-                                                    cx.notify();
-                                                    return;
-                                                };
-                                                let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
-                                                    this.error_banner = Some("图片路径无法安全转换，请手动修复".into());
-                                                    cx.notify();
-                                                    return;
-                                                };
-                                                let expected = &source[target.clone()];
-                                                if !this.state.editor.replace_source_range(target, expected, &replacement) {
-                                                    this.error_banner = Some("图片路径无法撤销地修改（文档可能超过 8 MiB），请手动修复".into());
-                                                    cx.notify();
-                                                    return;
-                                                }
-                                                this.preview_selection = None;
-                                                this.is_preview_selecting = false;
-                                                this.preview_autoscroll_task = None;
-                                                this.preview_mouse_window_pos = None;
-                                                this.error_banner = None;
-                                                this.state.sync_from_editor();
-                                                this.schedule_parse(cx);
-                                                this.trigger_auto_save(cx);
-                                                cx.notify();
-                                            });
-                                        }).detach();
-                                    });
-                                });
-
-                                let task_view = cx.entity().clone();
-                                let task_doc = self.state.active.clone();
-                                let on_toggle_task: crate::views::preview::OnToggleTaskCallback = Arc::new(move |marker, checked, _window, app| {
-                                    task_view.update(app, |this, cx| {
-                                        // The AST ranges are only valid for the document they came from.
-                                        if this.state.active == task_doc { this.toggle_task(marker, checked, cx); }
-                                    });
-                                });
-
-                                let wheel_view = cx.entity().clone();
-                                let on_wheel: crate::views::preview::OnPreviewWheelCallback =
-                                    Arc::new(move |event, window, app| {
-                                        wheel_view.update(app, |this, cx| {
-                                            this.handle_preview_scroll_wheel(event, window, cx);
-                                        });
-                                    });
-
-                                let press_view = cx.entity().clone();
-                                let on_block_press: crate::views::preview::OnBlockPressCallback =
-                                    Arc::new(move |ix, offset, clicks, position, window, app| {
-                                        press_view.update(app, |this, cx| {
-                                            this.preview_block_press(ix, offset, clicks, position, window, cx);
-                                        });
-                                    });
-
-                                let right_view = cx.entity().clone();
-                                let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
-                                    Arc::new(move |block_ix, offset, position, hit_url, window, app| {
-                                        right_view.update(app, |this, cx| {
-                                            this.preview_right_click(
-                                                block_ix,
-                                                offset,
-                                                position,
-                                                hit_url,
-                                                window,
-                                                cx,
-                                            );
-                                        });
-                                    });
-
-                                let link_view = cx.entity().clone();
-                                let on_open_link: crate::views::preview::OnOpenLinkCallback =
-                                    Arc::new(move |url, window, app| {
-                                        link_view.update(app, |this, cx| {
-                                            this.open_preview_link(&url, window, cx);
-                                        });
-                                    });
-
-                                let preview_callbacks = crate::views::preview::PreviewCallbacks {
-                                    on_copy: Some(on_copy.clone()),
-                                    on_open_lightbox: Some(on_open_lightbox.clone()),
-                                    on_selection_change: Some(on_selection_change),
-                                    on_autoscroll: Some(on_autoscroll),
-                                    on_image_recovery: Some(on_image_recovery),
-                                    on_toggle_task: Some(on_toggle_task),
-                                    on_select_heading: Some(on_select_heading.clone()),
-                                    on_wheel: Some(on_wheel),
-                                    on_block_press: Some(on_block_press),
-                                    on_right_click: Some(on_right_click),
-                                    on_open_link: Some(on_open_link),
-                                };
-
-                                div()
-                                    .flex_1()
-                                    .min_w(ui_rem(0.))
-                                    .min_h(ui_rem(0.))
-                                    .size_full()
-                                    .overflow_hidden()
-                                    .child(if self.state.active.is_none() {
-                                        div()
-                                            .size_full()
-                                            .flex()
-                                            .flex_col()
-                                            .items_center()
-                                            .justify_center()
-                                            .gap_3()
-                                            .text_color(theme.text_muted)
-                                            .child(
-                                                svg()
-                                                    .path("icons/files.svg")
-                                                    .size(ui_rem(40.))
-                                                    .text_color(theme.text_muted),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(ui_rem(14.))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.text_primary)
-                                                    .child(strings.no_document_open),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(ui_rem(12.))
-                                                    .child(strings.no_document_open_desc),
-                                            )
-                                            .into_any_element()
-                                    } else {
-                                        let text_start = self.editor_text_start_offset(window);
-                                        let gutter_width = text_start - crate::views::editor::editor_text_start_offset(0.) * ui_scale;
-                                        match view_mode {
-                                            ViewMode::Source => {
-                                                let view_bounds = cx.entity().clone();
-                                                div()
-                                                    .size_full()
-                                                    .flex()
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .h_full()
-                                                            .relative()
-                                                            .min_w(ui_rem(0.))
-                                                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                                                                window.focus(&this.focus_handle, cx);
-                                                                this.search_focused = false;
-                                                                cx.notify();
-                                                            }))
-                                                            .child(
-                                                                canvas(
-                                                                    move |bounds, _window, cx| {
-                                                                        view_bounds.update(cx, |this, _cx| {
-                                                                            this.editor_content_bounds = Some(bounds);
-                                                                            this.preview_content_bounds = None;
-                                                                        });
-                                                                    },
-                                                                    |_bounds, _, _window, _cx| {},
-                                                                )
-                                                                .absolute()
-                                                                .size_full(),
-                                                            )
-                                                            .child(render_editor_pane(
-                                                                self.source_display_lines(),
-                                                                self.state.editor.char_count,
-                                                                visual_lines.clone(),
-                                                                self.document_layout_cache.line_offsets.clone(),
-                                                                self.syntax_cache.clone(),
-                                                                self.source_code_blocks.clone(),
-                                                                !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
-                                                                self.source_display_cursor(),
-                                                                theme,
-                                                                strings,
-                                                                self.editor_font_size(),
-                                                                self.state.preferences.line_height,
-                                                                self.state.preferences.show_line_numbers,
-                                                                &self.editor_scroll_handle,
-                                                                gutter_width,
-                                                                on_click_line.clone(),
-                                                                cx.entity().clone(),
-                                                                Arc::new(self.source_display_selection_ranges()),
-                                                                self.source_marked_range(),
-                                                                &editor_failures,
-                                                            ))
-                                                            .child(self.render_editor_scrollbar()),
-                                                    )
-                                                    .into_any_element()
-                                            }
-                                            ViewMode::Preview => {
-                                                let view_bounds = cx.entity().clone();
-                                                div().size_full().flex()
-                                                    .child(div()
-                                                    .flex_1().h_full().relative()
-                                                    .min_w(ui_rem(0.))
-                                                    .child(
-                                                        canvas(
-                                                            move |bounds, _window, cx| {
-                                                                view_bounds.update(cx, |this, _cx| {
-                                                                    this.preview_content_bounds = Some(bounds);
-                                                                    this.editor_content_bounds = None;
-                                                                });
-                                                            },
-                                                            |_bounds, _, _window, _cx| {},
-                                                        )
-                                                        .absolute()
-                                                        .size_full(),
-                                                    )
-                                                    .child(crate::views::preview::render_preview_pane_with_callbacks(
-                                                        self.state.doc().parsed.clone(),
-                                                        theme,
-                                                        strings,
-                                                        self.state.preferences.max_column_width,
-                                                        ui_scale,
-                                                        self.state.preferences.font_size,
-                                                        &self.preview_list,
-                                                        visible_range.clone(),
-                                                        copied_code_hash,
-                                                        preview_callbacks.clone(),
-                                                        self.preview_selection,
-                                                        self.is_preview_selecting,
-                                                        self.rendered_regions.clone(),
-                                                        self.syntax_cache.clone(),
-                                                        &preview_failures,
-                                                        self.local_images.clone(),
-                                                        reduce_motion,
-                                                        block_editor.clone(),
-                                                        block_motions.clone(),
-                                                    ))
-                                                    .when(self.state.preferences.preview_width_resizable, |el| {
-                                                        el.child(self.render_column_resize_handles(cx))
-                                                    })
-                                                    .child(self.render_preview_scrollbar()))
-                                                    .into_any_element()
-                                            }
-                                            ViewMode::Split => div()
-                                                .size_full()
-                                                .flex()
-                                                .overflow_hidden()
-                                                // Left Editor Pane
-                                                .child({
-                                                    let view_bounds = cx.entity().clone();
-                                                    div()
-                                                        .w(relative(self.split_ratio))
-                                                        .min_w(ui_rem(0.))
-                                                        .min_h(ui_rem(0.))
-                                                        .h_full()
-                                                        .flex()
-                                                        .overflow_hidden()
-                                                        .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                                                            this.handle_editor_scroll_wheel(event, window, cx);
-                                                        }))
-                                                        .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w(ui_rem(0.))
-                                                                .min_h(ui_rem(0.))
-                                                                .h_full()
-                                                                .flex()
-                                                                .flex_col()
-                                                                .relative()
-                                                                .overflow_hidden()
-                                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                                                                    window.focus(&this.focus_handle, cx);
-                                                                    this.search_focused = false;
-                                                                    cx.notify();
-                                                                }))
-                                                                .child(
-                                                                    canvas(
-                                                                        move |bounds, _window, cx| {
-                                                                            view_bounds.update(cx, |this, _cx| {
-                                                                                this.editor_content_bounds = Some(bounds);
-                                                                            });
-                                                                        },
-                                                                        |_bounds, _, _window, _cx| {},
-                                                                    )
-                                                                    .absolute()
-                                                                    .size_full(),
-                                                                )
-                                                                .child(render_editor_pane(
-                                                                    self.source_display_lines(),
-                                                                    self.state.editor.char_count,
-                                                                    visual_lines.clone(),
-                                                                    self.document_layout_cache.line_offsets.clone(),
-                                                                    self.syntax_cache.clone(),
-                                                                    self.source_code_blocks.clone(),
-                                                                    !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
-                                                                    self.source_display_cursor(),
-                                                                    theme,
-                                                                    strings,
-                                                                    self.editor_font_size(),
-                                                                    self.state.preferences.line_height,
-                                                                    self.state.preferences.show_line_numbers,
-                                                                    &self.editor_scroll_handle,
-                                                                    gutter_width,
-                                                                    on_click_line,
-                                                                    cx.entity().clone(),
-                                                                    Arc::new(self.source_display_selection_ranges()),
-                                                                    self.source_marked_range(),
-                                                                    &editor_failures,
-                                                                ))
-                                                                .child(self.render_editor_scrollbar()),
-                                                        )
-                                                })
-                                                // Draggable Resizable Divider: 5px hit zone with 1px hairline
-                                                .child(
-                                                    div()
-                                                        .w(ui_rem(5.))
-                                                        .h_full()
-                                                        .flex()
-                                                        .justify_center()
-                                                        .items_center()
-                                                        .cursor_col_resize()
-                                                        .bg(theme.reading_surface())
-                                                        .hover(|s| s.bg(theme.accent))
-                                                        .on_mouse_down(
-                                                            MouseButton::Left,
-                                                            cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                                                if event.click_count == 2 {
-                                                                    this.split_ratio = 0.5;
-                                                                    cx.notify();
-                                                                } else {
-                                                                    this.is_resizing_split = true;
-                                                                }
-                                                            }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .w(ui_rem(1.))
-                                                                .h_full()
-                                                                .bg(theme.border),
-                                                        ),
-                                                )
-                                                // Right Preview Pane
-                                                .child(
-                                                    div()
-                                                        .w(relative(1.0 - self.split_ratio))
-                                                        .min_w(ui_rem(0.))
-                                                        .min_h(ui_rem(0.))
-                                                        .h_full()
-                                                        .flex()
-                                                        .flex_col()
-                                                        .overflow_hidden()
-                                                        .child({
-                                                            let view_bounds = cx.entity().clone();
-                                                            div().size_full().flex().child(div()
-                                                                .flex_1().h_full().relative()
-                                                                .min_w(ui_rem(0.))
-                                                                .child(
-                                                                    canvas(
-                                                                        move |bounds, _window, cx| {
-                                                                            view_bounds.update(cx, |this, _cx| {
-                                                                                this.preview_content_bounds = Some(bounds);
-                                                                            });
-                                                                        },
-                                                                        |_bounds, _, _window, _cx| {},
-                                                                    )
-                                                                    .absolute()
-                                                                    .size_full(),
-                                                                )
-                                                                .child(crate::views::preview::render_preview_pane_with_callbacks(
-                                                                    self.state.doc().parsed.clone(),
-                                                                    theme,
-                                                                    strings,
-                                                                    self.state.preferences.max_column_width,
-                                                                    ui_scale,
-                                                                    self.state.preferences.font_size,
-                                                                    &self.preview_list,
-                                                                    visible_range.clone(),
-                                                                    copied_code_hash,
-                                                                    preview_callbacks,
-                                                                    self.preview_selection,
-                                                                    self.is_preview_selecting,
-                                                                    self.rendered_regions.clone(),
-                                                                    self.syntax_cache.clone(),
-                                                                    &preview_failures,
-                                                                    self.local_images.clone(),
-                                                                    reduce_motion,
-                                                                    block_editor.clone(),
-                                                                    block_motions.clone(),
-                                                                ))
-                                                                .when(self.state.preferences.preview_width_resizable, |el| {
-                                                        el.child(self.render_column_resize_handles(cx))
-                                                    })
-                                                                .child(self.render_preview_scrollbar()))
-                                                        }),
-                                                )
-                                                .into_any_element(),
-                                        }
-                                    })
-                            })
-                    )
+                    .child(self.canvas_view.clone().cached(StyleRefinement::default().size_full())),
+            )
                     // Sidebar resize handle: a 6px hit zone straddling the drawer's right border.
                     .when(self.state.drawer_open && !is_drawer_closing, |root| {
                         root.child(
@@ -6275,14 +6583,10 @@ impl Render for WorkspaceView {
                                 ),
                         )
                     })
-                    .when(self.lightbox.is_open, |root| {
-                        let sharp = self.lightbox_sharp.as_ref().map(|(image, _)| image.clone())
-                            .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
-                        let sharp_region = sharp.as_ref().and(self.lightbox_sharp_crop).map(|crop| crop.region);
-                        let fallback_image = self.lightbox_fallback.clone()
-                            .or_else(|| self.lightbox_local_image.as_ref().and_then(|image| image.render.clone()));
-                        root.child(render_lightbox(&mut self.lightbox, sharp, sharp_region, fallback_image, window.viewport_size(), theme, strings, reduce_motion, cx))
-                    })
+                    .when(
+                        self.lightbox.is_open || self.lightbox_effects.is_some() || self.lightbox_sharp.is_some(),
+                        |root| root.child(div().absolute().inset_0().child(self.lightbox_overlay.clone())),
+                    )
                     .when(self.state.pending_remove_root.is_some(), |root| {
                         root.child(self.render_remove_root_modal(theme, cx))
                     })
@@ -6291,48 +6595,7 @@ impl Render for WorkspaceView {
                     })
                     .children(linux_csd_resize_edges(window));
 
-        let pinned_diagram = self.lightbox.svg_path.clone();
-        let release_hidden = std::mem::take(&mut self.release_hidden_diagrams)
-            || self.state.view_mode == ViewMode::Source;
-        window.on_next_frame(move |window, cx| {
-            let evicted = crate::views::preview::finish_diagram_frame(pinned_diagram.as_deref());
-            let released = release_hidden && crate::views::preview::release_hidden_diagram_images(
-                pinned_diagram.as_deref(), window, cx,
-            );
-            if evicted || released {
-                window.refresh();
-            }
-        });
-        if crate::views::preview::diagram_cache_has_pending_release() {
-            // The current frame may have evicted diagrams while building the
-            // preview. Re-render once so their textures can be released before
-            // the next interaction.
-            window.request_animation_frame();
-        }
         root
-    }
-}
-
-// Floating tooltip micro-capsule with dark frosted styling
-#[derive(Clone)]
-pub(crate) struct TooltipView {
-    pub(crate) text: String,
-}
-
-impl Render for TooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(0x18181bf2))
-            .border_1()
-            .border_color(rgba(0x3f3f4640))
-            .text_size(ui_rem(11.))
-            .text_color(rgb(0xf4f4f5))
-            .font_family(crate::platform::ui_font())
-            .shadow_md()
-            .child(self.text.clone())
     }
 }
 
@@ -6349,11 +6612,12 @@ where
     F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 {
     let text = tooltip_text.into();
+    let tooltip_colors = theme.tooltip_colors();
     let base = div()
         .id(id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| TooltipView { text: t }).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))
@@ -6452,7 +6716,7 @@ pub fn adaptive_header_padding(is_macos: bool, is_fullscreen: bool, drawer_open:
 /// Computes the exact title left padding according to Phase H specification:
 /// - Collapsed drawer: maintains traffic light clearance (76px normal on macOS)
 /// - Source / Split mode: aligns title with the measured editor text start
-/// - Preview mode: aligns title with centered reading column
+/// - Preview mode: aligns title with centered reading column (or full-width 32px margin when off)
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_title_header_padding(
     is_macos: bool,
@@ -6460,7 +6724,7 @@ pub fn calculate_title_header_padding(
     drawer_open: bool,
     view_mode: ViewMode,
     viewport_width: f32,
-    max_column_width: f32,
+    max_column_width: Option<f32>,
     editor_text_start: f32,
     drawer_width: f32,
 ) -> f32 {
@@ -6470,9 +6734,13 @@ pub fn calculate_title_header_padding(
         match view_mode {
             ViewMode::Source | ViewMode::Split => editor_text_start - 8.0,
             ViewMode::Preview => {
-                let available_w = (viewport_width - drawer_width).max(0.0);
-                let col_w = max_column_width;
-                let left_margin = ((available_w - col_w) * 0.5).max(32.0);
+                let left_margin = match max_column_width {
+                    Some(col_w) => {
+                        let available_w = (viewport_width - drawer_width).max(0.0);
+                        ((available_w - col_w) * 0.5).max(32.0)
+                    }
+                    None => 32.0,
+                };
                 (left_margin - 8.0).max(8.0)
             }
         }
@@ -6637,12 +6905,13 @@ where
     F: Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 {
     let text = tooltip_text.into();
+    let tooltip_colors = theme.tooltip_colors();
     let (bg_color, text_color) = mode_tab_colors(active, theme);
     let base = div()
         .id(tab_id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| TooltipView { text: t }).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))

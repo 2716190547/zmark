@@ -39,8 +39,8 @@
 | **Markdown & Code Engine** | GitHub-style adaptive tables, clickable inline `[toc]` outline cards, `<br>` / `<br/>` line breaks, interactive task lists (`- [ ]` / `- [x]`), nested lists, blockquotes, horizontal rules, multi-language fenced code syntax highlighting with one-click copy, and source mode editing for Rust, Python, TypeScript/JS, C/C++, Java, Go, JSON, YAML, TOML, HTML/CSS, shell scripts, and plain text. |
 | **Mermaid & Local Media** | Native local `rusty-mermaid` SVG rendering with UTF-8/CJK labels and automatic wrapping for long flowchart node labels; local PNG/JPEG/GIF/WebP/SVG previews (relative to document, absolute path, or built-in `zmark-asset://` vector illustrations); click any diagram or image to zoom and pan in the HiDPI Lightbox. |
 | **Workspace & Navigation** | Multi-root folder tree, loose external files, and scratch drafts; fast filename filtering (`Files`) and one-click toggle to document heading tree (`Outline`); Shift / Cmd / Ctrl multi-select, batch hide with 5-second undo, Move to Trash, inline double-click rename, pinning files and folders to the top of their folder, a drag-resizable sidebar edge, and in-document highlighted Find (`Cmd+F` / `Ctrl+F`). |
-| **Themes & Typography** | Light, Dark, and System appearance modes; **8 curated palettes** (*Default*, *Claude Warm*, *macOS Native*, *Tokyo Night*, *Nord*, *GitHub Light*, *Solarized*, *One Dark*) plus a **Custom Theme Editor** with separate light/dark color pickers for UI and syntax tokens; separate body and code fonts picked from installed families, font size, a reading column width you can drag from its edges in Preview, line height, Tab size, line numbers, and Reduced Motion. |
-| **Rebindable Shortcuts & Welcome** | **17 customizable shortcuts** with live keystroke recording, `Backspace` unbinding, and conflict detection/replacement in **Settings → Shortcuts**; a named welcome showcase document (`Welcome to ZMark.md`) with interactive `[toc]` navigation and vector SVG illustrations, shown until you close it and restorable from **Settings → About**. |
+| **Themes & Typography** | Light, Dark, and System appearance modes; **8 curated palettes** (*Default*, *Claude Warm*, *macOS Native*, *Tokyo Night*, *Nord*, *GitHub Light*, *Solarized*, *One Dark*) plus a **Custom Theme Editor** with separate light/dark color pickers for UI and syntax tokens, and a toggle between **System** and **Theme** text selection highlights; separate body and code fonts picked from installed families, font size, reading modes, a reading column width you can drag from its edges in Preview, line height, Tab size, line numbers, and Reduced Motion. |
+| **Rebindable Shortcuts & Welcome** | **18 customizable shortcuts** with live keystroke recording, `Backspace` unbinding, and conflict detection/replacement in **Settings → Shortcuts**; a named welcome showcase document (`Welcome to ZMark.md`) with interactive `[toc]` navigation and vector SVG illustrations, shown until you close it and restorable from **Settings → About**. |
 | **i18n & Export** | **10 UI languages** (`Auto`, English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español, Русский, Português) and standalone HTML export (`Cmd+Shift+E` / `Ctrl+Shift+E`). |
 
 ---
@@ -67,10 +67,10 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.12`, `gpui-component =0.9.1`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
-| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.46`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
+| **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
 | **Image Decoding** | **`image 0.25.10`** + macOS ImageIO | Local PNG, JPEG, GIF, and WebP previews with bounded texture budgets and fast cleanup. |
 | **Config & Serialization** | **`serde`**, **`toml 0.8`**, **`serde_json`**, **`ring`** | Persistent `config.toml` preferences, sparse custom shortcuts, and signed release update checks. |
 
@@ -83,8 +83,6 @@ ZMark/
 │   ├── zmark_app/         # GPUI desktop workspace, split editor/preview, sidebar drawer, lightbox, settings
 │   └── release_tool/      # Release packaging & signed update feed utilities
 ├── vendor/
-│   ├── resvg/                   # Clamped group/filter layer bounds & clip-mask memory fix
-│   ├── tiny-skia/               # 4 MiB capacity bucketing for large raster buffers
 │   ├── rusty-mermaid-dagre/     # Compound group title spacing during Dagre layout
 │   └── rusty-mermaid-diagrams/  # Vendored UTF-8/CJK char-slicing fix for Mermaid parsing
 ├── packaging/             # macOS, Windows Inno Setup, and Linux desktop metadata
@@ -96,7 +94,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.20`** adds Mermaid `%%{init}%%` theme variables, sequence `rect` regions, spanning `Note over`, HTML `<table>` rendering, `StyledText`-accurate preview selection/link hit-testing, persistent view mode & sidebar folder expansion, a native macOS menu bar, adaptive Linux CSD/SSD window chrome, and an updated auto-versioned website. [Release Notes](docs/releases/v0.2.20.md)
+**Stable release `v0.2.21`** adds four reading modes, a full-width preview, line numbers in preview code blocks, and a shortcut for editing Markdown in place (`Cmd+E` / `Ctrl+E`). It also improves Mermaid mind map layout, lightbox rendering, and bold text next to CJK punctuation. [Release notes](docs/releases/v0.2.21.md)
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
@@ -123,6 +121,7 @@ Every shortcut below can be inspected and rebound interactively in **Settings �
 | Close active document | `Cmd+W` | `Ctrl+W` |
 | Export standalone HTML | `Cmd+Shift+E` | `Ctrl+Shift+E` |
 | Source / Split / Preview view | `Cmd+1` / `Cmd+2` / `Cmd+3` | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
+| Toggle Edit in Preview | `Cmd+E` | `Ctrl+E` |
 | Toggle sidebar drawer | `Cmd+Shift+B` | `Ctrl+Shift+B` |
 | Switch Files ↔ Outline tab | `Cmd+Shift+O` | `Ctrl+Shift+O` |
 | Undo sidebar removal (within 5s) | `Cmd+Option+Z` | `Ctrl+Alt+Z` |
@@ -133,7 +132,7 @@ Every shortcut below can be inspected and rebound interactively in **Settings �
 | Numbered list (Markdown) | `Cmd+Shift+7` | `Ctrl+Shift+7` |
 | Exit multiselect / close Find / close Modal | `Esc` | `Esc` |
 
-To zoom the workspace and Settings together, press `Cmd` on macOS or `Ctrl` on Windows/Linux with `+`, `−`, or `0` to zoom in, zoom out, or reset. **Settings → Appearance → Interface zoom** shows the saved percentage and lets you adjust it between 80% and 150%.
+To zoom the workspace and Settings together, press `Cmd` on macOS or `Ctrl` on Windows/Linux with `+`, `−`, or `0` to zoom in, zoom out, or reset. **Settings → Display & Fonts → Interface zoom** shows the saved percentage and lets you adjust it between 80% and 150%.
 
 ---
 

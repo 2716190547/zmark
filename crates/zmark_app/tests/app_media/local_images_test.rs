@@ -476,6 +476,11 @@ async fn clicking_a_preview_image_opens_the_lightbox_and_escape_closes_it(cx: &m
         cx.update(|_, cx| {
             let ws = view.read(cx);
             assert!(!ws.lightbox.is_open, "escape closes the lightbox");
+        });
+        cx.executor().advance_clock(std::time::Duration::from_millis(170));
+        draw(cx);
+        cx.update(|_, cx| {
+            let ws = view.read(cx);
             assert!(ws.lightbox_local_image.is_none());
             if name.ends_with("png") {
                 let images = ws.local_images.lock().unwrap();
@@ -483,7 +488,6 @@ async fn clicking_a_preview_image_opens_the_lightbox_and_escape_closes_it(cx: &m
                 assert!(image.render.is_some());
             }
         });
-        draw(cx);
         assert!(cx.debug_bounds("diagram_lightbox_backdrop").is_none());
     }
 }
@@ -514,16 +518,22 @@ fn direct_bitmap_is_pinned_by_lightbox_then_released_when_hidden(cx: &mut TestAp
         ws.state.editor.select_all();
         ws.state.editor.insert_text("image removed");
         ws.parse_now_and_refresh();
+        cx.notify();
         Arc::downgrade(&image)
     }));
     draw(cx);
     assert!(weak.upgrade().is_some(), "lightbox pins a removed preview image");
-    cx.update(|window, cx| view.update(cx, |ws, cx| {
-        let image = ws.lightbox_local_image.as_ref().unwrap().clone();
+    let render = cx.update(|window, cx| view.update(cx, |ws, cx| {
+        let render = ws.lightbox_local_image.as_ref().unwrap().render.clone().unwrap();
         ws.close_lightbox(window, cx);
-        assert!(!window.has_image_atlas_entry(image.render.as_ref().unwrap()));
+        cx.notify();
+        render
     }));
     draw(cx);
+    cx.update(|window, _| {
+        assert!(!window.has_image_atlas_entry(&render));
+    });
+    drop(render);
     assert!(weak.upgrade().is_none(), "last CPU owner disappears after closing lightbox");
 }
 

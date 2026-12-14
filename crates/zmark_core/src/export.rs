@@ -16,8 +16,39 @@ pub fn render_html(doc: &ParsedDocument) -> String {
 
 /// Export a parsed document into a standalone single-file HTML document.
 pub fn export_html(doc: &ParsedDocument, title: &str) -> String {
+    export_html_with_options(doc, title, Some(820.0), crate::config::ReadingMode::Standard)
+}
+
+/// Export a parsed document into a standalone single-file HTML document using an optional
+/// centered reading column width (`None` exports full-width responsive content).
+pub fn export_html_with_column_width(
+    doc: &ParsedDocument,
+    title: &str,
+    max_column_width: Option<f32>,
+) -> String {
+    export_html_with_options(doc, title, max_column_width, crate::config::ReadingMode::Standard)
+}
+
+/// Export a parsed document into a standalone single-file HTML document using the active
+/// reading column width and [`ReadingMode`] typography preset.
+pub fn export_html_with_options(
+    doc: &ParsedDocument,
+    title: &str,
+    max_column_width: Option<f32>,
+    reading_mode: crate::config::ReadingMode,
+) -> String {
     let body_html = render_html(doc);
     let escaped_title = escape_html(title);
+    let container_css = match max_column_width {
+        Some(width) => {
+            let px = crate::config::Preferences::sanitize_column_width(width).round() as u32;
+            format!(
+                ".markdown-container {{\n    max-width: {px}px;\n    margin: 0 auto;\n}}"
+            )
+        }
+        None => ".markdown-container {\n    max-width: none;\n    margin: 0;\n}".to_string(),
+    };
+    let mode_css = reading_mode_export_css(reading_mode);
     format!(
         r#"<!DOCTYPE html>
 <html lang="en">
@@ -27,6 +58,8 @@ pub fn export_html(doc: &ParsedDocument, title: &str) -> String {
 <title>{title}</title>
 <style>
 {css}
+{container_css}
+{mode_css}
 </style>
 </head>
 <body>
@@ -37,8 +70,112 @@ pub fn export_html(doc: &ParsedDocument, title: &str) -> String {
 </html>"#,
         title = escaped_title,
         css = EMBEDDED_TYPOGRAPHY_CSS,
+        container_css = container_css,
+        mode_css = mode_css,
         body = body_html,
     )
+}
+
+fn reading_mode_export_css(mode: crate::config::ReadingMode) -> &'static str {
+    use crate::config::ReadingMode;
+    match mode {
+        ReadingMode::Standard => "",
+        ReadingMode::Newsprint => r#"
+body {
+    font-family: Georgia, "Songti SC", "Noto Serif SC", "Times New Roman", serif;
+    line-height: 1.8;
+}
+h1 {
+    text-align: center;
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-top: 2.2em;
+    margin-bottom: 1.1em;
+}
+h1::after {
+    content: "";
+    display: block;
+    width: 48px;
+    height: 1px;
+    background-color: var(--border-color);
+    margin: 0.65em auto 0;
+}
+h2 {
+    text-align: center;
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-top: 1.9em;
+    margin-bottom: 0.8em;
+}
+blockquote {
+    border-left-width: 2px;
+    font-style: italic;
+    background-color: transparent;
+    padding: 0.25rem 1rem;
+}
+img {
+    display: block;
+    margin: 1.25rem auto;
+}
+"#,
+        ReadingMode::Book => r#"
+body {
+    font-family: Georgia, "Songti SC", "Noto Serif SC", "Times New Roman", serif;
+    line-height: 1.9;
+}
+h1, h2 {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+h1 {
+    margin-top: 2.4em;
+    margin-bottom: 0.9em;
+}
+h2 {
+    margin-top: 2.0em;
+    margin-bottom: 0.75em;
+}
+p, ul, ol, blockquote, table, pre {
+    margin-bottom: 1.45rem;
+}
+blockquote {
+    border-left-width: 2px;
+    background-color: transparent;
+    padding: 0.2rem 1rem;
+}
+hr {
+    width: 120px;
+    margin: 2.2rem auto;
+}
+img {
+    display: block;
+    margin: 1.4rem auto;
+}
+"#,
+        ReadingMode::Compact => r#"
+body {
+    line-height: 1.55;
+}
+h1 {
+    font-size: 1.85rem;
+    margin-top: 1.3em;
+    margin-bottom: 0.45em;
+}
+h2 {
+    font-size: 1.4rem;
+    margin-top: 1.15em;
+    margin-bottom: 0.4em;
+}
+h3 {
+    font-size: 1.15rem;
+    margin-top: 1.0em;
+    margin-bottom: 0.35em;
+}
+p, ul, ol, blockquote, table, pre {
+    margin-bottom: 0.85rem;
+}
+"#,
+    }
 }
 
 /// Convenience function to parse and export raw markdown directly.
@@ -258,11 +395,6 @@ body {
     line-height: 1.7;
     margin: 0;
     padding: 2rem 1.5rem;
-}
-
-.markdown-container {
-    max-width: 820px;
-    margin: 0 auto;
 }
 
 h1, h2, h3, h4, h5, h6 {

@@ -11,7 +11,9 @@ async fn lightbox_fit_hud_click_keeps_overlay_open(cx: &mut TestAppContext) {
     let image_path = dir.path().join("image.png");
     image::RgbaImage::new(80, 40).save(&image_path).unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        let view = WorkspaceView::new(AppState::new_isolated(Document::new_scratch()), cx);
+        let mut state = AppState::new_isolated(Document::new_scratch());
+        state.preferences.reduce_motion = false;
+        let view = WorkspaceView::new(state, cx);
         window.focus(&view.focus_handle, cx);
         view
     });
@@ -22,6 +24,14 @@ async fn lightbox_fit_hud_click_keeps_overlay_open(cx: &mut TestAppContext) {
         });
         let _ = window.draw(cx);
     });
+    let first = cx.debug_bounds("lightbox_diagram_card").unwrap();
+    cx.executor().advance_clock(std::time::Duration::from_millis(220));
+    cx.update(|window, cx| { let _ = window.draw(cx); });
+    let settled = cx.debug_bounds("lightbox_diagram_card").unwrap();
+    assert!(
+        settled.size.width > first.size.width && settled.size.height > first.size.height,
+        "card must scale smoothly from 97% to 100%: {first:?} -> {settled:?}"
+    );
     for selector in [
         "hud_btn_fit",
         "hud_btn_zoom_in",
@@ -66,7 +76,22 @@ async fn lightbox_fit_hud_click_keeps_overlay_open(cx: &mut TestAppContext) {
     });
     let close = cx.debug_bounds("hud_btn_close").unwrap();
     cx.simulate_click(close.center(), Modifiers::none());
-    cx.update(|_, cx| assert!(!view.read(cx).lightbox.is_open));
+    cx.update(|window, cx| {
+        assert!(!view.read(cx).lightbox.is_open);
+        let _ = window.draw(cx);
+    });
+    assert!(cx.debug_bounds("lightbox_diagram_card").is_some());
+    assert!(cx.debug_bounds("diagram_lightbox_backdrop").is_some());
+    cx.executor().advance_clock(std::time::Duration::from_millis(170));
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+        assert!(view.read(cx).lightbox.svg_path.is_none());
+        assert!(!cx.has_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(
+            std::sync::Arc::from(image_path.as_path()),
+        )));
+    });
+    assert!(cx.debug_bounds("lightbox_diagram_card").is_none());
+    assert!(cx.debug_bounds("diagram_lightbox_backdrop").is_none());
     for escape in [false, true] {
         cx.update(|window, cx| {
             view.update(cx, |ws, cx| {

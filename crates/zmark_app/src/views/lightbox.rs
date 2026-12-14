@@ -7,7 +7,8 @@ use zmark_core::i18n::I18nStrings;
 use crate::theme::ThemeColors;
 use crate::views::workspace::WorkspaceView;
 
-const LIGHTBOX_MARGIN: f32 = 24.0;
+const LIGHTBOX_MARGIN_X: f32 = 24.0;
+const LIGHTBOX_MARGIN_Y: f32 = 40.0;
 const LIGHTBOX_PADDING: f32 = 16.0;
 const LIGHTBOX_HUD_SPACE: f32 = 88.0;
 const DEFAULT_IMAGE_SIZE: (f32, f32) = (800.0, 640.0);
@@ -103,6 +104,14 @@ impl LightboxState {
         self.svg_path.as_ref()
     }
 
+    // Only the path-only raster branch in render_lightbox loads an unowned asset.
+    // Removing the cache entry lets GPUI reap its texture after the last painted frame.
+    pub(super) fn release_raster_path(&self, cx: &mut App) {
+        if let Some(path) = self.svg_path.as_deref().filter(|path| !is_svg_path(path)) {
+            cx.remove_asset::<ImgResourceLoader>(&Resource::Path(Arc::from(path)));
+        }
+    }
+
     /// Opens the lightbox with the given image/SVG path.
     pub fn open(&mut self, svg_path: PathBuf, code_hash: u64) {
         let size = lightbox_image_size(&svg_path);
@@ -158,9 +167,9 @@ impl LightboxState {
         if !self.is_fitted || !width.is_finite() || !height.is_finite() {
             return;
         }
-        let available_width = (width - 2.0 * (LIGHTBOX_MARGIN + LIGHTBOX_PADDING)).max(1.0);
+        let available_width = (width - 2.0 * (LIGHTBOX_MARGIN_X + LIGHTBOX_PADDING)).max(1.0);
         let available_height =
-            (height - LIGHTBOX_HUD_SPACE - 2.0 * (LIGHTBOX_MARGIN + LIGHTBOX_PADDING)).max(1.0);
+            (height - LIGHTBOX_HUD_SPACE - 2.0 * (LIGHTBOX_MARGIN_Y + LIGHTBOX_PADDING)).max(1.0);
         self.fit_zoom =
             (available_width / self.natural_size.0).min(available_height / self.natural_size.1);
         self.zoom = self.fit_zoom;
@@ -312,31 +321,51 @@ pub struct SharpCrop {
 const CROP_STEP: f32 = 128.0;
 const CROP_SLACK: f32 = 0.12;
 
-/// When zoom x screen scale would exceed the crop budget, rasterizing the whole diagram
-/// makes it blurry. Instead, returns the part on screen (plus slack so small pans keep it
-/// covered), rasterized as densely as the budget allows. `None` when the whole diagram fits
-/// the budget or nothing is on screen.
-pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop> {
-    let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
+fn visible_display_rect(state: &LightboxState) -> Option<((f32, f32), (f32, f32))> {
     let (vw, vh) = state.viewport;
-    if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 || vw <= 0.0 || vh <= 0.0 {
-        return None;
-    }
     let zoom = state.zoom;
-    let (disp_w, disp_h) = (state.natural_size.0 * zoom, state.natural_size.1 * zoom);
-    let (full_w, full_h) = (disp_w * scale_factor, disp_h * scale_factor);
-    if !(full_w.is_finite() && full_h.is_finite() && zoom > 0.0)
-        || (full_w.max(full_h) <= SHARP_MAX_SIDE && full_w * full_h <= SHARP_MAX_PIXELS)
+    if vw <= 0.0
+        || vh <= 0.0
+        || !vw.is_finite()
+        || !vh.is_finite()
+        || !zoom.is_finite()
+        || zoom <= 0.0
     {
         return None;
     }
-
+    let (disp_w, disp_h) = (state.natural_size.0 * zoom, state.natural_size.1 * zoom);
+    if !disp_w.is_finite() || !disp_h.is_finite() || disp_w <= 0.0 || disp_h <= 0.0 {
+        return None;
+    }
     // The card rests centered above the HUD and pan moves it, as in `zoom_to_at`.
     let origin_x = vw / 2.0 + state.pan_x - disp_w / 2.0;
     let origin_y = (vh - LIGHTBOX_HUD_SPACE) / 2.0 + state.pan_y - disp_h / 2.0;
     let visible_x = ((-origin_x).max(0.0), (vw - origin_x).min(disp_w));
     let visible_y = ((-origin_y).max(0.0), (vh - origin_y).min(disp_h));
     if visible_x.1 <= visible_x.0 || visible_y.1 <= visible_y.0 {
+        return None;
+    }
+    Some((visible_x, visible_y))
+}
+
+/// When zoom x screen scale would exceed the crop budget, rasterizing the whole diagram
+/// makes it blurry. Instead, returns the part on screen (plus slack so small pans keep it
+/// covered), rasterized as densely as the budget allows. `None` when the whole diagram fits
+/// the budget, is already on screen, or nothing is on screen.
+pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop> {
+    let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
+    if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 {
+        return None;
+    }
+    let (visible_x, visible_y) = visible_display_rect(state)?;
+    let (vw, vh) = state.viewport;
+    let zoom = state.zoom;
+    let (disp_w, disp_h) = (state.natural_size.0 * zoom, state.natural_size.1 * zoom);
+    let (full_w, full_h) = (disp_w * scale_factor, disp_h * scale_factor);
+    if !(full_w.is_finite() && full_h.is_finite())
+        || (full_w.max(full_h) <= SHARP_MAX_SIDE && full_w * full_h <= SHARP_MAX_PIXELS)
+        || (visible_x.0 <= 0.0 && visible_y.0 <= 0.0 && visible_x.1 >= disp_w && visible_y.1 >= disp_h)
+    {
         return None;
     }
 
@@ -371,193 +400,533 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     })
 }
 
-pub fn render_lightbox(
-    state: &mut LightboxState,
+/// Returns true if `current` already covers the visible viewport at a comparable density to `wanted`.
+pub fn sharp_crop_covers_viewport(
+    state: &LightboxState,
+    _scale_factor: f32,
+    current: SharpCrop,
+    wanted: SharpCrop,
+) -> bool {
+    let Some((visible_x, visible_y)) = visible_display_rect(state) else {
+        return false;
+    };
+    let zoom = state.zoom;
+    let (vis_x0, vis_x1) = (visible_x.0 / zoom, visible_x.1 / zoom);
+    let (vis_y0, vis_y1) = (visible_y.0 / zoom, visible_y.1 / zoom);
+    let (cx, cy, cw, ch) = current.region;
+    let (_, _, ww, wh) = wanted.region;
+    if cw <= 0.0 || ch <= 0.0 || ww <= 0.0 || wh <= 0.0 {
+        return false;
+    }
+    let tol = 1e-3;
+    let contains = cx <= vis_x0 + tol
+        && cy <= vis_y0 + tol
+        && cx + cw >= vis_x1 - tol
+        && cy + ch >= vis_y1 - tol;
+    if !contains {
+        return false;
+    }
+    let cur_dx = current.px.0 as f32 / cw;
+    let cur_dy = current.px.1 as f32 / ch;
+    let want_dx = wanted.px.0 as f32 / ww;
+    let want_dy = wanted.px.1 as f32 / wh;
+    if want_dx <= 0.0 || want_dy <= 0.0 {
+        return false;
+    }
+    let rx = cur_dx / want_dx;
+    let ry = cur_dy / want_dy;
+    (0.90..=1.25).contains(&rx) && (0.90..=1.25).contains(&ry)
+}
+
+/// Returns true if an existing fallback raster already covers the actual physical display need.
+pub fn fallback_covers_sharp_target(
+    state: &LightboxState,
+    scale_factor: f32,
+    fb_px: (i32, i32),
+) -> bool {
+    if !state.is_open
+        || !scale_factor.is_finite()
+        || scale_factor <= 0.0
+        || fb_px.0 <= 0
+        || fb_px.1 <= 0
+    {
+        return false;
+    }
+    let (w, h) = state.natural_size;
+    let raw_w = w * state.zoom * scale_factor;
+    let raw_h = h * state.zoom * scale_factor;
+    if !raw_w.is_finite() || !raw_h.is_finite() || raw_w <= 0.0 || raw_h <= 0.0 {
+        return false;
+    }
+    let shrink = (SHARP_MAX_SIDE / raw_w.max(raw_h))
+        .min((SHARP_MAX_PIXELS / (raw_w * raw_h)).sqrt())
+        .min(1.0);
+    let need_w = raw_w * shrink;
+    let need_h = raw_h * shrink;
+    (fb_px.0 as f32) * 1.15 >= need_w && (fb_px.1 as f32) * 1.15 >= need_h
+}
+
+pub(crate) fn svg_may_isolate_layers(svg: &str) -> bool {
+    for needle in [
+        "<clipPath",
+        "clip-path",
+        "<mask",
+        "mask=",
+        "mask:",
+        "<filter",
+        "filter=",
+        "filter:",
+    ] {
+        if svg.contains(needle) {
+            return true;
+        }
+    }
+    let bytes = svg.as_bytes();
+    for needle in ["opacity=", "opacity:"] {
+        let mut start = 0;
+        while let Some(rel) = svg[start..].find(needle) {
+            let idx = start + rel;
+            if idx == 0 || bytes[idx - 1] != b'-' {
+                return true;
+            }
+            start = idx + needle.len();
+        }
+    }
+    false
+}
+
+pub(crate) fn clamp_isolated_crop_px(
+    natural: (f32, f32),
+    region: (f32, f32, f32, f32),
+    px: (u32, u32),
+) -> (u32, u32) {
+    let full_w = natural.0 * (px.0 as f32 / region.2.max(1e-3));
+    let full_h = natural.1 * (px.1 as f32 / region.3.max(1e-3));
+    if !full_w.is_finite() || !full_h.is_finite() || full_w <= 0.0 || full_h <= 0.0 {
+        return px;
+    }
+    let shrink = (3000.0 / full_w.max(full_h))
+        .min((4_000_000.0 / (full_w * full_h)).sqrt())
+        .min(1.0);
+    (
+        ((px.0 as f32 * shrink).floor() as u32).max(1),
+        ((px.1 as f32 * shrink).floor() as u32).max(1),
+    )
+}
+
+/// Lives until the final fade-out frame so closing fades smoothly without re-decoding.
+pub(crate) struct LightboxEffects {
+    started: std::time::Instant,
+    opacity: f32,
+    exit_from: Option<f32>,
+    #[cfg(target_os = "macos")]
+    buttons: native::Buttons,
+}
+
+impl LightboxEffects {
+    pub(crate) fn new(_window: &Window, cx: &App) -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            buttons: native::Buttons::for_window(_window),
+            started: cx.background_executor().now(),
+            opacity: 0.,
+            exit_from: None,
+        }
+    }
+
+    pub(crate) fn dismiss(&mut self, cx: &App) {
+        if self.exit_from.is_none() {
+            self.exit_from = Some(self.opacity);
+            self.started = cx.background_executor().now();
+        }
+    }
+
+    pub(crate) fn advance(&mut self, window: &Window, cx: &App, reduce_motion: bool) -> bool {
+        if self.opacity == 1. && self.exit_from.is_none() {
+            return false;
+        }
+        let duration = if self.exit_from.is_some() { 0.15 } else { 0.20 };
+        let elapsed = cx.background_executor().now().saturating_duration_since(self.started);
+        let t = if reduce_motion { 1. } else { (elapsed.as_secs_f32() / duration).min(1.) };
+        self.opacity = match self.exit_from {
+            Some(from) => from * (1. - t * t),
+            None => 1. - (1. - t).powi(3),
+        };
+        #[cfg(target_os = "macos")]
+        self.buttons.set_factor(1. - 0.74 * self.opacity as f64);
+        if t < 1. {
+            window.request_animation_frame();
+        }
+        self.exit_from.is_some() && t >= 1.
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unexpected_cfgs)]
+mod native {
+    use super::*;
+    use objc::{msg_send, rc::StrongPtr, runtime::Object, sel, sel_impl};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    pub(super) struct Buttons(Vec<(StrongPtr, f64)>);
+
+    impl Buttons {
+        pub(super) fn for_window(window: &Window) -> Self {
+            let mut buttons = Vec::new();
+            if let Ok(handle) = HasWindowHandle::window_handle(window) {
+                if let RawWindowHandle::AppKit(view) = handle.as_raw() {
+                    // GPUI owns the NSView on the UI thread. Retain only its three
+                    // standard controls so document switches can restore them too.
+                    unsafe {
+                        let view = view.ns_view.as_ptr().cast::<Object>();
+                        let win: *mut Object = msg_send![view, window];
+                        for kind in 0usize..3 {
+                            let button: *mut Object = msg_send![win, standardWindowButton: kind];
+                            if !button.is_null() {
+                                let alpha: f64 = msg_send![button, alphaValue];
+                                buttons.push((StrongPtr::retain(button), alpha));
+                            }
+                        }
+                    }
+                }
+            }
+            Self(buttons)
+        }
+
+        pub(super) fn set_factor(&self, factor: f64) {
+            for (button, alpha) in &self.0 {
+                unsafe {
+                    let _: () = msg_send![**button, setAlphaValue: alpha * factor];
+                }
+            }
+        }
+    }
+
+    impl Drop for Buttons {
+        fn drop(&mut self) {
+            self.set_factor(1.);
+        }
+    }
+}
+
+pub(crate) struct LightboxOverlayView {
+    workspace: WeakEntity<WorkspaceView>,
+}
+
+impl LightboxOverlayView {
+    pub(crate) fn new(workspace: Entity<WorkspaceView>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        Self {
+            workspace: workspace.downgrade(),
+        }
+    }
+}
+
+impl Render for LightboxOverlayView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return gpui::Empty.into_any_element();
+        };
+        let snapshot = workspace.update(cx, |ws, ws_cx| {
+            if ws.lightbox.is_open && ws.lightbox_effects.is_none() {
+                ws.lightbox_effects = Some(LightboxEffects::new(window, ws_cx));
+            }
+            if let Some(fx) = &mut ws.lightbox_effects {
+                if fx.advance(window, ws_cx, ws.state.preferences.reduce_motion) {
+                    ws.close_lightbox(window, ws_cx);
+                }
+            }
+            if ws.lightbox.is_open || (ws.lightbox_effects.is_none() && ws.lightbox_sharp.is_some()) {
+                ws.lightbox.update_viewport(window.viewport_size());
+                ws.schedule_lightbox_sharp(window, ws_cx);
+            }
+            ws.lightbox_effects.as_ref().map(|effects| {
+                let sharp = ws
+                    .lightbox_sharp
+                    .as_ref()
+                    .map(|(image, _)| image.clone())
+                    .or_else(|| {
+                        ws.lightbox_local_image
+                            .as_ref()
+                            .and_then(|image| image.render.clone())
+                    });
+                let sharp_region = sharp
+                    .as_ref()
+                    .and(ws.lightbox_sharp_crop)
+                    .map(|crop| crop.region);
+                let fallback_image = ws.lightbox_fallback.clone().or_else(|| {
+                    ws.lightbox_local_image
+                        .as_ref()
+                        .and_then(|image| image.render.clone())
+                });
+                (
+                    effects.opacity,
+                    effects.exit_from.is_some(),
+                    ws.lightbox.clone(),
+                    sharp,
+                    sharp_region,
+                    fallback_image,
+                    ws.state.theme.clone(),
+                    ws.state.strings,
+                )
+            })
+        });
+        let Some((opacity, is_exiting, state, sharp, sharp_region, fallback_image, theme, strings)) =
+            snapshot
+        else {
+            return gpui::Empty.into_any_element();
+        };
+        render_lightbox(
+            opacity,
+            is_exiting,
+            &state,
+            sharp,
+            sharp_region,
+            fallback_image,
+            &theme,
+            strings,
+            cx,
+        )
+        .into_any_element()
+    }
+}
+
+pub(crate) fn render_lightbox(
+    opacity: f32,
+    is_exiting: bool,
+    state: &LightboxState,
     sharp: Option<Arc<RenderImage>>,
     sharp_region: Option<(f32, f32, f32, f32)>,
     fallback_image: Option<Arc<RenderImage>>,
-    viewport: Size<Pixels>,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
-    reduce_motion: bool,
-    cx: &mut Context<WorkspaceView>,
+    cx: &mut Context<LightboxOverlayView>,
 ) -> impl IntoElement {
-    state.update_viewport(viewport);
     let (image_width, image_height) = state.natural_size;
     let pan_x = state.pan_x;
     let pan_y = state.pan_y;
-    let zoom = state.zoom;
+    let zoom = state.zoom * (0.97 + 0.03 * opacity);
+    let (vw, vh) = state.viewport;
+    let left = (vw - image_width * zoom) / 2. - LIGHTBOX_PADDING + pan_x;
+    let top = (vh - LIGHTBOX_HUD_SPACE - image_height * zoom) / 2. - LIGHTBOX_PADDING + pan_y;
     let is_dragging = state.is_dragging;
     let card_bg = if state.diagram_palette.is_some() { theme.diagram_surface() } else { theme.surface };
+    let tooltip_colors = theme.tooltip_colors();
+    let button = |id: &'static str, label: String| {
+        gpui_base::Button::new(id)
+            .debug_selector(move || id.into())
+            .accessibility_label(label.clone())
+            .focusable(false)
+            .size(px(28.))
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|s| s.bg(white().opacity(0.12)))
+            .active(|s| s.bg(white().opacity(0.20)))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::views::TooltipView::new(label.clone(), tooltip_colors)).into()
+            })
+    };
+    let icon = |path: &'static str| svg().path(path).size(px(16.)).text_color(rgb(0xf4f4f5));
+    let divider = || div().w(px(1.)).h(px(14.)).mx(px(3.)).bg(white().opacity(0.16));
 
     let backdrop = div()
         .id("diagram_lightbox_backdrop")
         .debug_selector(|| "diagram_lightbox_backdrop".into())
         .absolute()
         .inset_0()
-        .bg(rgba(0x000000e0)) // ~88% deep black
+        .opacity(opacity)
+        .bg(rgba(0x000000e0))
         .occlude() // block background mouse interactions
         .flex()
         .items_center()
         .justify_center()
-        .overflow_hidden()
+        .overflow_hidden();
+    backdrop
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
-                this.close_lightbox(window, cx);
-                cx.notify();
+                if let Some(ws) = this.workspace.upgrade() {
+                    ws.update(cx, |ws, ws_cx| {
+                        ws.dismiss_lightbox(window, ws_cx);
+                    });
+                    cx.notify();
+                }
             }),
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-            if this.lightbox.is_dragging {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    this.lightbox
-                        .update_drag(f32::from(event.position.x), f32::from(event.position.y));
-                } else {
-                    this.lightbox.end_drag();
+            if let Some(ws) = this.workspace.upgrade() {
+                let mut changed = false;
+                ws.update(cx, |ws, _| {
+                    if ws.lightbox.is_dragging {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            ws.lightbox
+                                .update_drag(f32::from(event.position.x), f32::from(event.position.y));
+                        } else {
+                            ws.lightbox.end_drag();
+                        }
+                        changed = true;
+                    }
+                });
+                if changed {
+                    cx.notify();
                 }
-                cx.notify();
             }
         }))
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(|this, _, _window, cx| {
-                if this.lightbox.is_dragging {
-                    this.lightbox.end_drag();
-                    cx.notify();
+                if let Some(ws) = this.workspace.upgrade() {
+                    let mut changed = false;
+                    ws.update(cx, |ws, _| {
+                        if ws.lightbox.is_dragging {
+                            ws.lightbox.end_drag();
+                            changed = true;
+                        }
+                    });
+                    if changed {
+                        cx.notify();
+                    }
                 }
             }),
         )
         .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
+            let Some(ws) = this.workspace.upgrade() else { return; };
             let cursor = Some((f32::from(event.position.x), f32::from(event.position.y)));
             // A macOS trackpad (precise pixel deltas) pans with two fingers and zooms
             // by pinching or with Cmd held; a mouse wheel keeps zooming.
-            if let ScrollDelta::Pixels(p) = event.delta {
-                if cfg!(target_os = "macos") && !event.modifiers.platform && !event.modifiers.control {
-                    this.lightbox.pan_by(f32::from(p.x), f32::from(p.y));
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
+            ws.update(cx, |ws, _| {
+                if let ScrollDelta::Pixels(p) = event.delta {
+                    if cfg!(target_os = "macos") && !event.modifiers.platform && !event.modifiers.control {
+                        ws.lightbox.pan_by(f32::from(p.x), f32::from(p.y));
+                        return;
+                    }
                 }
-            }
-            let delta = match event.delta {
-                ScrollDelta::Pixels(p) => f32::from(p.y),
-                ScrollDelta::Lines(l) => l.y * 20.0,
-            };
-            // Zoom in when the wheel or fingers move up. With macOS natural scrolling
-            // the system has already inverted the delta, so undo that first.
-            let delta = if crate::platform::scroll_direction_inverted() { -delta } else { delta };
-            this.lightbox.apply_scroll_zoom_at(delta, cursor);
+                let delta = match event.delta {
+                    ScrollDelta::Pixels(p) => f32::from(p.y),
+                    ScrollDelta::Lines(l) => l.y * 20.0,
+                };
+                // Zoom in when the wheel or fingers move up. With macOS natural scrolling
+                // the system has already inverted the delta, so undo that first.
+                let delta = if crate::platform::scroll_direction_inverted() { -delta } else { delta };
+                ws.lightbox.apply_scroll_zoom_at(delta, cursor);
+            });
             cx.stop_propagation();
             cx.notify();
         }))
         .on_pinch(cx.listener(|this, event: &PinchEvent, _window, cx| {
-            let cursor = Some((f32::from(event.position.x), f32::from(event.position.y)));
-            this.lightbox.apply_pinch_zoom_at(event.delta, cursor);
-            cx.stop_propagation();
-            cx.notify();
+            if let Some(ws) = this.workspace.upgrade() {
+                let cursor = Some((f32::from(event.position.x), f32::from(event.position.y)));
+                ws.update(cx, |ws, _| {
+                    ws.lightbox.apply_pinch_zoom_at(event.delta, cursor);
+                });
+                cx.stop_propagation();
+                cx.notify();
+            }
         }))
         .child(
             div()
+                .id("lightbox_diagram_card")
+                .debug_selector(|| "lightbox_diagram_card".into())
                 .absolute()
-                .left_0()
-                .right_0()
-                .top_0()
-                .bottom(px(LIGHTBOX_HUD_SPACE))
-                .p(px(LIGHTBOX_MARGIN))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .id("lightbox_diagram_card")
-                        .debug_selector(|| "lightbox_diagram_card".into())
-                        .relative()
-                        .left(px(pan_x))
-                        .top(px(pan_y))
-                        .rounded_xl()
-                        .p(px(LIGHTBOX_PADDING))
-                        .shadow_lg()
-                        .bg(card_bg)
-                        .cursor(if is_dragging {
-                            CursorStyle::ClosedHand
-                        } else {
-                            CursorStyle::OpenHand
-                        })
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                cx.stop_propagation();
-                                this.lightbox.start_drag(
+                .left(px(left))
+                .top(px(top))
+                .w(px(image_width * zoom + 2. * LIGHTBOX_PADDING))
+                .h(px(image_height * zoom + 2. * LIGHTBOX_PADDING))
+                .rounded(px(14.))
+                .p(px(LIGHTBOX_PADDING))
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(12.), black().opacity(0.16)).blur_radius(px(32.)),
+                    BoxShadow::new(px(0.), px(2.), black().opacity(0.08)).blur_radius(px(8.)),
+                ])
+                .bg(card_bg)
+                .cursor(if is_dragging {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        if let Some(ws) = this.workspace.upgrade() {
+                            ws.update(cx, |ws, _| {
+                                ws.lightbox.start_drag(
                                     f32::from(event.position.x),
                                     f32::from(event.position.y),
                                 );
-                                cx.notify();
-                            }),
+                            });
+                            cx.notify();
+                        }
+                    }),
+                )
+                .children(match (sharp, sharp_region, fallback_image, state.svg_path.as_ref()) {
+                    // Cropped: the sharp image covers only the visible slice; reuse an
+                    // already-decoded RenderImage underneath instead of loading the full
+                    // SVG through GPUI's ImgResourceLoader.
+                    (Some(image), Some((rx, ry, rw, rh)), fallback, _) => {
+                        let crop_covers_all = rx <= 0.0
+                            && ry <= 0.0
+                            && rx + rw >= image_width
+                            && ry + rh >= image_height;
+                        Some(
+                            div()
+                                .relative()
+                                .w(px(image_width * zoom))
+                                .h(px(image_height * zoom))
+                                .children((!crop_covers_all && opacity >= 1.0).then_some(fallback).flatten().map(|fb| {
+                                    img(fb)
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .w(px(image_width * zoom))
+                                        .h(px(image_height * zoom))
+                                        .object_fit(ObjectFit::Contain)
+                                }))
+                                .child(
+                                    img(image)
+                                        .absolute()
+                                        .left(px(rx * zoom))
+                                        .top(px(ry * zoom))
+                                        .w(px(rw * zoom))
+                                        .h(px(rh * zoom))
+                                        // Transparent edges must composite onto paper, not a magnified preview.
+                                        .bg(card_bg)
+                                        .object_fit(ObjectFit::Fill),
+                                )
+                                .into_any_element(),
                         )
-                        .children(match (sharp, sharp_region, fallback_image, state.svg_path.as_ref()) {
-                            // Cropped: the sharp image covers only the visible slice; reuse an
-                            // already-decoded RenderImage underneath instead of loading the full
-                            // SVG through GPUI's ImgResourceLoader.
-                            (Some(image), Some((rx, ry, rw, rh)), fallback, _) => Some(
-                                div()
-                                    .relative()
-                                    .w(px(image_width * zoom))
-                                    .h(px(image_height * zoom))
-                                    .children(fallback.map(|fb| {
-                                        img(fb)
-                                            .absolute()
-                                            .top_0()
-                                            .left_0()
-                                            .w(px(image_width * zoom))
-                                            .h(px(image_height * zoom))
-                                            .object_fit(ObjectFit::Contain)
-                                    }))
-                                    .child(
-                                        img(image)
-                                            .absolute()
-                                            .left(px(rx * zoom))
-                                            .top(px(ry * zoom))
-                                            .w(px(rw * zoom))
-                                            .h(px(rh * zoom))
-                                            // Transparent edges must composite onto paper, not a magnified preview.
-                                            .bg(card_bg)
-                                            .object_fit(ObjectFit::Fill),
-                                    )
-                                    .into_any_element(),
-                            ),
-                            (Some(image), None, _, _) => Some(
-                                img(image)
-                                    .w(px(image_width * zoom))
-                                    .h(px(image_height * zoom))
-                                    .object_fit(ObjectFit::Contain)
-                                    .into_any_element(),
-                            ),
-                            (None, _, Some(fb), _) => Some(
-                                img(fb)
-                                    .w(px(image_width * zoom))
-                                    .h(px(image_height * zoom))
-                                    .object_fit(ObjectFit::Contain)
-                                    .into_any_element(),
-                            ),
-                            // Non-SVG raster fallback when no decoded LocalImage is attached.
-                            // SVGs wait for `lightbox_sharp` rather than triggering 2x ImgResourceLoader.
-                            (None, _, None, Some(path)) if !is_svg_path(path) => Some(
-                                img(path.clone())
-                                    .w(px(image_width * zoom))
-                                    .h(px(image_height * zoom))
-                                    .object_fit(ObjectFit::Contain)
-                                    .into_any_element(),
-                            ),
-                            (None, _, None, Some(_)) => Some(
-                                div()
-                                    .w(px(image_width * zoom))
-                                    .h(px(image_height * zoom))
-                                    .into_any_element(),
-                            ),
-                            _ => None,
-                        }),
-                ),
+                    }
+                    (Some(image), None, _, _) => Some(
+                        img(image)
+                            .w(px(image_width * zoom))
+                            .h(px(image_height * zoom))
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                    ),
+                    (None, _, Some(fb), _) => Some(
+                        img(fb)
+                            .w(px(image_width * zoom))
+                            .h(px(image_height * zoom))
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                    ),
+                    // Non-SVG raster fallback when no decoded LocalImage is attached.
+                    // SVGs wait for `lightbox_sharp` rather than triggering 2x ImgResourceLoader.
+                    (None, _, None, Some(path)) if !is_svg_path(path) => Some(
+                        img(path.clone())
+                            .w(px(image_width * zoom))
+                            .h(px(image_height * zoom))
+                            .object_fit(ObjectFit::Contain)
+                            .into_any_element(),
+                    ),
+                    (None, _, None, Some(_)) => Some(
+                        div()
+                            .w(px(image_width * zoom))
+                            .h(px(image_height * zoom))
+                            .into_any_element(),
+                    ),
+                    _ => None,
+                }),
         )
         // Floating bottom HUD pill: [ - ] [ Current % ] [ + ] | [ 适应窗口 ] | [ 关闭 (Esc) ]
         .child(
@@ -573,180 +942,79 @@ pub fn render_lightbox(
                 .items_center()
                 .child(
                     div()
-                        .px_3()
-                        .py_1p5()
+                        .px(px(6.))
+                        .py(px(4.))
                         .rounded_full()
-                        .bg(rgba(0x18181bf2))
+                        .bg(rgba(0x18191de8))
                         .border_1()
-                        .border_color(rgba(0xffffff26))
-                        .shadow_xl()
+                        .border_color(white().opacity(0.12))
+                        .shadow_md()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .text_xs()
+                        .gap(px(2.))
+                        .text_size(px(12.))
                         .text_color(rgb(0xf4f4f5))
                         .font_family(crate::platform::ui_font())
-                        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                            cx.stop_propagation()
-                        })
-                        // [ - ] Zoom out
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
-                            div()
-                                .id("hud_btn_zoom_out")
-                                .debug_selector(|| "hud_btn_zoom_out".into())
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(14.))
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .tooltip({
-                                    let t = strings.lightbox_zoom_out.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
-                                    }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.zoom_out();
+                            button("hud_btn_zoom_out", strings.lightbox_zoom_out.into())
+                                .child(icon("icons/minus.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, _| ws.lightbox.zoom_out());
                                         cx.notify();
-                                    }),
-                                )
-                                .child("−"),
+                                    }
+                                })),
                         )
-                        // [ 100% ] Click to reset
                         .child(
-                            div()
-                                .id("hud_zoom_display")
-                                .debug_selector(|| "hud_zoom_display".into())
-                                .min_w(px(46.))
-                                .px_1()
-                                .flex()
-                                .justify_center()
-                                .items_center()
-                                .cursor_pointer()
+                            button("hud_zoom_display", strings.lightbox_reset.into())
+                                .w(px(54.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .hover(|s| s.text_color(rgb(0x38bdf8)))
-                                .tooltip({
-                                    let t = strings.lightbox_reset.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                                .child(format!("{:.0}%", state.zoom * 100.0))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, _| ws.lightbox.reset());
+                                        cx.notify();
                                     }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.reset();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(format!("{:.0}%", zoom * 100.0)),
+                                })),
                         )
-                        // [ + ] Zoom in
                         .child(
-                            div()
-                                .id("hud_btn_zoom_in")
-                                .debug_selector(|| "hud_btn_zoom_in".into())
-                                .w(px(22.))
-                                .h(px(22.))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(14.))
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .tooltip({
-                                    let t = strings.lightbox_zoom_in.to_string();
-                                    move |_window, cx| {
-                                        cx.new(|_| HudTooltipView { text: t.clone() }).into()
+                            button("hud_btn_zoom_in", strings.lightbox_zoom_in.into())
+                                .child(icon("icons/plus.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, _| ws.lightbox.zoom_in());
+                                        cx.notify();
                                     }
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.zoom_in();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("+"),
+                                })),
                         )
-                        // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
-                        // [ Fit to window ]
+                        .child(divider())
                         .child(
-                            div()
-                                .id("hud_btn_fit")
-                                .debug_selector(|| "hud_btn_fit".into())
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff20)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.lightbox.fit();
+                            button("hud_btn_fit", strings.lightbox_fit_window.into())
+                                .child(icon("icons/maximize.svg"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, _| ws.lightbox.fit());
                                         cx.notify();
-                                    }),
-                                )
-                                .child(strings.lightbox_fit_window),
+                                    }
+                                })),
                         )
-                        // Divider
-                        .child(div().w(px(1.)).h(px(12.)).bg(rgba(0xffffff26)))
-                        // [ Close (Esc) ]
+                        .child(divider())
                         .child(
-                            div()
-                                .id("hud_btn_close")
-                                .debug_selector(|| "hud_btn_close".into())
-                                .px_2()
-                                .py_0p5()
-                                .rounded_full()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xffffff20)).text_color(rgb(0xf87171)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.close_lightbox(window, cx);
+                            button("hud_btn_close", format!("{} (Esc)", strings.lightbox_close))
+                                .child(icon("icons/x.svg"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, ws_cx| {
+                                            ws.dismiss_lightbox(window, ws_cx);
+                                        });
                                         cx.notify();
-                                    }),
-                                )
-                                .child(format!("{} (Esc)", strings.lightbox_close)),
+                                    }
+                                })),
                         ),
                 ),
-        );
-    crate::views::motion::animated(
-        backdrop,
-        reduce_motion,
-        "lightbox_fade_in",
-        150,
-        |el, delta| el.opacity(delta),
-    )
-}
-
-struct HudTooltipView {
-    text: String,
-}
-
-impl Render for HudTooltipView {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgba(0x18181bf2))
-            .border_1()
-            .border_color(rgba(0x3f3f4640))
-            .text_size(px(11.))
-            .text_color(rgb(0xf4f4f5))
-            .font_family(crate::platform::ui_font())
-            .shadow_md()
-            .child(self.text.clone())
-    }
+        )
+        .when(is_exiting, |el| el.child(div().absolute().inset_0().occlude()))
 }
 
 #[cfg(test)]

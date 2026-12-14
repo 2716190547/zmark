@@ -12,6 +12,7 @@ actions!(
         ToggleSourceMode,
         ToggleSplitMode,
         TogglePreviewMode,
+        TogglePreviewInlineEdit,
         ToggleDrawer,
         ToggleSidebarTab,
         ToggleSettings,
@@ -100,13 +101,15 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
         cx.bind_keys(preserved);
     }
 
-    // Fixed modal / find-input bindings (preserved explicitly even on fresh Apps).
+    // Fixed modal / find-input / source-indent bindings (preserved explicitly even on fresh Apps).
     cx.bind_keys([
         KeyBinding::new("escape", CloseFind, Some("FileFind")),
         KeyBinding::new("up", FindPrevious, Some("FileFind > Input")),
         KeyBinding::new("down", FindNext, Some("FileFind > Input")),
         KeyBinding::new("enter", FindNext, Some("FileFind > Input")),
         KeyBinding::new("shift-enter", FindPrevious, Some("FileFind > Input")),
+        KeyBinding::new("tab", SourceIndent, Some("Workspace && !Input && !InlineRename")),
+        KeyBinding::new("shift-tab", SourceOutdent, Some("Workspace && !Input && !InlineRename")),
     ]);
 
     let workspace_ctx = parse_ctx("Workspace && !InlineRename");
@@ -297,6 +300,10 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
                 if zh { "预览模式" } else { "Preview Mode" },
                 TogglePreviewMode,
             ),
+            MenuItem::action(
+                if zh { "预览中点击编辑" } else { "Edit in Preview" },
+                TogglePreviewInlineEdit,
+            ),
             MenuItem::separator(),
             MenuItem::action(if zh { "切换侧栏" } else { "Toggle Sidebar" }, ToggleDrawer),
             MenuItem::action(
@@ -364,6 +371,7 @@ fn boxed_action(action: ShortcutActionId) -> Box<dyn Action> {
         ShortcutActionId::ToggleSourceMode => Box::new(ToggleSourceMode),
         ShortcutActionId::ToggleSplitMode => Box::new(ToggleSplitMode),
         ShortcutActionId::TogglePreviewMode => Box::new(TogglePreviewMode),
+        ShortcutActionId::TogglePreviewInlineEdit => Box::new(TogglePreviewInlineEdit),
         ShortcutActionId::ToggleSettings => Box::new(ToggleSettings),
         ShortcutActionId::FindInFile => Box::new(FindInFile),
         ShortcutActionId::FindNext => Box::new(FindNext),
@@ -380,6 +388,7 @@ fn is_managed_zmark_action(action: &dyn Action) -> bool {
         "zmark::ToggleSourceMode"
             | "zmark::ToggleSplitMode"
             | "zmark::TogglePreviewMode"
+            | "zmark::TogglePreviewInlineEdit"
             | "zmark::ToggleDrawer"
             | "zmark::ToggleSidebarTab"
             | "zmark::ToggleSettings"
@@ -395,6 +404,8 @@ fn is_managed_zmark_action(action: &dyn Action) -> bool {
             | "zmark::UndoSidebarRemoval"
             | "zmark::SourceBold"
             | "zmark::SourceNumberedList"
+            | "zmark::SourceIndent"
+            | "zmark::SourceOutdent"
             | "zmark::NextDocument"
             | "zmark::PreviousDocument"
             | "zmark::ActivateDocument"

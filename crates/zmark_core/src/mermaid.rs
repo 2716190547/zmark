@@ -3,6 +3,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dense_mindmap_keeps_labels_separate_and_preserves_the_root_title() {
+        use rusty_mermaid::Primitive;
+        let mut code = String::from("mindmap\n  root((\"DSYYZS<br/>36 张核心表\"))\n");
+        for (section, count) in [3, 7, 4, 5, 6, 10, 1].into_iter().enumerate() {
+            code.push_str(&format!("    板块 {section}（{count}张）\n"));
+            for leaf in 0..count {
+                code.push_str(&format!("      CompetitorMonitorSnapshot 复查快照 {leaf}\n"));
+            }
+        }
+        let scene = rusty_mermaid::render(&sanitize_mermaid(&code), &diagram_theme(false)).unwrap();
+        let mut boxes = Vec::new();
+        let mut title = false;
+        for element in scene.elements() {
+            match &element.primitive {
+                Primitive::Circle { center, radius, .. } => {
+                    boxes.push((center.x, center.y, 2.0 * radius, 2.0 * radius));
+                }
+                Primitive::Rect { bbox, .. } => boxes.push((bbox.x, bbox.y, bbox.width, bbox.height)),
+                Primitive::Text { content, .. } => title |= content == "DSYYZS\n36 张核心表",
+                _ => {}
+            }
+        }
+        assert!(title);
+        assert_eq!(boxes.len(), 44);
+        // Each leaf stays outward of its heading and inside its angular sector.
+        let relative = |i: usize| ((boxes[i].0 - boxes[0].0) / 2.25, boxes[i].1 - boxes[0].1);
+        let mut head = 1;
+        for count in [3, 7, 4, 5, 6, 10, 1] {
+            let (x, y) = relative(head);
+            let half_span = std::f64::consts::PI * (count + 2) as f64 / 50.0;
+            for leaf in head + 1..=head + count {
+                let (cx, cy) = relative(leaf);
+                let dot = x * cx + y * cy;
+                assert!(dot > x * x + y * y);
+                assert!((x * cy - y * cx).atan2(dot).abs() < half_span);
+            }
+            head += count + 1;
+        }
+        for (i, &(x, y, w, h)) in boxes.iter().enumerate() {
+            for &(cx, cy, cw, ch) in &boxes[..i] {
+                assert!((x - cx).abs() > (w + cw) / 2.0 || (y - cy).abs() > (h + ch) / 2.0);
+            }
+        }
+    }
+
+    #[test]
     fn statement_terminators_are_stripped_but_entities_stay() {
         assert_eq!(strip_statement_terminator("    classDef a fill:#fff,color:#000;"), "    classDef a fill:#fff,color:#000");
         assert_eq!(strip_statement_terminator("A --> B; ;  "), "A --> B");
@@ -1244,7 +1290,8 @@ fn desugar_edges(line: &str) -> Vec<String> {
 /// 4. Edge extraction, arrow normalization, and Cartesian product expansion for `&`.
 pub fn sanitize_mermaid(code: &str) -> String {
     let kind = rusty_mermaid::detect(code);
-    if matches!(kind, Some(rusty_mermaid::DiagramKind::Sequence)) {
+    // Mindmap indentation defines parentage. Never stitch labels as flowchart edges.
+    if matches!(kind, Some(rusty_mermaid::DiagramKind::Sequence | rusty_mermaid::DiagramKind::Mindmap)) {
         let mut out = String::with_capacity(code.len());
         for line in code.lines() {
             let line = strip_statement_terminator(line);
@@ -2707,6 +2754,14 @@ pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64
         if find_attr_range(&inner, axis).is_some() {
             inner = set_or_insert_attr(&inner, axis, "0");
         }
+    }
+    if rx >= -1e-4
+        && ry >= -1e-4
+        && rx + rw <= nat_w + 1e-4
+        && ry + rh <= nat_h + 1e-4
+        && find_attr_range(&inner, "filter").is_none()
+    {
+        inner = set_or_insert_attr(&inner, "overflow", "visible");
     }
     format!(
         r#"{}<svg xmlns="http://www.w3.org/2000/svg" width="{rw}" height="{rh}" viewBox="{rx} {ry} {rw} {rh}">{inner}{}</svg>"#,

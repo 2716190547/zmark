@@ -7,12 +7,16 @@ fn diagram_rgb(color: Hsla) -> DiagramColor {
     DiagramColor::rgb(byte(rgb.r), byte(rgb.g), byte(rgb.b))
 }
 
+fn contrast_ratio(a: Hsla, b: Hsla) -> f64 {
+    let la = diagram_rgb(a).luminance();
+    let lb = diagram_rgb(b).luminance();
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
 /// Keep the requested hue and change its tone only as far as the backgrounds require.
 fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> Hsla {
-    let luminances = backgrounds.map(|bg| diagram_rgb(bg).luminance());
     let score = |c| {
-        let l = diagram_rgb(c).luminance();
-        luminances.iter().map(|&b| (l.max(b) + 0.05) / (l.min(b) + 0.05)).fold(f64::INFINITY, f64::min)
+        backgrounds.iter().map(|&bg| contrast_ratio(c, bg)).fold(f64::INFINITY, f64::min)
     };
     if score(fg) >= minimum { return fg; }
     let end = if score(black()) > score(white()) { black() } else { white() };
@@ -31,14 +35,32 @@ pub fn init_components(cx: &mut App) {
     }
 }
 
+struct SyncedComponentFont(&'static str);
+impl gpui::Global for SyncedComponentFont {}
+
 /// Keeps gpui-component's root font (settings window, inputs, menus) on the
-/// chosen body font, and restores its own default when none is chosen.
+/// chosen body font, and restores its own default when switching back from a
+/// custom font without fighting `resolve_default_font`.
 fn sync_component_font(cx: &mut App) {
     use gpui_component::Theme;
-    static COMPONENT_DEFAULT: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
-    let default = COMPONENT_DEFAULT.get_or_init(|| Theme::global(cx).font_family.clone()).clone();
     let ui = crate::platform::ui_font();
-    let wanted: SharedString = if ui == crate::platform::DEFAULT_UI_FONT { default } else { ui.into() };
+    let prev = cx.try_global::<SyncedComponentFont>().map(|s| s.0);
+    if ui == crate::platform::DEFAULT_UI_FONT {
+        if prev != Some(ui) {
+            cx.set_global(SyncedComponentFont(ui));
+            if prev.is_some() {
+                let default_family = Theme::default().font_family;
+                if Theme::global(cx).font_family != default_family {
+                    Theme::update(cx, |native| native.font_family = default_family);
+                }
+            }
+        }
+        return;
+    }
+    if prev != Some(ui) {
+        cx.set_global(SyncedComponentFont(ui));
+    }
+    let wanted: SharedString = ui.into();
     if Theme::global(cx).font_family != wanted {
         Theme::update(cx, |native| native.font_family = wanted);
     }
@@ -46,11 +68,11 @@ fn sync_component_font(cx: &mut App) {
 
 pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
     use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
-    sync_component_font(cx);
     let mode = if theme.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
     if Theme::global(cx).mode != mode {
         Theme::change(mode, None, cx);
     }
+    sync_component_font(cx);
     let mut colors = Theme::global(cx).colors;
     colors.background = theme.surface;
     colors.foreground = theme.text_primary;
@@ -82,6 +104,14 @@ pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window,
     window.set_rem_size(rem_size);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TooltipColors {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub text: Hsla,
+    pub subtitle: Hsla,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThemeColors {
     #[allow(dead_code)]
@@ -90,6 +120,7 @@ pub struct ThemeColors {
     pub name: &'static str,
     pub is_dark: bool,
     pub mermaid_default_colors: bool,
+    pub use_system_selection: bool,
     pub native_selection: Option<(bool, Hsla, Hsla)>,
     pub bg: Hsla,
     pub surface: Hsla,
@@ -209,38 +240,106 @@ impl ThemeColors {
         }
     }
 
-    /// Adaptive selection background:
-    /// In default and claude palettes, slightly warm-tinted selection background per Phase H specification.
-    /// Other light palettes keep a neutral translucent tint. Other dark palettes tint the
-    /// selection with their accent: a 7% text-colour wash had only 1.1-1.4:1 contrast against
-    /// the surface and was nearly invisible.
-    pub fn selection_bg(&self) -> Hsla {
-        if let Some((_, background, _)) = self.native_selection { return background; }
-        match self.id {
-            "default" => {
-                if self.is_dark {
-                    Hsla { h: 32.0 / 360.0, s: 0.35, l: 0.60, a: 0.26 }
-                } else {
-                    Hsla { h: 38.0 / 360.0, s: 0.70, l: 0.52, a: 0.40 }
-                }
-            }
-            "claude" => {
-                if self.is_dark {
-                    Hsla { h: 35.0 / 360.0, s: 0.45, l: 0.60, a: 0.26 }
-                } else {
-                    Hsla { h: 35.0 / 360.0, s: 0.75, l: 0.52, a: 0.40 }
-                }
-            }
-            _ if self.is_dark => self
-                .accent
-                .opacity(if self.id == "solarized" { 0.26 } else { 0.30 }),
-            _ => self.accent.opacity(0.30),
+    /// Selection highlight used when "Theme" selection mode is active:
+    /// Default matches the sidebar's `control_selection_bg()`, while other palettes
+    /// derive a readable highlight from `accent`.
+    pub fn theme_selection_bg(&self) -> Hsla {
+        if self.id == "default" {
+            return self.control_selection_bg();
         }
+        let accent = self.accent;
+        let (s, l, a) = if accent.s < 0.05 {
+            (
+                accent.s,
+                if self.is_dark { 0.58 } else { 0.50 },
+                if self.is_dark { 0.34 } else { 0.30 },
+            )
+        } else if self.is_dark {
+            (accent.s.clamp(0.24, 0.80), accent.l.clamp(0.48, 0.62), 0.36)
+        } else {
+            (accent.s.clamp(0.24, 0.85), accent.l.clamp(0.45, 0.56), 0.35)
+        };
+        let bg = Hsla { h: accent.h, s, l, a };
+        if self.is_dark {
+            let mut best = bg;
+            let blended = self.surface.blend(bg);
+            if contrast_ratio(self.text_primary, blended) < 2.6 {
+                let dark_l = accent.l.clamp(0.38, 0.56);
+                for candidate_a in [0.30, 0.28, 0.24] {
+                    let candidate = Hsla { h: accent.h, s, l: dark_l, a: candidate_a };
+                    let over = self.surface.blend(candidate);
+                    if contrast_ratio(over, self.surface) >= 1.45
+                        && contrast_ratio(self.text_primary, over) >= 2.6
+                    {
+                        best = candidate;
+                        break;
+                    }
+                }
+            }
+            return best;
+        }
+        bg
+    }
+
+    /// Adaptive text selection background:
+    /// Uses native OS selection when enabled and available, otherwise derives from the theme accent.
+    pub fn selection_bg(&self) -> Hsla {
+        if self.use_system_selection {
+            if let Some((_, background, _)) = self.native_selection {
+                return background;
+            }
+        }
+        self.theme_selection_bg()
+    }
+
+    pub fn inactive_selection_bg(&self) -> Hsla {
+        if self.is_dark {
+            Hsla { h: 212.0 / 360.0, s: 0.10, l: 0.65, a: 0.20 }
+        } else {
+            Hsla { h: 212.0 / 360.0, s: 0.08, l: 0.50, a: 0.20 }
+        }
+    }
+
+    /// Preview selection background rendered behind text without overriding syntax colors.
+    pub fn preview_selection_bg(&self, focused: bool) -> Hsla {
+        if !focused {
+            return self.inactive_selection_bg();
+        }
+        if self.use_system_selection {
+            if let Some((active, native_bg, _)) = self.native_selection {
+                if !active {
+                    return self.inactive_selection_bg();
+                }
+                if native_bg.a > 0.85 {
+                    let s = if native_bg.s < 0.15 {
+                        native_bg.s
+                    } else if self.is_dark {
+                        native_bg.s.clamp(0.55, 0.80)
+                    } else {
+                        native_bg.s.clamp(0.55, 0.88)
+                    };
+                    let a = if self.is_dark { 0.36 } else { 0.30 };
+                    return Hsla { h: native_bg.h, s, l: 0.56, a };
+                }
+                return native_bg;
+            }
+        }
+        self.theme_selection_bg()
     }
 
     /// Shared control selection, independent of document text selection.
     pub fn destructive_text(&self) -> Hsla {
         if self.is_dark { rgb(0xff8a80).into() } else { rgb(0xb42318).into() }
+    }
+
+    /// Readable warm warning text color against the sidebar and window background.
+    pub fn warning_text(&self) -> Hsla {
+        let base: Hsla = if self.is_dark {
+            rgb(0xfbbf24).into()
+        } else {
+            rgb(0xb45309).into()
+        };
+        readable(base, [self.bg], 4.5)
     }
 
     pub fn control_selection_bg(&self) -> Hsla {
@@ -265,6 +364,23 @@ impl ThemeColors {
         self.text_primary.opacity(0.04)
     }
 
+    /// Soft, theme-adaptive colors for sidebar hover tooltips.
+    pub fn tooltip_colors(&self) -> TooltipColors {
+        let base_bg = if self.is_dark {
+            self.surface.lighten(0.05)
+        } else {
+            self.reading_surface()
+        };
+        let text = readable(self.text_muted, [base_bg], 4.5);
+        let subtitle = readable(self.text_muted, [base_bg], 3.5).opacity(0.82);
+        TooltipColors {
+            bg: base_bg.opacity(0.96),
+            border: self.border,
+            text,
+            subtitle,
+        }
+    }
+
     /// Reading blocks use warm fills and a sage quote rail on light paper.
     pub fn blockquote_border(&self) -> Hsla {
         if self.uses_light_paper() { self.accent.opacity(0.76) } else { self.text_primary.opacity(0.15) }
@@ -287,6 +403,10 @@ impl ThemeColors {
         (readable(self.text_muted, canvas, 4.5), readable(self.accent, canvas, 4.5))
     }
 
+    pub fn code_gutter_color(&self) -> Hsla {
+        readable(self.text_muted, [self.code_bg], 3.5).opacity(0.48)
+    }
+
     pub fn table_border(&self) -> Hsla {
         self.paper_ink(0.32, 0.08)
     }
@@ -300,10 +420,19 @@ impl ThemeColors {
     }
 
     pub fn text_selection_foreground(&self) -> Hsla {
-        self.native_selection.map(|(_, _, foreground)| foreground).unwrap_or(self.text_primary)
+        if self.use_system_selection {
+            if let Some((_, _, foreground)) = self.native_selection {
+                return foreground;
+            }
+        }
+        self.text_primary
     }
 
     pub fn refresh_native_selection(&mut self, active: bool) {
+        if !self.use_system_selection {
+            self.native_selection = None;
+            return;
+        }
         if self.native_selection.is_none_or(|(was_active, _, _)| was_active != active) {
             self.native_selection = crate::platform::text_selection_colors(self.is_dark, active)
                 .map(|(background, foreground)| (active, background, foreground));
@@ -485,6 +614,8 @@ impl ThemeColors {
             Self::resolve(&preferences.palette, is_dark)
         };
         theme.mermaid_default_colors = preferences.mermaid_default_colors;
+        theme.use_system_selection =
+            preferences.text_selection_color == zmark_core::config::TextSelectionColor::System;
         theme
     }
 
@@ -515,6 +646,7 @@ impl ThemeColors {
                 name: "Default",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x181716).into(),      // Warm deep espresso (#181716)
                 surface: rgb(0x21201e).into(), // Warm dark stone surface (#21201E)
                 border: rgb(0x32302d).into(),  // Warm dark hairline divider (#32302D)
@@ -544,6 +676,7 @@ impl ThemeColors {
                 name: "Default",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xf5f4f0).into(),      // Warm stone paper for window & sidebar (#F5F4F0)
                 surface: rgb(0xffffff).into(), // Pure crisp white paper canvas (#FFFFFF)
                 border: rgb(0xe6e4de).into(),  // Delicate warm stone hairline divider (#E6E4DE)
@@ -577,6 +710,7 @@ impl ThemeColors {
                 name: "Claude Warm",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x1a1917).into(),
                 surface: rgb(0x24221f).into(),
                 border: rgb(0x36332e).into(),
@@ -606,6 +740,7 @@ impl ThemeColors {
                 name: "Claude Warm",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xfaf9f6).into(),
                 surface: rgb(0xf3efea).into(),
                 border: rgb(0xe6dfd5).into(),
@@ -639,6 +774,7 @@ impl ThemeColors {
                 name: "macOS Vibrant",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x1c1c1e).into(),
                 surface: rgb(0x2c2c2e).into(),
                 border: rgb(0x3a3a3c).into(),
@@ -668,6 +804,7 @@ impl ThemeColors {
                 name: "macOS Vibrant",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xeeeeef).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xdcdce0).into(),
@@ -701,6 +838,7 @@ impl ThemeColors {
                 name: "Tokyo Night",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x1a1b26).into(),
                 surface: rgb(0x1f2335).into(),
                 border: rgb(0x292e42).into(),
@@ -730,6 +868,7 @@ impl ThemeColors {
                 name: "Tokyo Night",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xe1e2e7).into(),
                 surface: rgb(0xd5d6db).into(),
                 border: rgb(0xb4b5b9).into(),
@@ -763,6 +902,7 @@ impl ThemeColors {
                 name: "Nord",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x2e3440).into(),
                 surface: rgb(0x3b4252).into(),
                 border: rgb(0x434c5e).into(),
@@ -792,6 +932,7 @@ impl ThemeColors {
                 name: "Nord",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xeceff4).into(),
                 surface: rgb(0xe5e9f0).into(),
                 border: rgb(0xd8dee9).into(),
@@ -825,6 +966,7 @@ impl ThemeColors {
                 name: "GitHub Modern",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x0d1117).into(),
                 surface: rgb(0x161b22).into(),
                 border: rgb(0x30363d).into(),
@@ -854,6 +996,7 @@ impl ThemeColors {
                 name: "GitHub Modern",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xf4f6f8).into(),
                 surface: rgb(0xffffff).into(),
                 border: rgb(0xd0d7de).into(),
@@ -887,6 +1030,7 @@ impl ThemeColors {
                 name: "Solarized",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x002b36).into(),
                 surface: rgb(0x073642).into(),
                 border: rgb(0x586e75).into(),
@@ -916,6 +1060,7 @@ impl ThemeColors {
                 name: "Solarized",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xfdf6e3).into(),
                 surface: rgb(0xeee8d5).into(),
                 border: rgb(0x93a1a1).into(),
@@ -949,6 +1094,7 @@ impl ThemeColors {
                 name: "One Dark Pro",
                 is_dark: true,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0x21252b).into(),
                 surface: rgb(0x282c34).into(),
                 border: rgb(0x353b45).into(),
@@ -978,6 +1124,7 @@ impl ThemeColors {
                 name: "One Dark Pro",
                 is_dark: false,
                 mermaid_default_colors: true,
+                use_system_selection: true,
                 bg: rgb(0xfafafa).into(),
                 surface: rgb(0xf0f0f0).into(),
                 border: rgb(0xe0e0e0).into(),

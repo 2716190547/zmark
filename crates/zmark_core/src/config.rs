@@ -233,6 +233,7 @@ pub enum ShortcutActionId {
     ToggleSourceMode,
     ToggleSplitMode,
     TogglePreviewMode,
+    TogglePreviewInlineEdit,
     ToggleSettings,
     FindInFile,
     FindNext,
@@ -242,7 +243,7 @@ pub enum ShortcutActionId {
 }
 
 impl ShortcutActionId {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::OpenFileDialog,
         Self::NewDraft,
         Self::SaveFile,
@@ -254,6 +255,7 @@ impl ShortcutActionId {
         Self::ToggleSourceMode,
         Self::ToggleSplitMode,
         Self::TogglePreviewMode,
+        Self::TogglePreviewInlineEdit,
         Self::ToggleSettings,
         Self::FindInFile,
         Self::FindNext,
@@ -276,6 +278,7 @@ impl ShortcutActionId {
             Self::ToggleSourceMode => "source_mode",
             Self::ToggleSplitMode => "split_mode",
             Self::TogglePreviewMode => "preview_mode",
+            Self::TogglePreviewInlineEdit => "toggle_preview_inline_edit",
             Self::ToggleSettings => "open_settings",
             Self::FindInFile => "find_in_file",
             Self::FindNext => "find_next",
@@ -303,6 +306,7 @@ impl ShortcutActionId {
             Self::ToggleSourceMode => "secondary-1",
             Self::ToggleSplitMode => "secondary-2",
             Self::TogglePreviewMode => "secondary-3",
+            Self::TogglePreviewInlineEdit => "secondary-e",
             Self::ToggleSettings => "secondary-,",
             Self::FindInFile => "secondary-f",
             Self::FindNext => "secondary-g",
@@ -334,6 +338,7 @@ impl ShortcutActionId {
             | Self::ToggleSourceMode
             | Self::ToggleSplitMode
             | Self::TogglePreviewMode
+            | Self::TogglePreviewInlineEdit
             | Self::ToggleSettings => ShortcutGroup::ViewAndSidebar,
             Self::FindInFile
             | Self::FindNext
@@ -411,6 +416,17 @@ pub enum ThemeMode {
     Light,
 }
 
+/// How document text selection highlights are colored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSelectionColor {
+    /// Use the OS native text selection color (falls back to `Theme` when unavailable).
+    #[default]
+    System,
+    /// Derive the text selection highlight color from the active theme's accent color.
+    Theme,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -435,6 +451,35 @@ pub const MAX_COLUMN_WIDTH: f32 = 1600.0;
 
 fn default_line_height() -> f32 {
     1.6
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingMode {
+    #[default]
+    Standard,
+    Newsprint,
+    Book,
+    Compact,
+}
+
+impl ReadingMode {
+    pub const ALL: [Self; 4] = [
+        Self::Standard,
+        Self::Newsprint,
+        Self::Book,
+        Self::Compact,
+    ];
+
+    /// Editorial modes default to a serif family when the user keeps the platform default font.
+    pub const fn uses_serif_by_default(self) -> bool {
+        matches!(self, Self::Newsprint | Self::Book)
+    }
+
+    /// Editorial modes center standalone images and diagrams inside the reading column.
+    pub const fn centers_media(self) -> bool {
+        matches!(self, Self::Newsprint | Self::Book)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -481,6 +526,9 @@ pub struct Preferences {
     pub reduce_motion: bool,
     #[serde(default = "default_true")]
     pub mermaid_default_colors: bool,
+    /// Whether text selection highlights use the OS native color or the active theme's accent.
+    #[serde(default)]
+    pub text_selection_color: TextSelectionColor,
     /// Show the editor gutter line numbers.
     #[serde(default = "default_true")]
     pub show_line_numbers: bool,
@@ -490,6 +538,12 @@ pub struct Preferences {
     /// Click a preview block to edit its source in place (off: the preview is read-only).
     #[serde(default)]
     pub preview_inline_edit: bool,
+    /// Preview typography preset (`standard`, `newsprint`, `book`, or `compact`).
+    #[serde(default)]
+    pub reading_mode: ReadingMode,
+    /// Expand preview content to the full pane width instead of capping at `max_column_width`.
+    #[serde(default)]
+    pub preview_full_width: bool,
     /// Allow dragging the preview column edges to adjust reading width.
     #[serde(default = "default_true")]
     pub preview_width_resizable: bool,
@@ -546,9 +600,12 @@ impl Default for Preferences {
             auto_save_on_blur: true,
             reduce_motion: false,
             mermaid_default_colors: true,
+            text_selection_color: TextSelectionColor::System,
             show_line_numbers: true,
             show_tab_bar: false,
             preview_inline_edit: false,
+            reading_mode: ReadingMode::Standard,
+            preview_full_width: false,
             preview_width_resizable: true,
             include_beta_updates: false,
             config_version: CURRENT_CONFIG_VERSION,
@@ -634,6 +691,12 @@ impl Preferences {
         } else {
             val.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH)
         }
+    }
+
+    /// Returns the active preview column width cap, or `None` when full-width is selected.
+    pub fn effective_column_width(&self) -> Option<f32> {
+        (!self.preview_full_width)
+            .then_some(Self::sanitize_column_width(self.max_column_width))
     }
 
     pub fn sanitize_drawer_width(val: f32) -> f32 {

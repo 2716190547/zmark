@@ -1,9 +1,10 @@
+mod fan;
 pub mod ir;
 pub mod parser;
+mod routing;
 
 use rusty_mermaid_core::{
-    BBox, Color, PathSegment, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor,
-    TextStyle, Theme,
+    BBox, Color, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor, TextStyle, Theme,
     force_layout::{ForceConfig, ForceGraph, ForceNode, layout as force_layout},
 };
 
@@ -74,54 +75,99 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
 }
 
 fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
-    let style = TextStyle {
-        font_size: theme.font_size_node,
-        ..Default::default()
-    };
-    for node in flat_nodes.iter_mut() {
+    for (i, node) in flat_nodes.iter_mut().enumerate() {
+        let style = TextStyle {
+            font_size: if i == 0 {
+                theme.font_size_title
+            } else {
+                theme.font_size_node
+            },
+            ..Default::default()
+        };
         let ts = SimpleTextMeasure::measure_raw(&node.text, &style);
-        node.width = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
-        node.height = ts.height + NODE_PAD_Y * 2.0;
+        let w = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
+        let h = ts.height + NODE_PAD_Y * 2.0;
+        (node.width, node.height) = match node.shape {
+            MindmapShape::Circle | MindmapShape::Bang => {
+                let diameter = w.hypot(h)
+                    / if node.shape == MindmapShape::Bang {
+                        0.65
+                    } else {
+                        1.0
+                    };
+                (diameter, diameter)
+            }
+            MindmapShape::Cloud => (w * 1.1, h * 1.2),
+            MindmapShape::Hexagon => (w + h * 0.6, h),
+            _ => (w, h),
+        };
     }
-
-    let mut fg = ForceGraph::new();
+    if fan::layout(flat_nodes, edges) {
+        return;
+    }
+    let mut graph = ForceGraph::new();
     for (i, node) in flat_nodes.iter().enumerate() {
-        fg.add_node(ForceNode::new(i).with_size(node.width, node.height));
+        graph.add_node(ForceNode::new(i).with_size(node.width + 16.0, node.height + 12.0));
     }
-    for &(s, t) in edges {
-        fg.add_edge(s, t);
+    // Reverse preorder accumulates subtree weights before their parents.
+    let mut weights = vec![1usize; flat_nodes.len()];
+    for &(parent, child) in edges.iter().rev() {
+        weights[parent] += weights[child];
     }
+    let mut angles = vec![0.0; flat_nodes.len()];
+    let mut spans = vec![std::f64::consts::TAU; flat_nodes.len()];
+    for &(parent, child) in edges {
+        graph.add_edge(parent, child);
+        spans[child] = spans[parent] * weights[child] as f64 / (weights[parent] - 1) as f64;
+        angles[child] = angles[parent];
+        angles[parent] += spans[child];
+        let angle = angles[child] + spans[child] / 2.0;
+        let r = 180.0 * flat_nodes[child].depth as f64;
+        graph.nodes[child].x = r * angle.cos();
+        graph.nodes[child].y = r * angle.sin();
+    }
+    graph.nodes[0].fixed = true;
+    force_layout(&mut graph, &ForceConfig::tree());
+    for (node, position) in flat_nodes.iter_mut().zip(graph.nodes) {
+        node.x = position.x;
+        node.y = position.y;
+    }
+    separate_labels(flat_nodes);
+}
 
-    seed_tree_positions(&mut fg, edges, flat_nodes);
-    fg.nodes[0].fixed = true;
-    force_layout(&mut fg, &ForceConfig::tree());
-
-    for (i, fnode) in fg.nodes.iter().enumerate() {
-        flat_nodes[i].x = fnode.x;
-        flat_nodes[i].y = fnode.y;
+// Preserve the force layout's horizontal positions and vertical ordering on
+// each side of the root. Only push outward when the padded bounds collide.
+fn separate_labels(nodes: &mut [FlatNode]) {
+    let mut order: Vec<_> = (0..nodes.len()).collect();
+    order.sort_by(|&a, &b| nodes[a].y.abs().total_cmp(&nodes[b].y.abs()));
+    for (k, &i) in order.iter().enumerate() {
+        let direction = nodes[i].y.signum();
+        for &j in &order[..k] {
+            if (nodes[i].x - nodes[j].x).abs() < (nodes[i].width + nodes[j].width) / 2.0 + 12.0 {
+                let clearance = (nodes[i].height + nodes[j].height) / 2.0 + 12.0;
+                let limit = direction * nodes[j].y + clearance;
+                nodes[i].y = direction * (direction * nodes[i].y).max(limit);
+            }
+        }
     }
 }
 
 fn render_mindmap_edges(scene: &mut Scene, flat_nodes: &[FlatNode], edges: &[(usize, usize)]) {
-    for &(parent_idx, child_idx) in edges {
-        let p = &flat_nodes[parent_idx];
+    let labels: Vec<_> = flat_nodes
+        .iter()
+        .map(|n| BBox::new(n.x, n.y, n.width, n.height))
+        .collect();
+    let paths = routing::route(&labels, edges);
+    for (&(parent_idx, child_idx), segments) in edges.iter().zip(paths) {
         let c = &flat_nodes[child_idx];
         let color = section_color(c.section);
-        let alpha_color = Color::rgba(color.r, color.g, color.b, 150);
-
-        let mid_x = (p.x + c.x) / 2.0;
+        let primary = parent_idx == 0;
+        let alpha_color = Color::rgba(color.r, color.g, color.b, if primary { 215 } else { 160 });
         scene.push(Primitive::Path {
-            segments: vec![
-                PathSegment::MoveTo(Point::new(p.x, p.y)),
-                PathSegment::CubicTo {
-                    cp1: Point::new(mid_x, p.y),
-                    cp2: Point::new(mid_x, c.y),
-                    to: Point::new(c.x, c.y),
-                },
-            ],
+            segments,
             style: Style {
                 stroke: Some(alpha_color),
-                stroke_width: Some(2.0),
+                stroke_width: Some(if primary { 3.0 } else { 2.0 }),
                 ..Default::default()
             },
             marker_start: None,
@@ -205,7 +251,7 @@ fn flatten(
 ) {
     let idx = nodes.len();
     nodes.push(FlatNode {
-        text: node.text.clone(),
+        text: crate::common::layout::normalize_br_tags(&node.text).into_owned(),
         shape: node.shape,
         depth,
         section,
@@ -221,63 +267,6 @@ fn flatten(
     for (ci, child) in node.children.iter().enumerate() {
         let child_section = if depth == 0 { ci } else { section };
         flatten(child, nodes, edges, Some(idx), depth + 1, child_section);
-    }
-}
-
-/// Seed ForceGraph positions using radial tree layout.
-/// Root at (0,0), children spread at angles proportional to subtree size.
-fn seed_tree_positions(fg: &mut ForceGraph, edges: &[(usize, usize)], nodes: &[FlatNode]) {
-    use std::f64::consts::TAU;
-
-    if fg.nodes.is_empty() {
-        return;
-    }
-    fg.nodes[0].x = 0.0;
-    fg.nodes[0].y = 0.0;
-
-    // Build children map
-    let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    for &(parent, child) in edges {
-        children_of[parent].push(child);
-    }
-
-    // Count subtree sizes for proportional angle allocation
-    let mut subtree_size: Vec<usize> = vec![1; nodes.len()];
-    // Bottom-up: process deepest first
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by(|a, b| nodes[*b].depth.cmp(&nodes[*a].depth));
-    for &i in &order {
-        let child_sum: usize = children_of[i].iter().map(|&c| subtree_size[c]).sum();
-        subtree_size[i] = 1 + child_sum;
-    }
-
-    // BFS from root, assigning positions
-    let radius_per_depth = 180.0;
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back((0usize, 0.0f64, TAU)); // (node_idx, angle_start, angle_span)
-
-    while let Some((idx, angle_start, angle_span)) = queue.pop_front() {
-        let children = &children_of[idx];
-        if children.is_empty() {
-            continue;
-        }
-
-        let total_weight: usize = children.iter().map(|&c| subtree_size[c]).sum();
-        let mut current_angle = angle_start;
-
-        for &child in children {
-            let weight = subtree_size[child] as f64 / total_weight.max(1) as f64;
-            let child_span = angle_span * weight;
-            let mid_angle = current_angle + child_span / 2.0;
-            let depth = nodes[child].depth as f64;
-            let r = depth * radius_per_depth;
-
-            fg.nodes[child].x = r * mid_angle.cos();
-            fg.nodes[child].y = r * mid_angle.sin();
-
-            queue.push_back((child, current_angle, child_span));
-            current_angle += child_span;
-        }
     }
 }
 
@@ -338,7 +327,7 @@ fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color
         }
         MindmapShape::Cloud => {
             scene.push(Primitive::Rect {
-                bbox: BBox::new(x, y, w * 1.1, h * 1.2),
+                bbox: BBox::new(x, y, w, h),
                 rx: h,
                 ry: h,
                 style: shape_style,
@@ -366,6 +355,7 @@ fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusty_mermaid_core::PathSegment;
 
     fn render(input: &str) -> Scene {
         let d = parser::parse(input).unwrap();

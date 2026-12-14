@@ -339,8 +339,11 @@ async fn folder_transition_reverses_without_a_jump_and_collapsed_children_are_in
     let root = cx.update(|_, cx| view.read(cx).state.workspace_roots[0].path.clone());
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)));
     cx.update(|window, cx| { window.draw(cx).clear(cx); });
-    cx.executor().advance_clock(std::time::Duration::from_millis(300));
-    cx.update(|window, cx| { window.draw(cx).clear(cx); });
+    cx.executor().advance_clock(std::time::Duration::from_millis(80));
+    cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
+    });
     let before_reverse = cx.debug_bounds("drawer_roots_section").unwrap().size.height;
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)));
     cx.update(|window, cx| { window.draw(cx).clear(cx); });
@@ -351,6 +354,7 @@ async fn folder_transition_reverses_without_a_jump_and_collapsed_children_are_in
         if open { view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)); }
     });
     cx.update(|window, cx| {
+        window.simulate_next_frame(cx);
         let _ = window.draw(cx);
     });
     let selector: &'static str =
@@ -408,6 +412,10 @@ async fn folder_expand_grows_the_tree_height_smoothly_instead_of_jumping(cx: &mu
     let advance = |cx: &mut VisualTestContext, ms: u64| {
         cx.update(|window, cx| { window.draw(cx).clear(cx); });
         cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
     };
     let toggle = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)))

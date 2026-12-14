@@ -124,6 +124,7 @@ fn test_workspace_root_missing_recovery() {
         entries_used: 0,
         files_used: 0,
         deferred: false,
+        mtime: None,
     });
     assert_eq!(state.workspace_roots.len(), 1);
     assert!(state.workspace_roots[0].is_missing);
@@ -230,6 +231,7 @@ fn test_workspace_root_missing_root_blocks_nesting() {
         entries_used: 0,
         files_used: 0,
         deferred: false,
+        mtime: None,
     });
 
     // Attempting to add a real subdirectory under a missing root is rejected
@@ -252,6 +254,7 @@ fn test_workspace_root_missing_root_blocks_nesting() {
         entries_used: 0,
         files_used: 0,
         deferred: false,
+        mtime: None,
     });
 
     let idx = state2.add_workspace_root(real_parent.clone()).unwrap();
@@ -968,6 +971,7 @@ fn test_root_label_disambiguation_hierarchical() {
         entries_used: 0,
         files_used: 0,
         deferred: false,
+        mtime: None,
     }];
     assert_eq!(root_label(&single_root, 0), "notes");
 
@@ -982,6 +986,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
         WorkspaceRoot {
             path: std::path::PathBuf::from("/home/personal/notes"),
@@ -992,6 +997,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
         WorkspaceRoot {
             path: std::path::PathBuf::from("/other/unique_repo"),
@@ -1002,6 +1008,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
     ];
     assert_eq!(
@@ -1026,6 +1033,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
         WorkspaceRoot {
             path: std::path::PathBuf::from("/path2/shared/notes"),
@@ -1036,6 +1044,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
     ];
     assert_eq!(
@@ -1060,6 +1069,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
         WorkspaceRoot {
             path: std::path::PathBuf::from("/path2/backup/notes"),
@@ -1070,6 +1080,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
     ];
     // Normal root 0 does not conflict with missing root 1 -> short name
@@ -1088,6 +1099,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
         WorkspaceRoot {
             path: std::path::PathBuf::from("/path2/backup/notes"),
@@ -1098,6 +1110,7 @@ fn test_root_label_disambiguation_hierarchical() {
             entries_used: 0,
             files_used: 0,
             deferred: false,
+            mtime: None,
         },
     ];
     assert_eq!(root_label(&two_missing, 0), "notes \u{2014} shared");
@@ -1113,6 +1126,7 @@ fn test_root_label_disambiguation_hierarchical() {
         entries_used: 0,
         files_used: 0,
         deferred: false,
+        mtime: None,
     }];
     assert_eq!(root_label(&root_slash, 0), "/");
     assert_eq!(root_label(&single_root, 99), "");

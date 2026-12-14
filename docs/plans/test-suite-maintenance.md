@@ -62,3 +62,12 @@
 发布门禁发现 `folder_name_selects_and_renames_in_the_sidebar_without_switching_document` 仍要求“单击名称不展开”，与用户已确认的整行点击展开需求冲突。更新为单击展开、双击保留展开并重命名；文件内容、当前文档和实际重命名断言继续保留。Windows NSIS 删除过期的 0.2.1 默认版本，必须显式传入 manifest 版本，避免手动打包产生旧版本标签。
 
 灯箱预算/写失败回归继续保留：两个测试仍指向 `_v2.svg`，生产已使用按视口预算的 `_v3.svg`，导致故障注入未阻挡真实写入路径。同步当前缓存版本，并在注入前清除同一测试遗留的目标文件、断言阻挡目录创建成功；像素预算、可见回退和失败缓存不得入库的原断言均保留。
+
+## 2026-12-09：0.2.21-beta.1 前测试精简
+
+| 清理项 | 证据与保留的保护 |
+| --- | --- |
+| 删除 `tests/lightbox_paper_canvas_test.rs`（1 个独立二进制）并同步 `scripts/dev_check.sh` | 原灯箱源码断言此前已移除，仅剩的 `test_theme_hover_bg_properties`（`hover_bg == text_primary.opacity(0.04)`）已在 `app_state/clean_palette_and_code_style_test.rs` 覆盖。 |
+| 删除 `app_state/settings_about_layout_test.rs`、`app_state/topbar_icons_optical_balance_test.rs` 及两处 `preview.rs` 源码字符串断言（`clean_palette_and_code_style_test::test_preview_code_syntax_styling_contract`、`syntax_bullet_and_list_marker_test::test_preview_task_list_checkbox_uses_syntax_bullet`） | 不走渲染入口的 `include_str!` / `read_to_string` 实现细节匹配与 SVG `stroke-width` 常量锁死；资产存在/可加载由 `asset_registration_test.rs` 覆盖，渲染高亮与对比度由 `phase_i_syntax_and_warm_palette_test.rs` 与调色板对比度矩阵测试覆盖。 |
+| 精简 `app_media/mermaid_icon_button_test.rs`、`app_state/settings_modern_ui_test.rs`、`app_state/header_drawer_polish_test.rs` 重复/脆弱项 | 删除 `preview.rs` 源码扫 `'🔍'`、重复的 `selection_bg`/`hover_bg` 检查、Segmented 控件明度字面量快照与重复的 10 语种 `line_height_label` 检查；保留真实 `icons/maximize.svg` 资产校验、`mermaid_zoom_hint` 校验、行高持久化/旧配置兼容及模式标签颜色/安全区内边距检查。 |
+| 删除 `app_editor/stage_b_preview_interaction_test::test_preview_wrapped_text_hit_testing` | 仅调底层旧 helper，真实渲染折行命中与点击选区已由 `phase_h_b1_real_geometry.rs` 与 `app_preview/preview_selection_interaction_test.rs` 覆盖；同文件焦点隔离、分栏连续宽度复用与切视图清选区测试保留。 |

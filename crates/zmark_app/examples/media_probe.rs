@@ -43,9 +43,10 @@ fn main() {
     gpui_platform::application().with_assets(AppAssets).run(move |cx| {
         cx.activate(true);
         let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(200.), px(100.)), cx))), ..Default::default() };
-        let window = cx.open_window(options, |_, cx| cx.new(|_| Probe { shared: image.clone(), image, step: 0 })).unwrap();
+        let opening = cx.open_window(options, |_, cx| cx.new(|_| Probe { shared: image.clone(), image, step: 0 }));
         let weak = weak.clone();
         cx.spawn(async move |cx| {
+            let window = opening.await.unwrap();
             for step in 0..5 {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
                 cx.update_window(window.into(), |_, window, cx| { window.draw(cx).clear(cx); }).unwrap();

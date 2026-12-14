@@ -187,8 +187,14 @@ fn test_file_tree_scan_populates_mtime_cached() {
     assert_eq!(&mtime_str[10..11], " ");
     assert_eq!(&mtime_str[13..14], ":");
 
-    // Directory node has mtime None
+    // Directory node also caches mtime in YYYY/MM/DD HH:mm format
     let dir_node = nodes.iter().find(|n| n.is_dir).expect("dir node must exist");
     assert_eq!(dir_node.name, "SubFolder");
-    assert!(dir_node.mtime.is_none(), "Directory node must have None mtime");
+    assert!(dir_node.mtime.is_some(), "Scanned directory node must cache mtime string");
+    let dir_mtime_str = dir_node.mtime.as_ref().unwrap();
+    assert_eq!(dir_mtime_str.len(), 16, "dir mtime string must be 16 chars: YYYY/MM/DD HH:mm");
+    assert_eq!(&dir_mtime_str[4..5], "/");
+    assert_eq!(&dir_mtime_str[7..8], "/");
+    assert_eq!(&dir_mtime_str[10..11], " ");
+    assert_eq!(&dir_mtime_str[13..14], ":");
 }

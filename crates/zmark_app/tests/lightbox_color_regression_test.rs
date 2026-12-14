@@ -286,6 +286,7 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
             drops_before + 1,
             "close_lightbox must increment TEST_DROP_IMAGE_COUNT"
         );
+        let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img1));
     });
 
@@ -317,8 +318,8 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
             drops_before + 1,
             "replacement open_lightbox must increment TEST_DROP_IMAGE_COUNT"
         );
-        assert!(!window.has_image_atlas_entry(&img2));
         let _ = window.draw(app);
+        assert!(!window.has_image_atlas_entry(&img2));
     });
 
     // --- Path 3: on_document_swapped ---
@@ -347,6 +348,7 @@ async fn test_lightbox_three_release_paths_drop_texture_and_remove_asset(cx: &mu
             drops_before + 1,
             "on_document_swapped must increment TEST_DROP_IMAGE_COUNT"
         );
+        let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img3));
     });
 

@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use zmark_core::config::{Preferences, ThemeMode};
+use zmark_core::config::{Preferences, ReadingMode, ThemeMode};
 use zmark_core::i18n::SupportedLocale;
 use tempfile::tempdir;
 
@@ -8,6 +8,9 @@ fn test_default_preferences() {
     let pref = Preferences::default();
     assert_eq!(pref.font_size, 16.0);
     assert_eq!(pref.max_column_width, 760.0);
+    assert_eq!(pref.reading_mode, ReadingMode::Standard);
+    assert!(!pref.preview_full_width);
+    assert_eq!(pref.effective_column_width(), Some(760.0));
     assert_eq!(pref.theme, ThemeMode::Auto);
     assert_eq!(pref.palette, "default");
     assert_eq!(pref.locale, SupportedLocale::Auto);
@@ -30,6 +33,8 @@ fn test_save_and_load_preferences() {
     custom.theme = ThemeMode::Dark;
     custom.palette = "tokyo-night".into();
     custom.locale = SupportedLocale::ZhCn;
+    custom.reading_mode = ReadingMode::Newsprint;
+    custom.preview_full_width = true;
     custom.max_column_width = 750.0;
     custom.workspace_roots = vec![PathBuf::from("/test/path/a"), PathBuf::from("/test/path/b")];
 
@@ -42,7 +47,10 @@ fn test_save_and_load_preferences() {
     assert_eq!(loaded.theme, ThemeMode::Dark);
     assert_eq!(loaded.palette, "tokyo-night");
     assert_eq!(loaded.locale, SupportedLocale::ZhCn);
+    assert_eq!(loaded.reading_mode, ReadingMode::Newsprint);
+    assert!(loaded.preview_full_width);
     assert_eq!(loaded.max_column_width, 750.0);
+    assert_eq!(loaded.effective_column_width(), None);
     assert_eq!(
         loaded.workspace_roots,
         vec![PathBuf::from("/test/path/a"), PathBuf::from("/test/path/b")]
@@ -56,6 +64,10 @@ fn test_load_without_workspace_roots_defaults_to_empty() {
     std::fs::write(&config_path, "font_family = 'Monaco'\nfont_size = 14.0\nline_height = 1.5\nmax_column_width = 800.0\ntheme = 'dark'\npalette = 'default'\nlocale = 'auto'\ntab_size = 4\n").unwrap();
     let loaded = Preferences::load_from_path(&config_path).expect("Load should succeed");
     assert_eq!(loaded.font_family, "Monaco");
+    assert_eq!(loaded.reading_mode, ReadingMode::Standard);
+    assert!(!loaded.preview_full_width);
+    assert_eq!(loaded.max_column_width, 800.0);
+    assert_eq!(loaded.effective_column_width(), Some(800.0));
     assert!(loaded.workspace_roots.is_empty());
 }
 

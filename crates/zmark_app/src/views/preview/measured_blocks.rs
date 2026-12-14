@@ -11,7 +11,7 @@
 
 use gpui::{
     point, px, relative, size, AnyElement, App, AvailableSpace, Bounds, ContentMask, Element,
-    ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Style, Window,
+    ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Style, Window,
 };
 
 use super::virtual_list::MeasurementSink;
@@ -74,14 +74,6 @@ impl MeasuredBlocks {
             sink,
             motions,
         }
-    }
-}
-
-impl IntoElement for MeasuredBlocks {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

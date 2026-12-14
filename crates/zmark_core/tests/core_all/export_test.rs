@@ -1,5 +1,6 @@
 use zmark_core::ast::parse_markdown;
-use zmark_core::export::export_html;
+use zmark_core::config::ReadingMode;
+use zmark_core::export::{export_html, export_html_with_column_width, export_html_with_options};
 
 #[test]
 fn exported_links_reject_active_protocols_but_keep_web_mail_and_relative_urls() {
@@ -51,4 +52,30 @@ fn test_export_toc_and_html_breaks() {
     assert!(html.contains("href=\"#heading-1\""));
     assert!(html.contains("<a id=\"heading-1\"></a><h1>Alpha</h1>"));
     assert!(html.contains("<p>Hello<br>World</p>"));
+}
+
+#[test]
+fn test_export_html_respects_column_width_and_reading_modes() {
+    let doc = parse_markdown("# Heading\n\n## Section\n\nBody text.");
+
+    let full_width = export_html_with_column_width(&doc, "Full", None);
+    assert!(full_width.contains("max-width: none;"));
+    assert!(full_width.contains("margin: 0;"));
+
+    let centered = export_html_with_column_width(&doc, "Centered", Some(960.0));
+    assert!(centered.contains("max-width: 960px;"));
+    assert!(centered.contains("margin: 0 auto;"));
+
+    let newsprint = export_html_with_options(&doc, "Newsprint", Some(760.0), ReadingMode::Newsprint);
+    assert!(newsprint.contains("text-align: center;"));
+    assert!(newsprint.contains("width: 48px;"));
+    assert!(newsprint.contains("Songti SC"));
+
+    let book = export_html_with_options(&doc, "Book", Some(760.0), ReadingMode::Book);
+    assert!(book.contains("width: 120px;"));
+    assert!(book.contains("line-height: 1.9;"));
+
+    let compact = export_html_with_options(&doc, "Compact", None, ReadingMode::Compact);
+    assert!(compact.contains("max-width: none;"));
+    assert!(compact.contains("line-height: 1.55;"));
 }

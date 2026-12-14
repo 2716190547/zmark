@@ -102,14 +102,6 @@ impl ThumbState {
     }
 }
 
-impl IntoElement for SlideThumb {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SlideThumb {
     type RequestLayoutState = ();
     type PrepaintState = Option<AnyElement>;
