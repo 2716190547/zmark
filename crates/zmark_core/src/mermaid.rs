@@ -3,6 +3,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mindmap_wraps_only_when_two_lines_save_enough_width() {
+        use rusty_mermaid::Primitive;
+        let code = "mindmap
+  root((\"DSYYZS<br/>36 张核心表\"))
+    ModelProviderSetting 文本/图/视频配置
+      ModelProviderSetting 文本/图/视频配置
+      AgentRun / Event 技术执行与轨迹
+      PlatformProductMapping 多平台映射
+      CompetitorMonitorSnapshot 复查快照
+      Product 商品聚合根
+      LongUnbrokenIdentifierThatStaysOnOneLine
+      手动<br/>ModelProviderSetting 文本/图/视频配置";
+        let scene = rusty_mermaid::render(&sanitize_mermaid(code), &diagram_theme(false)).unwrap();
+        let labels: Vec<_> = scene.elements().iter().filter_map(|element| match &element.primitive {
+            Primitive::Text { content, .. } => Some(content.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(labels, [
+            "DSYYZS\n36 张核心表",
+            "ModelProviderSetting 文本/图/视频配置",
+            "ModelProviderSetting\n文本/图/视频配置",
+            "AgentRun / Event\n技术执行与轨迹",
+            "PlatformProductMapping\n多平台映射",
+            "CompetitorMonitorSnapshot 复查快照",
+            "Product 商品聚合根",
+            "LongUnbrokenIdentifierThatStaysOnOneLine",
+            "手动\nModelProviderSetting 文本/图/视频配置",
+        ]);
+    }
+
+    #[test]
     fn dense_mindmap_keeps_labels_separate_and_preserves_the_root_title() {
         use rusty_mermaid::Primitive;
         let mut code = String::from("mindmap\n  root((\"DSYYZS<br/>36 张核心表\"))\n");
