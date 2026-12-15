@@ -32,7 +32,7 @@
 ./scripts/release.sh <version> <build-desktop-run-id>
 ```
 
-脚本核对 CI 提交和本地 `HEAD`，自动下载三平台产物并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验，DMG 由 CI 打包和校验。脚本直接使用 CI 生成的 DMG、Linux 软件包及其公开校验文件，在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
+脚本核对 CI 提交和本地 `HEAD`，自动下载三平台单一构建产物（`macos.zip`、`setup.exe`、`linux-x86_64.deb`）并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验后，由本机从已验签的 `ZMark.app` 打包并校验 DMG（若复用旧 CI run 中已存在的 DMG 则直接沿用）；Linux `.tar.gz` 与 `SHA256SUMS-linux` 在本机由 `scripts/deb_to_tarball.py` 从 `.deb` 无损拆包生成（旧 CI run 已存在时直接复用）。脚本在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
 
 默认发布到 `2716190547/zmark`。发布说明默认读取 `docs/releases/v<version>.md`，可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
 
