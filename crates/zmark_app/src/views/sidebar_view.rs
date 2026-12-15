@@ -248,13 +248,6 @@ impl Render for SidebarView {
             },
         );
 
-        let view_draft = workspace.clone();
-        let on_new_draft = Arc::new(move |window: &mut Window, cx: &mut App| {
-            view_draft.update(cx, |this, cx| {
-                this.trigger_draft(Some(window), cx);
-            });
-        });
-
         let view_tab = workspace.clone();
         let on_select_tab = Arc::new(
             move |tab: DrawerTab, _window: &mut Window, cx: &mut App| {
@@ -331,14 +324,6 @@ impl Render for SidebarView {
             });
         });
 
-        let view_remove_root = workspace.clone();
-        let on_remove_root = Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-            view_remove_root.update(cx, |this, cx| {
-                this.state.request_remove_workspace_root(root_idx);
-                cx.notify();
-            });
-        });
-
         let view_refresh_root = workspace.clone();
         let on_refresh_root = Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
             view_refresh_root.update(cx, |this, cx| {
@@ -352,24 +337,6 @@ impl Render for SidebarView {
             move |root_idx: usize, path: &PathBuf, _window: &mut Window, cx: &mut App| {
                 view_tree.update(cx, |this, cx| {
                     this.toggle_folder(root_idx, path, cx);
-                });
-            },
-        );
-
-        let view_new_file = workspace.clone();
-        let on_new_file_in_dir = Arc::new(
-            move |dir: &PathBuf, window: &mut Window, cx: &mut App| {
-                view_new_file.update(cx, |this, cx| {
-                    match this.state.create_file_in_dir(dir) {
-                        Ok(_) => {
-                            this.on_document_swapped(Some(window), cx);
-                        }
-                        Err(e) => {
-                            this.state
-                                .set_error(format!("Failed to create file: {}", e));
-                        }
-                    }
-                    cx.notify();
                 });
             },
         );
@@ -558,18 +525,15 @@ impl Render for SidebarView {
             &search_params,
             on_select_tab,
             on_toggle_root,
-            on_remove_root,
             on_refresh_root,
             on_toggle_folder,
             on_select_file,
             on_rename_file,
             on_select_doc,
             on_close_doc,
-            on_new_draft,
             on_select_heading,
             on_open_folder,
             on_toggle_drawer,
-            on_new_file_in_dir,
         )
         .into_any_element()
     }

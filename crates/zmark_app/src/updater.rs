@@ -509,18 +509,19 @@ pub(crate) fn pick_best_candidate(
         })
 }
 
-#[cfg(not(target_os = "windows"))]
 fn fetch_verified_feed(
     feed_url: &str,
     default_feed_url: &str,
     gitee_fallback: Option<&str>,
     is_latest_api: bool,
+    is_windows: bool,
     feed_path: &Path,
     public_key_hex: &str,
+    download: &impl Fn(&str, &Path, &str, &str) -> Result<(), UpdateError>,
 ) -> Result<(ReleaseManifest, bool), UpdateError> {
     let mut from_mirror = false;
     let mut mirror_version = None;
-    if let Err(primary_error) = download_to(feed_url, feed_path, "30", "65536") {
+    if let Err(primary_error) = download(feed_url, feed_path, "30", "65536") {
         if feed_url != default_feed_url {
             return Err(primary_error);
         }
@@ -528,14 +529,14 @@ fn fetch_verified_feed(
             return Err(primary_error);
         };
         if is_latest_api {
-            download_to(fallback_url, feed_path, "30", "1048576")?;
+            download(fallback_url, feed_path, "30", "1048576")?;
             let metadata =
                 std::fs::read_to_string(feed_path).map_err(|e| UpdateError::Io(e.to_string()))?;
-            let (url, version) = gitee_latest_feed(&metadata, false)?;
-            download_to(&url, feed_path, "30", "65536")?;
+            let (url, version) = gitee_latest_feed(&metadata, is_windows)?;
+            download(&url, feed_path, "30", "65536")?;
             mirror_version = Some(version);
         } else {
-            download_to(fallback_url, feed_path, "30", "65536")?;
+            download(fallback_url, feed_path, "30", "65536")?;
         }
         from_mirror = true;
     }
@@ -550,6 +551,68 @@ fn fetch_verified_feed(
         return Err(UpdateError::BadVersion(manifest.version));
     }
     Ok((manifest, from_mirror))
+}
+
+pub(crate) fn fetch_best_candidate(
+    config: &UpdateConfig,
+    default_feed_url: &str,
+    default_beta_feed_url: &str,
+    is_windows: bool,
+    feed_path: &Path,
+    download: &impl Fn(&str, &Path, &str, &str) -> Result<(), UpdateError>,
+) -> Result<Option<(ReleaseManifest, bool)>, UpdateError> {
+    let stable_res = fetch_verified_feed(
+        &config.feed_url,
+        default_feed_url,
+        Some(GITEE_RELEASE_API),
+        true,
+        is_windows,
+        feed_path,
+        &config.public_key_hex,
+        download,
+    );
+    let mut candidates = Vec::new();
+    let stable_err = match stable_res {
+        Ok(item) => {
+            candidates.push(item);
+            None
+        }
+        Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
+            return Err(err);
+        }
+        Err(err) => Some(err),
+    };
+
+    if config.include_beta && !config.beta_feed_url.is_empty() {
+        match fetch_verified_feed(
+            &config.beta_feed_url,
+            default_beta_feed_url,
+            None,
+            false,
+            is_windows,
+            feed_path,
+            &config.public_key_hex,
+            download,
+        ) {
+            Ok(item) => candidates.push(item),
+            Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
+                return Err(err);
+            }
+            Err(beta_err) => {
+                if candidates.is_empty() {
+                    return Err(stable_err.unwrap_or(beta_err));
+                }
+            }
+        }
+    } else if let Some(err) = stable_err {
+        return Err(err);
+    }
+
+    Ok(pick_best_candidate(
+        &config.current_version,
+        config.include_beta,
+        candidates,
+    ))
 }
 
 /// Downloads, verifies and stages an update. Never installs anything: the
@@ -569,51 +632,14 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
         .map_err(|e| UpdateError::Io(e.to_string()))?;
     let feed_path = feed_dir.path().join("feed.json");
 
-    let stable_res = fetch_verified_feed(
-        &config.feed_url,
+    let Some((manifest, from_mirror)) = fetch_best_candidate(
+        config,
         UPDATE_FEED_URL,
-        Some(GITEE_RELEASE_API),
-        true,
+        BETA_FEED_URL,
+        false,
         &feed_path,
-        &config.public_key_hex,
-    );
-    let mut candidates = Vec::new();
-    let stable_err = match stable_res {
-        Ok(item) => {
-            candidates.push(item);
-            None
-        }
-        Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
-            return Err(err);
-        }
-        Err(err) => Some(err),
-    };
-
-    if config.include_beta && !config.beta_feed_url.is_empty() {
-        match fetch_verified_feed(
-            &config.beta_feed_url,
-            BETA_FEED_URL,
-            None,
-            false,
-            &feed_path,
-            &config.public_key_hex,
-        ) {
-            Ok(item) => candidates.push(item),
-            Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
-                return Err(err);
-            }
-            Err(beta_err) => {
-                if candidates.is_empty() {
-                    return Err(stable_err.unwrap_or(beta_err));
-                }
-            }
-        }
-    } else if let Some(err) = stable_err {
-        return Err(err);
-    }
-
-    let Some((manifest, from_mirror)) =
-        pick_best_candidate(&config.current_version, config.include_beta, candidates)
+        &download_to,
+    )?
     else {
         return Ok(None);
     };

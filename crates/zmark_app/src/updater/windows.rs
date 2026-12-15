@@ -58,45 +58,6 @@ fn curl(url: &str, path: &Path, max_size: &str, max_time: &str) -> Result<(), Up
     Ok(())
 }
 
-fn fetch_verified_windows_feed(
-    feed_url: &str,
-    default_feed_url: &str,
-    gitee_fallback: Option<&str>,
-    is_latest_api: bool,
-    feed_path: &Path,
-    public_key_hex: &str,
-) -> Result<(ReleaseManifest, bool), UpdateError> {
-    let mut mirror_version = None;
-    let mut from_mirror = false;
-    if let Err(primary_error) = curl(feed_url, feed_path, "65536", "30") {
-        let Some(fallback_url) = gitee_fallback.filter(|_| feed_url == default_feed_url) else {
-            return Err(primary_error);
-        };
-        if is_latest_api {
-            curl(fallback_url, feed_path, "1048576", "30")?;
-            let metadata =
-                std::fs::read_to_string(feed_path).map_err(|e| UpdateError::Io(e.to_string()))?;
-            let (url, version) = gitee_latest_feed(&metadata, true)?;
-            curl(&url, feed_path, "65536", "30")?;
-            mirror_version = Some(version);
-        } else {
-            curl(fallback_url, feed_path, "65536", "30")?;
-        }
-        from_mirror = true;
-    }
-    let manifest = parse_manifest(
-        &std::fs::read_to_string(feed_path).map_err(|e| UpdateError::Io(e.to_string()))?,
-    )?;
-    verify_manifest_with_key(&manifest, public_key_hex)?;
-    if mirror_version
-        .as_deref()
-        .is_some_and(|version| version != manifest.version)
-    {
-        return Err(UpdateError::BadVersion(manifest.version));
-    }
-    Ok((manifest, from_mirror))
-}
-
 pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, UpdateError> {
     if !config.enabled {
         return Ok(None);
@@ -107,51 +68,14 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
         .map_err(|e| UpdateError::Io(e.to_string()))?;
     let feed = staging.path().join("latest.json");
 
-    let stable_res = fetch_verified_windows_feed(
-        &config.feed_url,
+    let Some((manifest, from_mirror)) = fetch_best_candidate(
+        config,
         WINDOWS_FEED,
-        Some(GITEE_RELEASE_API),
+        WINDOWS_BETA_FEED,
         true,
         &feed,
-        &config.public_key_hex,
-    );
-    let mut candidates = Vec::new();
-    let stable_err = match stable_res {
-        Ok(item) => {
-            candidates.push(item);
-            None
-        }
-        Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
-            return Err(err);
-        }
-        Err(err) => Some(err),
-    };
-
-    if config.include_beta && !config.beta_feed_url.is_empty() {
-        match fetch_verified_windows_feed(
-            &config.beta_feed_url,
-            WINDOWS_BETA_FEED,
-            None,
-            false,
-            &feed,
-            &config.public_key_hex,
-        ) {
-            Ok(item) => candidates.push(item),
-            Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
-                return Err(err);
-            }
-            Err(beta_err) => {
-                if candidates.is_empty() {
-                    return Err(stable_err.unwrap_or(beta_err));
-                }
-            }
-        }
-    } else if let Some(err) = stable_err {
-        return Err(err);
-    }
-
-    let Some((manifest, from_mirror)) =
-        pick_best_candidate(&config.current_version, config.include_beta, candidates)
+        &|url, path, max_time, max_size| curl(url, path, max_size, max_time),
+    )?
     else {
         return Ok(None);
     };

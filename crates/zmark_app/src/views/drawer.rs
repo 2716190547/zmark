@@ -154,18 +154,15 @@ pub fn render_drawer_with_search(
     search: &DrawerSearchParams,
     on_select_tab: Arc<dyn Fn(DrawerTab, &mut Window, &mut App)>,
     on_toggle_root: Arc<dyn Fn(usize, &mut Window, &mut App)>,
-    _on_remove_root: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_refresh_root: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_toggle_folder: Arc<dyn Fn(usize, &PathBuf, &mut Window, &mut App)>,
     on_select_file: Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
     on_rename_file: Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
     on_select_doc: Arc<dyn Fn(&DocKey, bool, &mut Window, &mut App)>,
     on_close_doc: Arc<dyn Fn(&DocKey, &mut Window, &mut App)>,
-    _on_new_draft: Arc<dyn Fn(&mut Window, &mut App)>,
     on_select_heading: Arc<dyn Fn(usize, &mut Window, &mut App)>,
     on_open_folder: Arc<dyn Fn(&mut Window, &mut App)>,
     on_toggle_drawer: Arc<dyn Fn(&mut Window, &mut App)>,
-    on_new_file_in_dir: Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let t1 = on_select_tab.clone();
     let t2 = on_select_tab.clone();
@@ -177,6 +174,7 @@ pub fn render_drawer_with_search(
     let drawer_header_pl = px(crate::views::workspace::adaptive_header_padding(is_macos, is_fullscreen, false));
 
     let is_searching = !search.search_query.is_empty();
+    let q_lower = search.search_query.to_lowercase();
 
     let mut search_row = div()
         .id("drawer_search_container")
@@ -422,8 +420,8 @@ pub fn render_drawer_with_search(
                     // ==========================================
                     if let Some(draft_doc) = open_docs.iter().find(|d| d.key.is_scratch()) {
                         let draft_title = draft_doc.doc.display_name_with_fallback(strings.untitled_file);
-                        let show_draft = search.search_query.is_empty()
-                            || draft_title.to_lowercase().contains(&search.search_query.to_lowercase());
+                        let show_draft = !is_searching
+                            || draft_title.to_lowercase().contains(&q_lower);
                         if show_draft {
                                 let is_draft_active = active_key == Some(&draft_doc.key);
                                 let d_key = draft_doc.key.clone();
@@ -557,9 +555,6 @@ pub fn render_drawer_with_search(
                             root_order.sort_by_key(|(_, root)| pin_rank(&search.pinned_paths, &root.path));
                             for (root_idx, root) in root_order {
                                 if search.hidden_paths.iter().any(|p| root.path.starts_with(p)) { continue; }
-                                let root_path_str = root.path.to_string_lossy().to_string();
-                                let root_tooltip_mtime = root.mtime.clone();
-                                let root_short_date = root.mtime.as_deref().and_then(format_short_month_day).map(str::to_string);
                                 let root_name = root_label(workspace_roots, root_idx);
                                 let is_missing = root.is_missing;
                                 let is_deferred = root.deferred;
@@ -573,213 +568,53 @@ pub fn render_drawer_with_search(
                                         velocity: 0.0,
                                         running: false,
                                     });
-                                let root_key = DocKey::Path(root.path.clone());
-                                let select_directory = search.on_select_directory.clone();
-                                let name_handler = search.on_row.clone();
-                                let select_path = root.path.clone();
                                 let is_truncated = root.truncated;
                                 let on_toggle_r = on_toggle_root.clone();
-                                let icon_handler = search.on_row.clone();
-                                let icon_key = root_key.clone();
                                 let on_refresh_r = on_refresh_root.clone();
-
-                                let row_handler = search.on_row.clone();
-                                let row_key = root_key.clone();
-                                let hover_bg = theme.hover_bg();
-                                let btn_hover_bg = theme.text_primary.opacity(0.10);
-                                let mut root_header = div().relative()
-                                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                        if let Some(handler) = &row_handler { handler(&row_key, event, false, window, cx); }
-                                    })
-                                    .id(SharedString::from(format!("drawer_root_header_{}", root_idx)))
-                                    .debug_selector(move || format!("drawer_root_header_{root_idx}"))
-
-                                    .group("drawer_root_row")
-                                    .w_full()
-                                    .h(ui_rem(TREE_DIR_ROW_H))
-                                    .px_2()
-                                    .rounded(ui_rem(6.))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(ui_rem(13.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .hover(move |s| s.bg(hover_bg))
-
-                                    .tooltip(move |_window, cx| {
-                                        let t = root_path_str.clone();
-                                        let sub = root_tooltip_mtime.clone();
-                                        cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors)).into()
-                                    });
-
-                                let folder_icon = if is_expanded {
-                                    "icons/folder-open.svg"
-                                } else {
-                                    "icons/folder.svg"
-                                };
-                                let closed_icon_color = if is_missing {
-                                    theme.text_muted
-                                } else {
-                                    theme.text_primary.opacity(0.65)
-                                };
-                                let open_icon_color = if is_missing {
-                                    theme.text_muted
-                                } else {
-                                    theme.text_primary.opacity(0.78)
-                                };
-                                let root_icon_color = crate::views::motion::lerp_hsla(
-                                    closed_icon_color,
-                                    open_icon_color,
-                                    sample.value,
+                                let root_header = render_folder_row(
+                                    FolderRowSpec {
+                                        path: &root.path,
+                                        name: root_name,
+                                        tooltip_title: root.path.to_string_lossy().to_string(),
+                                        mtime: root.mtime.as_deref(),
+                                        is_expanded,
+                                        sample,
+                                        dimmed: is_missing,
+                                        font_weight: FontWeight::MEDIUM,
+                                        padding_left: 8.0,
+                                        row_id: SharedString::from(format!("drawer_root_header_{}", root_idx)),
+                                        group: "drawer_root_row",
+                                        toggle_id: SharedString::from(format!("drawer_root_toggle_{root_idx}")),
+                                        toggle_selector: format!("drawer_root_toggle_{root_idx}"),
+                                        name_id: SharedString::from(format!("drawer_root_name_{root_idx}")),
+                                        name_selector: format!("drawer_root_name_{root_idx}"),
+                                        new_file_btn_id: SharedString::from(format!("btn_new_file_root_{}", root_idx)),
+                                        is_missing,
+                                        is_deferred,
+                                        on_toggle: Arc::new(move |window, cx| {
+                                            if !is_missing {
+                                                on_toggle_r(root_idx, window, cx);
+                                            }
+                                        }),
+                                    },
+                                    search,
+                                    theme,
+                                    strings,
                                 );
-                                let root_folder_svg = svg()
-                                    .path(folder_icon)
-                                    .size(ui_rem(14.))
-                                    .flex_shrink_0()
-                                    .text_color(root_icon_color);
-
-                                let title_row = div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .w_full()
-                                    .min_w(ui_rem(0.))
-                                    .h(ui_rem(20.))
-                                    .line_height(ui_rem(20.))
-                                    .child(
-                                        div().id(SharedString::from(format!("drawer_root_toggle_{root_idx}")))
-                                            .debug_selector(move || format!("drawer_root_toggle_{root_idx}"))
-                                            .size(ui_rem(16.)).flex_shrink_0().flex().items_center().justify_center()
-                                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                                cx.stop_propagation();
-                                                if let Some(handler) = &icon_handler { handler(&icon_key, event, false, window, cx); }
-                                                else if !is_missing { on_toggle_r(root_idx, window, cx); }
-                                            })
-                                            .child(root_folder_svg),
-                                    )
-                                    .child(
-                                        inline_rename(&root_key, search).unwrap_or_else(|| div()
-                                            .id(SharedString::from(format!("drawer_root_name_{root_idx}")))
-                                            .debug_selector(move || format!("drawer_root_name_{root_idx}"))
-                                            .flex_1().w_full().min_w(ui_rem(0.)).truncate().text_size(ui_rem(13.)).font_weight(FontWeight::MEDIUM)
-                                            .text_color(if is_missing { theme.text_muted } else { theme.text_primary })
-                                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                                cx.stop_propagation();
-                                                if let Some(handler) = &name_handler { handler(&DocKey::Path(select_path.clone()), event, true, window, cx); }
-                                                else if let Some(select) = &select_directory { select(&select_path, event.click_count == 2, window, cx); }
-                                            }).child(root_name).into_any_element()),
-                                    )
-                                    .when(is_missing, |d| {
-                                        d.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(ui_rem(10.))
-                                                .text_color(theme.text_muted)
-                                                .child(format!("({})", strings.missing_root)),
-                                        )
-                                    })
-                                    .when(is_deferred, |d| {
-                                        d.child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .text_size(ui_rem(10.))
-                                                .text_color(theme.accent)
-                                                .child(format!("({})", strings.deferred_hint)),
-                                        )
-                                    });
-
-                                let mut left_part = div()
-                                    .flex()
-                                    .flex_col()
-                                    .justify_center()
-                                    .gap(ui_rem(2.))
-                                    .min_w(ui_rem(0.))
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .child(title_row);
-
-                                if let Some(mm_dd) = root_short_date {
-                                    left_part = left_part.child(
-                                        div()
-                                            .w_full()
-                                            .min_w(ui_rem(0.))
-                                            .pl(ui_rem(22.))
-                                            .truncate()
-                                            .text_size(ui_rem(12.))
-                                            .line_height(ui_rem(16.))
-                                            .font_weight(FontWeight::NORMAL)
-                                            .text_color(theme.text_muted.opacity(0.82))
-                                            .child(mm_dd),
-                                    );
-                                }
-
-                                let on_new_file_root = on_new_file_in_dir.clone();
-                                let root_dir_path = root.path.clone();
-                                let is_pinned = search.pinned_paths.contains(&root.path);
-                                let is_renaming_root = search.rename_target.as_ref() == Some(&root_key);
-                                let root_hover_actions = div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(path_actions(root.path.clone(), search, theme, strings))
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("btn_new_file_root_{}", root_idx)))
-                                            .w(ui_rem(16.))
-                                            .h(ui_rem(16.))
-                                            .rounded(ui_rem(3.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(ui_rem(12.))
-                                            .text_color(theme.text_muted)
-                                            .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
-                                            .tooltip(move |_window, cx| {
-                                                let t = strings.new_file.to_string();
-                                                cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
-                                            })
-                                            .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                                                cx.stop_propagation();
-                                                on_new_file_root(&root_dir_path, window, cx);
-                                            })
-                                            .child("+"),
-                                    );
-
-                                root_header = root_header
-                                    .child(left_part)
-                                    .when(is_pinned, |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .flex_shrink_0()
-                                                .child(pin_badge(&root.path, search, theme, strings)),
-                                        )
-                                    })
-                                    .when(!is_renaming_root, |el| {
-                                        el.child(hover_actions_overlay(
-                                            "drawer_root_row",
-                                            root_hover_actions,
-                                            is_pinned,
-                                            false,
-                                            theme,
-                                        ))
-                                    });
                                 let mut root_group = div().flex().flex_col();
-                                root_group = root_group.child(path_context_menu(root_header, root.path.clone(), true, search, theme, strings));
+                                root_group = root_group.child(root_header);
 
-                                let mut closing_search = search.clone();
+                                let mut extra_hidden: Option<PathBuf> = None;
                                 if !is_expanded && !is_missing {
                                     if let Some(file) = retained_file(&root.tree, &root.path, search) {
                                         let mut retained = Vec::new();
                                         render_file_tree_nodes(std::slice::from_ref(&file), 0, root_idx, open_docs, active_key,
-                                            theme, strings, &search.search_query, search, &on_toggle_folder, &on_new_file_in_dir,
+                                            theme, strings, &q_lower, search, None, &on_toggle_folder,
                                             &on_select_file, &on_rename_file, &on_close_doc, &mut retained);
                                         if !retained.is_empty() {
                                             root_group = root_group.child(div().pt_1().flex().flex_col().gap_1().children(retained));
                                         }
-                                        closing_search.hidden_paths.push(file.path);
+                                        extra_hidden = Some(file.path);
                                     }
                                 }
                                 if (is_expanded || sample.running || sample.value > 0.0) && !is_missing {
@@ -804,10 +639,10 @@ pub fn render_drawer_with_search(
                                             active_key,
                                             theme,
                                             strings,
-                                            &search.search_query,
-                                            &closing_search,
+                                            &q_lower,
+                                            search,
+                                            extra_hidden.as_deref(),
                                             &on_toggle_folder,
-                                            &on_new_file_in_dir,
                                             &on_select_file,
                                             &on_rename_file,
                                             &on_close_doc,
@@ -854,11 +689,12 @@ pub fn render_drawer_with_search(
                                         );
                                     }
 
-                                    root_group = root_group.child(fading_children(
+                                    root_group = root_group.child(fading_reveal(
                                         root_children_container,
+                                        false,
                                         is_expanded,
                                         sample,
-                                        root.path.clone(),
+                                        SharedString::from(format!("folder-reveal:{}", root.path.display())),
                                         search.drawer_width,
                                         search.max_reveal_height,
                                     ));
@@ -877,9 +713,9 @@ pub fn render_drawer_with_search(
                             .filter_map(|k| match k {
                                 DocKey::Path(p) => {
                                     if search.hidden_paths.iter().any(|hidden| p.starts_with(hidden)) { return None; }
-                                    if !search.search_query.is_empty() {
+                                    if is_searching {
                                         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                                        if !name.to_lowercase().contains(&search.search_query.to_lowercase()) {
+                                        if !name.to_lowercase().contains(&q_lower) {
                                             return None;
                                         }
                                     }
@@ -1127,15 +963,20 @@ pub fn format_short_month_day(mtime: &str) -> Option<&str> {
 }
 
 /// Native measured reveal owns height; settled closed children are not built.
-fn fading_children(
+fn fading_reveal(
     children: Div,
+    top_pad_sm: bool,
     expanded: bool,
     sample: crate::views::motion::SpringSample,
-    path: PathBuf,
+    key: SharedString,
     width_hint: f32,
     max_animated_height: Option<f32>,
 ) -> AnyElement {
-    let wrapped = div().w_full().pt_1().child(children.w_full());
+    let wrapped = if top_pad_sm {
+        div().w_full().pt_0p5().child(children.w_full())
+    } else {
+        div().w_full().pt_1().child(children.w_full())
+    };
     // Settled content participates in normal layout, without reveal masks.
     // Must check `!sample.running` so spring overshoot above 1.0 is not cut off!
     if expanded && !sample.running {
@@ -1151,7 +992,7 @@ fn fading_children(
         .flex_shrink_0()
         .overflow_hidden()
         .child(crate::views::motion::FolderReveal::new(
-            SharedString::from(format!("folder-reveal:{}", path.display())),
+            key,
             sample.value,
             width_hint,
             max_animated_height,
@@ -1170,37 +1011,45 @@ fn fading_children(
         .into_any_element()
 }
 
+fn find_retained_file(
+    nodes: &[FileTreeNode],
+    parent: &std::path::Path,
+    selection: &crate::views::sidebar_selection::SharedSelection,
+    hidden_paths: &[PathBuf],
+) -> Option<FileTreeNode> {
+    let selected = {
+        let selection = selection.lock().unwrap();
+        if selection.selected.len() != 1 {
+            return None;
+        }
+        selection.selected.iter().next()?.as_path()?.clone()
+    };
+    if !selected.starts_with(parent) || hidden_paths.iter().any(|path| selected.starts_with(path)) {
+        return None;
+    }
+    fn find(nodes: &[FileTreeNode], path: &std::path::Path) -> Option<FileTreeNode> {
+        for node in nodes {
+            if !node.is_dir && node.path == path {
+                return Some(node.clone());
+            }
+            if node.is_dir && path.starts_with(&node.path) {
+                if let Some(file) = find(&node.children, path) {
+                    return Some(file);
+                }
+            }
+        }
+        None
+    }
+    find(nodes, &selected)
+}
+
 pub fn folder_has_retained_file(
     nodes: &[FileTreeNode],
     parent: &std::path::Path,
     selection: &crate::views::sidebar_selection::SharedSelection,
     hidden_paths: &[PathBuf],
 ) -> bool {
-    let selected = {
-        let selection = selection.lock().unwrap();
-        if selection.selected.len() != 1 {
-            return false;
-        }
-        let Some(path) = selection.selected.iter().next().and_then(|k| k.as_path()) else {
-            return false;
-        };
-        path.clone()
-    };
-    if !selected.starts_with(parent) || hidden_paths.iter().any(|path| selected.starts_with(path)) {
-        return false;
-    }
-    fn exists(nodes: &[FileTreeNode], path: &std::path::Path) -> bool {
-        for node in nodes {
-            if !node.is_dir && node.path == path {
-                return true;
-            }
-            if node.is_dir && path.starts_with(&node.path) && exists(&node.children, path) {
-                return true;
-            }
-        }
-        false
-    }
-    exists(nodes, &selected)
+    find_retained_file(nodes, parent, selection, hidden_paths).is_some()
 }
 
 pub fn visible_folder_rows(
@@ -1238,24 +1087,276 @@ pub fn visible_folder_rows(
 /// A collapsed folder keeps only the singly selected file, with its real relative path.
 /// The projection is display-only: the tree, file identity and rename target stay intact.
 fn retained_file(nodes: &[FileTreeNode], parent: &std::path::Path, params: &DrawerSearchParams) -> Option<FileTreeNode> {
-    let selected = {
-        let selection = params.selection.lock().unwrap();
-        if selection.selected.len() != 1 { return None; }
-        selection.selected.iter().next()?.as_path()?.clone()
-    };
-    if !selected.starts_with(parent) || params.hidden_paths.iter().any(|path| selected.starts_with(path)) { return None; }
-    fn find(nodes: &[FileTreeNode], path: &std::path::Path) -> Option<FileTreeNode> {
-        for node in nodes {
-            if !node.is_dir && node.path == path { return Some(node.clone()); }
-            if node.is_dir && path.starts_with(&node.path) {
-                if let Some(file) = find(&node.children, path) { return Some(file); }
-            }
-        }
-        None
-    }
-    let mut node = find(nodes, &selected)?;
+    let mut node = find_retained_file(nodes, parent, &params.selection, &params.hidden_paths)?;
+    let selected = node.path.clone();
     node.name = selected.strip_prefix(parent).ok()?.to_string_lossy().into_owned();
     Some(node)
+}
+
+struct FolderRowSpec<'a> {
+    path: &'a PathBuf,
+    name: String,
+    tooltip_title: String,
+    mtime: Option<&'a str>,
+    is_expanded: bool,
+    sample: crate::views::motion::SpringSample,
+    dimmed: bool,
+    font_weight: FontWeight,
+    padding_left: f32,
+    row_id: SharedString,
+    group: &'static str,
+    toggle_id: SharedString,
+    toggle_selector: String,
+    name_id: SharedString,
+    name_selector: String,
+    new_file_btn_id: SharedString,
+    is_missing: bool,
+    is_deferred: bool,
+    on_toggle: Arc<dyn Fn(&mut Window, &mut App)>,
+}
+
+fn render_folder_row(
+    spec: FolderRowSpec<'_>,
+    params: &DrawerSearchParams,
+    theme: &ThemeColors,
+    strings: &'static I18nStrings,
+) -> AnyElement {
+    let tooltip_colors = theme.tooltip_colors();
+    let short_date = spec.mtime.and_then(format_short_month_day).map(str::to_string);
+    let tooltip_mtime = spec.mtime.map(str::to_string);
+    let tooltip_title = spec.tooltip_title;
+    let key = DocKey::Path(spec.path.clone());
+    let select_directory = params.on_select_directory.clone();
+    let name_handler = params.on_row.clone();
+    let select_path = spec.path.clone();
+    let icon_handler = params.on_row.clone();
+    let icon_key = key.clone();
+    let on_toggle = spec.on_toggle;
+    let row_handler = params.on_row.clone();
+    let row_key = key.clone();
+    let hover_bg = theme.hover_bg();
+    let btn_hover_bg = theme.text_primary.opacity(0.10);
+
+    let folder_icon = if spec.is_expanded {
+        "icons/folder-open.svg"
+    } else {
+        "icons/folder.svg"
+    };
+    let (closed_icon_color, open_icon_color) = if spec.dimmed {
+        let muted = if spec.is_missing {
+            theme.text_muted
+        } else {
+            theme.text_muted.opacity(0.55)
+        };
+        (muted, muted)
+    } else {
+        (
+            theme.text_primary.opacity(0.65),
+            theme.text_primary.opacity(0.78),
+        )
+    };
+    let icon_color = crate::views::motion::lerp_hsla(
+        closed_icon_color,
+        open_icon_color,
+        spec.sample.value,
+    );
+    let folder_svg = svg()
+        .path(folder_icon)
+        .size(ui_rem(14.))
+        .flex_shrink_0()
+        .text_color(icon_color);
+
+    let (text_color, date_color) = if spec.dimmed {
+        let text = if spec.is_missing {
+            theme.text_muted
+        } else {
+            theme.text_muted.opacity(0.78)
+        };
+        (text, theme.text_muted.opacity(0.62))
+    } else {
+        (theme.text_primary, theme.text_muted.opacity(0.82))
+    };
+
+    let toggle_selector = spec.toggle_selector;
+    let name_selector = spec.name_selector;
+    let title_row = div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .w_full()
+        .min_w(ui_rem(0.))
+        .h(ui_rem(20.))
+        .line_height(ui_rem(20.))
+        .child(
+            div()
+                .id(spec.toggle_id)
+                .debug_selector(move || toggle_selector.clone())
+                .size(ui_rem(16.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(handler) = &icon_handler {
+                        handler(&icon_key, event, false, window, cx);
+                    } else {
+                        on_toggle(window, cx);
+                    }
+                })
+                .child(folder_svg),
+        )
+        .child(
+            inline_rename(&key, params).unwrap_or_else(|| {
+                div()
+                    .id(spec.name_id)
+                    .debug_selector(move || name_selector.clone())
+                    .flex_1()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .truncate()
+                    .text_size(ui_rem(13.))
+                    .font_weight(spec.font_weight)
+                    .text_color(text_color)
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        cx.stop_propagation();
+                        if let Some(handler) = &name_handler {
+                            handler(&DocKey::Path(select_path.clone()), event, true, window, cx);
+                        } else if let Some(select) = &select_directory {
+                            select(&select_path, event.click_count == 2, window, cx);
+                        }
+                    })
+                    .child(spec.name)
+                    .into_any_element()
+            }),
+        )
+        .when(spec.is_missing, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(ui_rem(10.))
+                    .text_color(theme.text_muted)
+                    .child(format!("({})", strings.missing_root)),
+            )
+        })
+        .when(spec.is_deferred, |d| {
+            d.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(ui_rem(10.))
+                    .text_color(theme.accent)
+                    .child(format!("({})", strings.deferred_hint)),
+            )
+        });
+
+    let mut left_part = div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(ui_rem(2.))
+        .min_w(ui_rem(0.))
+        .flex_1()
+        .overflow_hidden()
+        .child(title_row);
+
+    if let Some(mm_dd) = short_date {
+        left_part = left_part.child(
+            div()
+                .w_full()
+                .min_w(ui_rem(0.))
+                .pl(ui_rem(22.))
+                .truncate()
+                .text_size(ui_rem(12.))
+                .line_height(ui_rem(16.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(date_color)
+                .child(mm_dd),
+        );
+    }
+
+    let on_new_file = params.on_new_file.clone();
+    let dir_path = spec.path.clone();
+    let is_pinned = params.pinned_paths.contains(spec.path);
+    let is_renaming = params.rename_target.as_ref() == Some(&key);
+    let mut hover_actions = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(path_actions(spec.path.clone(), params, theme, strings));
+    if let Some(on_new_file) = on_new_file {
+        hover_actions = hover_actions.child(
+            div()
+                .id(spec.new_file_btn_id)
+                .w(ui_rem(16.))
+                .h(ui_rem(16.))
+                .rounded(ui_rem(3.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(ui_rem(12.))
+                .text_color(theme.text_muted)
+                .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
+                .tooltip(move |_window, cx| {
+                    let t = strings.new_file.to_string();
+                    cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
+                })
+                .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
+                    cx.stop_propagation();
+                    on_new_file(&dir_path, window, cx);
+                })
+                .child("+"),
+        );
+    }
+
+    let row = div()
+        .relative()
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if let Some(handler) = &row_handler {
+                handler(&row_key, event, false, window, cx);
+            }
+        })
+        .id(spec.row_id.clone())
+        .debug_selector(move || spec.row_id.to_string())
+        .group(spec.group)
+        .w_full()
+        .h(ui_rem(TREE_DIR_ROW_H))
+        .pl(ui_rem(spec.padding_left))
+        .pr_2()
+        .rounded(ui_rem(6.))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_size(ui_rem(13.))
+        .font_weight(spec.font_weight)
+        .text_color(text_color)
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(move |_window, cx| {
+            let t = tooltip_title.clone();
+            let sub = tooltip_mtime.clone();
+            cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors)).into()
+        })
+        .child(left_part)
+        .when(is_pinned, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(pin_badge(spec.path, params, theme, strings)),
+            )
+        })
+        .when(!is_renaming, |el| {
+            el.child(hover_actions_overlay(
+                spec.group,
+                hover_actions,
+                is_pinned,
+                false,
+                theme,
+            ))
+        });
+
+    path_context_menu(row, spec.path.clone(), true, params, theme, strings).into_any_element()
 }
 
 fn dir_matches_search(node: &FileTreeNode, q_lower: &str) -> bool {
@@ -1273,31 +1374,32 @@ fn render_file_tree_nodes(
     active_key: Option<&DocKey>,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
-    search_query: &str,
+    q_lower: &str,
     params: &DrawerSearchParams,
+    extra_hidden: Option<&std::path::Path>,
     on_toggle_folder: &Arc<dyn Fn(usize, &PathBuf, &mut Window, &mut App)>,
-    on_new_file_in_dir: &Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
     on_select_file: &Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
     on_rename_file: &Arc<dyn Fn(&PathBuf, &mut Window, &mut App)>,
     on_close_doc: &Arc<dyn Fn(&DocKey, &mut Window, &mut App)>,
     out: &mut Vec<AnyElement>,
 ) {
-    let q_lower = search_query.to_lowercase();
     let tooltip_colors = theme.tooltip_colors();
     let mut order: Vec<(usize, &FileTreeNode)> = nodes.iter().enumerate().collect();
     // Pinned entries lead their folder in pin order; the rest keep folders-then-files scan order.
     order.sort_by_key(|(_, node)| pin_rank(&params.pinned_paths, &node.path));
     for (node_idx, node) in order {
-        if params.hidden_paths.iter().any(|p| node.path.starts_with(p)) { continue; }
+        if extra_hidden.is_some_and(|p| node.path.starts_with(p))
+            || params.hidden_paths.iter().any(|p| node.path.starts_with(p))
+        {
+            continue;
+        }
         let row_pl = TREE_BASE_PL + (depth as f32 + 1.0) * TREE_DEPTH_INDENT;
         if node.is_dir {
-            if !search_query.is_empty() && !dir_matches_search(node, &q_lower) {
+            if !q_lower.is_empty() && !dir_matches_search(node, q_lower) {
                 continue;
             }
             let p = node.path.clone();
             let on_toggle = on_toggle_folder.clone();
-            let icon_handler = params.on_row.clone();
-            let icon_key = DocKey::Path(node.path.clone());
             let is_expanded = node.is_expanded;
             let sample = params
                 .folder_motions
@@ -1308,206 +1410,51 @@ fn render_file_tree_nodes(
                     velocity: 0.0,
                     running: false,
                 });
-            let folder_name = node.name.clone();
-            let tooltip_folder = folder_name.clone();
-            let tooltip_mtime = node.mtime.clone();
-            let short_date = node.mtime.as_deref().and_then(format_short_month_day).map(str::to_string);
-            let key = DocKey::Path(node.path.clone());
-            let select_directory = params.on_select_directory.clone();
-            let name_handler = params.on_row.clone();
-            let select_path = node.path.clone();
-            let toggle_selector = format!("drawer_dir_toggle:{}", node.path.display());
-            let name_selector = format!("drawer_dir_name:{}", node.path.display());
-
-            let folder_icon = if is_expanded {
-                "icons/folder-open.svg"
-            } else {
-                "icons/folder.svg"
-            };
             let is_dimmed = !node.has_notes;
-            let closed_icon_color = if is_dimmed {
-                theme.text_muted.opacity(0.55)
+            let dir_font_weight = if is_dimmed {
+                FontWeight::NORMAL
             } else {
-                theme.text_primary.opacity(0.62)
+                FontWeight::MEDIUM
             };
-            let open_icon_color = if is_dimmed {
-                theme.text_muted.opacity(0.55)
-            } else {
-                theme.text_primary.opacity(0.76)
-            };
-            let dir_icon_color = crate::views::motion::lerp_hsla(
-                closed_icon_color,
-                open_icon_color,
-                sample.value,
-            );
-            let dir_folder_svg = svg()
-                .path(folder_icon)
-                .size(ui_rem(14.))
-                .flex_shrink_0()
-                .text_color(dir_icon_color);
-            let (dir_text_color, dir_font_weight) = if is_dimmed {
-                (theme.text_muted.opacity(0.78), FontWeight::NORMAL)
-            } else {
-                (theme.text_primary, FontWeight::MEDIUM)
-            };
-
-            let dir_date_color = if is_dimmed {
-                theme.text_muted.opacity(0.62)
-            } else {
-                theme.text_muted.opacity(0.82)
-            };
-
-            let title_row = div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .w_full()
-                .min_w(ui_rem(0.))
-                .h(ui_rem(20.))
-                .line_height(ui_rem(20.))
-                .child(
-                    div().id(SharedString::from(toggle_selector.clone())).debug_selector(move || toggle_selector.clone())
-                        .size(ui_rem(16.)).flex_shrink_0().flex().items_center().justify_center()
-                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(handler) = &icon_handler { handler(&icon_key, event, false, window, cx); }
-                            else { on_toggle(root_idx, &p, window, cx); }
-                        })
-                        .child(dir_folder_svg),
-                )
-                .child(
-                    inline_rename(&key, params).unwrap_or_else(|| div()
-                        .id(SharedString::from(name_selector.clone())).debug_selector(move || name_selector.clone())
-                        .flex_1().w_full().min_w(ui_rem(0.)).truncate()
-                        .text_size(ui_rem(13.))
-                        .text_color(dir_text_color)
-                        .font_weight(dir_font_weight)
-                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                            cx.stop_propagation();
-                            if let Some(handler) = &name_handler { handler(&DocKey::Path(select_path.clone()), event, true, window, cx); }
-                                                else if let Some(select) = &select_directory { select(&select_path, event.click_count == 2, window, cx); }
-                        }).child(folder_name).into_any_element()),
-                );
-
-            let mut left_part = div()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(ui_rem(2.))
-                .min_w(ui_rem(0.))
-                .flex_1()
-                .overflow_hidden()
-                .child(title_row);
-
-            if let Some(mm_dd) = short_date {
-                left_part = left_part.child(
-                    div()
-                        .w_full()
-                        .min_w(ui_rem(0.))
-                        .pl(ui_rem(22.))
-                        .truncate()
-                        .text_size(ui_rem(12.))
-                        .line_height(ui_rem(16.))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(dir_date_color)
-                        .child(mm_dd),
-                );
-            }
-
-            let on_new_file_dir = on_new_file_in_dir.clone();
-            let dir_path = node.path.clone();
-            let is_pinned = params.pinned_paths.contains(&node.path);
-            let is_renaming = params.rename_target.as_ref() == Some(&key);
-            let btn_hover_bg = theme.text_primary.opacity(0.10);
-            let dir_hover_actions = div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(path_actions(node.path.clone(), params, theme, strings))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("btn_new_file_dir_{}_{}_{}", root_idx, depth, node_idx)))
-                        .w(ui_rem(16.))
-                        .h(ui_rem(16.))
-                        .rounded(ui_rem(3.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(ui_rem(12.))
-                        .text_color(theme.text_muted)
-                        .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
-                        .tooltip(move |_window, cx| {
-                            let t = strings.new_file.to_string();
-                            cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
-                        })
-                        .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                            cx.stop_propagation();
-                            on_new_file_dir(&dir_path, window, cx);
-                        })
-                        .child("+"),
-                );
-
-            let row_handler = params.on_row.clone();
-            let row_key = key.clone();
-            let hover_bg = theme.hover_bg();
             let mut dir_group = div().flex().flex_col();
-            dir_group = dir_group.child(
-                path_context_menu(div().relative()
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        if let Some(handler) = &row_handler { handler(&row_key, event, false, window, cx); }
-                    })
-                    .id(SharedString::from(format!("drawer_tree_dir_{}_{}_{}", root_idx, depth, node_idx)))
-                    .group("drawer_dir_row")
-                    .w_full()
-                    .h(ui_rem(TREE_DIR_ROW_H))
-                    .pl(ui_rem(row_pl))
-                    .pr_2()
-                    .rounded(ui_rem(6.))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(ui_rem(13.))
-                    .font_weight(dir_font_weight)
-                    .text_color(dir_text_color)
-                    .hover(move |s| s.bg(hover_bg))
-                    .tooltip(move |_window, cx| {
-                        let t = tooltip_folder.clone();
-                        let sub = tooltip_mtime.clone();
-                        cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors)).into()
-                    })
-                    .child(left_part)
-                    .when(is_pinned, |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_shrink_0()
-                                .child(pin_badge(&node.path, params, theme, strings)),
-                        )
-                    })
-                    .when(!is_renaming, |el| {
-                        el.child(hover_actions_overlay(
-                            "drawer_dir_row",
-                            dir_hover_actions,
-                            is_pinned,
-                            false,
-                            theme,
-                        ))
-                    }), node.path.clone(), true, params, theme, strings),
-            );
+            dir_group = dir_group.child(render_folder_row(
+                FolderRowSpec {
+                    path: &node.path,
+                    name: node.name.clone(),
+                    tooltip_title: node.name.clone(),
+                    mtime: node.mtime.as_deref(),
+                    is_expanded,
+                    sample,
+                    dimmed: is_dimmed,
+                    font_weight: dir_font_weight,
+                    padding_left: row_pl,
+                    row_id: SharedString::from(format!("drawer_tree_dir_{}_{}_{}", root_idx, depth, node_idx)),
+                    group: "drawer_dir_row",
+                    toggle_id: SharedString::from(format!("drawer_dir_toggle:{}", node.path.display())),
+                    toggle_selector: format!("drawer_dir_toggle:{}", node.path.display()),
+                    name_id: SharedString::from(format!("drawer_dir_name:{}", node.path.display())),
+                    name_selector: format!("drawer_dir_name:{}", node.path.display()),
+                    new_file_btn_id: SharedString::from(format!("btn_new_file_dir_{}_{}_{}", root_idx, depth, node_idx)),
+                    is_missing: false,
+                    is_deferred: false,
+                    on_toggle: Arc::new(move |window, cx| on_toggle(root_idx, &p, window, cx)),
+                },
+                params,
+                theme,
+                strings,
+            ));
 
-            let mut closing_params = params.clone();
+            let mut child_extra_hidden: Option<PathBuf> = None;
             if !is_expanded {
                 if let Some(file) = retained_file(&node.children, &node.path, params) {
                     let mut retained = Vec::new();
                     render_file_tree_nodes(std::slice::from_ref(&file), depth + 1, root_idx, open_docs, active_key,
-                        theme, strings, search_query, params, on_toggle_folder, on_new_file_in_dir,
+                        theme, strings, q_lower, params, None, on_toggle_folder,
                         on_select_file, on_rename_file, on_close_doc, &mut retained);
                     if !retained.is_empty() {
                         dir_group = dir_group.child(div().pt_1().flex().flex_col().gap_1().children(retained));
                     }
-                    closing_params.hidden_paths.push(file.path);
+                    child_extra_hidden = Some(file.path);
                 }
             }
             if is_expanded || sample.running || sample.value > 0.0 {
@@ -1520,21 +1467,22 @@ fn render_file_tree_nodes(
                     active_key,
                     theme,
                     strings,
-                    search_query,
-                    &closing_params,
+                    q_lower,
+                    params,
+                    child_extra_hidden.as_deref(),
                     on_toggle_folder,
-                    on_new_file_in_dir,
                     on_select_file,
                     on_rename_file,
                     on_close_doc,
                     &mut children,
                 );
                 if !children.is_empty() {
-                    dir_group = dir_group.child(fading_children(
+                    dir_group = dir_group.child(fading_reveal(
                         div().flex().flex_col().gap_1().children(children),
+                        false,
                         is_expanded,
                         sample,
-                        node.path.clone(),
+                        SharedString::from(format!("folder-reveal:{}", node.path.display())),
                         params.drawer_width,
                         params.max_reveal_height,
                     ));
@@ -1542,7 +1490,7 @@ fn render_file_tree_nodes(
             }
             out.push(dir_group.into_any_element());
         } else {
-            if !search_query.is_empty() && !node.name.to_lowercase().contains(&q_lower) {
+            if !q_lower.is_empty() && !node.name.to_lowercase().contains(q_lower) {
                 continue;
             }
             let p = node.path.clone();
@@ -1706,49 +1654,6 @@ fn render_file_tree_nodes(
     }
 }
 
-fn fading_outline_children(
-    children: Div,
-    expanded: bool,
-    sample: crate::views::motion::SpringSample,
-    key: &OutlineNodeKey,
-    width_hint: f32,
-) -> AnyElement {
-    let wrapped = div().w_full().pt_0p5().child(children.w_full());
-    if expanded && !sample.running {
-        return wrapped.into_any_element();
-    }
-    let width_hint = if width_hint > 0.0 { width_hint } else { 240.0 };
-    let animated = wrapped
-        .flex_shrink_0()
-        .opacity(crate::views::motion::folder_content_opacity(sample.value, expanded));
-    div()
-        .relative()
-        .w_full()
-        .flex_shrink_0()
-        .overflow_hidden()
-        .child(crate::views::motion::FolderReveal::new(
-            SharedString::from(format!(
-                "outline-reveal:{}:{}:{}",
-                key.level, key.occurrence, key.text
-            )),
-            sample.value,
-            width_hint,
-            None,
-            animated,
-        ))
-        .when(!expanded, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()),
-            )
-        })
-        .into_any_element()
-}
-
 fn render_outline_nodes(
     nodes: &[OutlineTreeNode],
     min_level: u8,
@@ -1876,12 +1781,17 @@ fn render_outline_nodes(
                 on_select_heading,
                 &mut child_elements,
             );
-            outline_group = outline_group.child(fading_outline_children(
+            outline_group = outline_group.child(fading_reveal(
                 div().flex().flex_col().gap_0p5().children(child_elements),
+                true,
                 is_expanded,
                 sample,
-                &node.key,
+                SharedString::from(format!(
+                    "outline-reveal:{}:{}:{}",
+                    node.key.level, node.key.occurrence, node.key.text
+                )),
                 params.drawer_width,
+                None,
             ));
         }
         out.push(outline_group.into_any_element());
