@@ -51,7 +51,7 @@ pub(super) struct FindState {
     pub(super) preview_selection: Option<crate::views::preview::PreviewSelection>,
     query: String,
     revision: Option<usize>,
-    parsed_revision: Option<usize>,
+    parsed_revision: Option<u64>,
     preview_blocks: Vec<PreviewBlockSpan>,
     matches: Arc<FindMatches>,
     scroll: UniformListScrollHandle,
@@ -65,6 +65,7 @@ type PreviewBlockSpan = (usize, usize, usize);
 #[derive(Default)]
 struct FindMatches {
     text: String,
+    text_chars: usize,
     query: String,
     query_chars: usize,
     checkpoints: Vec<FindCheckpoint>,
@@ -77,6 +78,7 @@ struct FindCheckpoint {
     line: usize,
 }
 struct FindMatch {
+    byte: usize,
     range: Range<usize>,
     line: usize,
 }
@@ -115,8 +117,10 @@ impl FindMatches {
         if count == 0 {
             return Self::default();
         }
+        let text_chars = chars + text[byte..].chars().count();
         Self {
             text,
+            text_chars,
             query: query.to_owned(),
             query_chars: query.chars().count(),
             checkpoints,
@@ -135,9 +139,17 @@ impl FindMatches {
         let prefix = &text[..start];
         let chars = checkpoint.chars + prefix.chars().count();
         Some(FindMatch {
+            byte: checkpoint.byte + start,
             range: chars..chars + self.query_chars,
             line: checkpoint.line + prefix.bytes().filter(|&b| b == b'\n').count(),
         })
+    }
+
+    fn line_at_byte(&self, byte: usize) -> &str {
+        let pos = byte.min(self.text.len());
+        let start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
+        let end = self.text[pos..].find('\n').map_or(self.text.len(), |i| pos + i);
+        self.text[start..end].trim_end_matches('\r')
     }
 }
 
@@ -152,24 +164,32 @@ impl FindState {
     }
 }
 
-fn preview_block_spans(parsed: &zmark_core::ast::ParsedDocument) -> Vec<PreviewBlockSpan> {
+fn preview_plain_text_and_spans(
+    parsed: &zmark_core::ast::ParsedDocument,
+) -> (String, Vec<PreviewBlockSpan>) {
+    let mut out = String::new();
     let mut blocks = Vec::new();
     let mut char_offset = 0;
-    let mut previous_ends_with_newline = false;
     for (block_ix, block) in parsed.blocks.iter().enumerate() {
         let block_text = block.to_plain_text();
         if block_text.is_empty() {
             continue;
         }
-        if char_offset > 0 && !previous_ends_with_newline {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
             char_offset += 1;
         }
         let start = char_offset;
         char_offset += block_text.chars().count();
+        out.push_str(&block_text);
         blocks.push((block_ix, start, char_offset));
-        previous_ends_with_newline = block_text.ends_with('\n');
     }
-    blocks
+    (out, blocks)
+}
+
+#[cfg(test)]
+fn preview_block_spans(parsed: &zmark_core::ast::ParsedDocument) -> Vec<PreviewBlockSpan> {
+    preview_plain_text_and_spans(parsed).1
 }
 
 fn preview_selection_for_range(
@@ -262,7 +282,7 @@ impl WorkspaceView {
         let parsed_revision = self
             .find
             .preview_target
-            .then(|| Arc::as_ptr(&self.state.doc().parsed) as usize);
+            .then(|| self.state.doc().parse_revision());
         if self.find.preview_target {
             if self.find.parsed_revision == parsed_revision {
                 return;
@@ -271,8 +291,9 @@ impl WorkspaceView {
             return;
         }
         let text = if self.find.preview_target {
-            self.find.preview_blocks = preview_block_spans(&self.state.doc().parsed);
-            self.state.doc().parsed.to_plain_text()
+            let (text, spans) = preview_plain_text_and_spans(&self.state.doc().parsed);
+            self.find.preview_blocks = spans;
+            text
         } else {
             self.find.preview_blocks.clear();
             self.state.editor.to_text()
@@ -295,7 +316,7 @@ impl WorkspaceView {
             self.find.preview_selection = current_range.and_then(|range| {
                 preview_selection_for_range(
                     &self.find.preview_blocks,
-                    self.find.matches.text.chars().count(),
+                    self.find.matches.text_chars,
                     range,
                 )
             });
@@ -354,13 +375,16 @@ impl WorkspaceView {
         };
         let range = found.range;
         self.cancel_source_composition();
+        self.find.current = index;
+        self.find
+            .scroll
+            .scroll_to_item(index, ScrollStrategy::Center);
         if self.find.preview_target {
             self.find.preview_selection = preview_selection_for_range(
                 &self.find.preview_blocks,
-                self.find.matches.text.chars().count(),
+                self.find.matches.text_chars,
                 range,
             );
-            self.find.current = index;
             if let Some(selection) = self.find.preview_selection {
                 let (start, _) = selection.normalized();
                 let target = self
@@ -376,10 +400,6 @@ impl WorkspaceView {
         if self.state.view_mode == ViewMode::Preview {
             self.apply_view_mode(ViewMode::Split, false, cx);
         }
-        self.find.current = index;
-        self.find
-            .scroll
-            .scroll_to_item(index, ScrollStrategy::Center);
         self.preview_focused = false;
         self.state
             .editor
@@ -531,12 +551,12 @@ impl WorkspaceView {
                 uniform_list("find_results", count, move |range, _, _| {
                     range
                         .map(|index| {
-                            let line = matches
+                            let found = matches
                                 .get(index)
-                                .expect("result index is within count")
-                                .line;
+                                .expect("result index is within count");
+                            let line = found.line;
                             let source_line = if preview_target {
-                                matches.text.lines().nth(line).unwrap_or("")
+                                matches.line_at_byte(found.byte)
                             } else {
                                 lines.get(line).map(String::as_str).unwrap_or("")
                             };
@@ -681,5 +701,19 @@ mod tests {
                 PreviewCharPosition::new(0, 3),
             ))
         );
+        let (text, spans) = super::preview_plain_text_and_spans(&parsed);
+        assert_eq!(text, parsed.to_plain_text());
+        assert_eq!(spans, preview_block_spans(&parsed));
+    }
+
+    #[test]
+    fn find_matches_line_at_byte_and_text_chars_handle_unicode_lines() {
+        let text = "第一行🙂\r\n第二行 目标\n第三行".to_string();
+        let expected_chars = text.chars().count();
+        let matches = FindMatches::new(text, "目标");
+        assert_eq!(matches.text_chars, expected_chars);
+        let found = matches.get(0).unwrap();
+        assert_eq!(found.line, 1);
+        assert_eq!(matches.line_at_byte(found.byte), "第二行 目标");
     }
 }

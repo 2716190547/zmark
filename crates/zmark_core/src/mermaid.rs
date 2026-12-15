@@ -284,8 +284,7 @@ flowchart LR
         // Verify that the normalized SVG does NOT retain the bloated 1300+ px height
         assert!(svg.contains("<svg"));
         // Extract height attribute
-        let height_attr = extract_attr(&svg, "height=").expect("height attr");
-        let height: f64 = height_attr.parse().expect("parse height");
+        let (_, height) = extract_svg_dimensions(&svg);
         assert!(height < 400.0, "SVG height should be compact (<400px), but was {}", height);
     }
 
@@ -356,8 +355,7 @@ flowchart LR
         // Test 1: Wide diagram (width > max_dimension)
         let raw_wide = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3602.72 1539.60" width="3602.72" height="1539.60"><g></g></svg>"#;
         let budgeted_wide = apply_texture_budget(raw_wide, 1000.0);
-        let w: f64 = extract_attr(&budgeted_wide, "width=").unwrap().parse().unwrap();
-        let h: f64 = extract_attr(&budgeted_wide, "height=").unwrap().parse().unwrap();
+        let (w, h) = extract_svg_dimensions(&budgeted_wide);
         assert!((w - 1000.0).abs() < 0.1);
         assert!((h - 427.34).abs() < 0.5);
         // viewBox must be unchanged to maintain vector resolution
@@ -366,8 +364,7 @@ flowchart LR
         // Test 2: Tall diagram (height > max_dimension)
         let raw_tall = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600.00 2400.00" width="600.00" height="2400.00"><g></g></svg>"#;
         let budgeted_tall = apply_texture_budget(raw_tall, 1000.0);
-        let w_tall: f64 = extract_attr(&budgeted_tall, "width=").unwrap().parse().unwrap();
-        let h_tall: f64 = extract_attr(&budgeted_tall, "height=").unwrap().parse().unwrap();
+        let (w_tall, h_tall) = extract_svg_dimensions(&budgeted_tall);
         assert!((w_tall - 250.0).abs() < 0.1);
         assert!((h_tall - 1000.0).abs() < 0.1);
         assert!(budgeted_tall.contains(r#"viewBox="0 0 600.00 2400.00""#));
@@ -375,11 +372,17 @@ flowchart LR
         // Test 3: Diagram within budget (both <= max_dimension)
         let raw_small = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400.00 300.00" width="400.00" height="300.00"><g></g></svg>"#;
         let budgeted_small = apply_texture_budget(raw_small, 1000.0);
-        let w_small: f64 = extract_attr(&budgeted_small, "width=").unwrap().parse().unwrap();
-        let h_small: f64 = extract_attr(&budgeted_small, "height=").unwrap().parse().unwrap();
+        let (w_small, h_small) = extract_svg_dimensions(&budgeted_small);
         assert_eq!(w_small, 400.0);
         assert_eq!(h_small, 300.0);
         assert!(budgeted_small.contains(r#"viewBox="0 0 400.00 300.00""#));
+
+        // Test 4: stroke-width before width must not be matched or rewritten
+        let raw_stroke = r#"<svg stroke-width="2" viewBox="0 0 3602.72 1539.60" width="3602.72" height="1539.60"><g></g></svg>"#;
+        let budgeted_stroke = apply_texture_budget(raw_stroke, 1000.0);
+        assert!(budgeted_stroke.contains(r#"stroke-width="2""#));
+        let (w_stroke, _) = extract_svg_dimensions(&budgeted_stroke);
+        assert!((w_stroke - 1000.0).abs() < 0.1);
     }
 
     #[test]
@@ -2007,61 +2010,25 @@ fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Optio
 /// Clamps the default width and height of an SVG to a texture budget (max_dimension),
 /// while preserving the full viewBox coordinate fidelity and aspect ratio.
 pub fn apply_texture_budget(svg: &str, max_dimension: f64) -> String {
-    let header_start = match svg.find("<svg") {
-        Some(idx) => idx,
-        None => return svg.to_string(),
+    let Some((_, _, root_tag)) = find_root_svg_tag(svg) else {
+        return svg.to_string();
     };
-    let header_end = match svg[header_start..].find('>') {
-        Some(idx) => header_start + idx + 1,
-        None => return svg.to_string(),
+    let parse_dim = |name: &str| -> Option<f64> {
+        let val = get_tag_attr(root_tag, name)?;
+        if val.contains('%') {
+            return None;
+        }
+        let num = val.trim().trim_end_matches("px").trim().parse::<f64>().ok()?;
+        (num.is_finite() && num > 0.0).then_some(num)
     };
-    let header = &svg[header_start..header_end];
-
-    let w_str = extract_attr(header, "width=");
-    let h_str = extract_attr(header, "height=");
-
-    if let (Some(w_val), Some(h_val)) = (w_str, h_str) {
-        if let (Ok(w), Ok(h)) = (w_val.parse::<f64>(), h_val.parse::<f64>()) {
-            let max_side = w.max(h);
-            if max_side > max_dimension && max_side > 0.0 {
-                let ratio = max_dimension / max_side;
-                let budgeted_w = w * ratio;
-                let budgeted_h = h * ratio;
-
-                let mut new_header = header.to_string();
-                new_header = replace_attr(&new_header, "width=", &format!("{:.2}", budgeted_w));
-                new_header = replace_attr(&new_header, "height=", &format!("{:.2}", budgeted_h));
-
-                return format!("{}{}{}", &svg[..header_start], new_header, &svg[header_end..]);
-            }
+    if let (Some(w), Some(h)) = (parse_dim("width"), parse_dim("height")) {
+        let max_side = w.max(h);
+        if max_side > max_dimension && max_dimension > 0.0 {
+            let ratio = max_dimension / max_side;
+            return apply_texture_pixel_budget(svg, w * ratio, h * ratio);
         }
     }
-
     svg.to_string()
-}
-
-fn replace_attr(header: &str, attr_prefix: &str, new_value: &str) -> String {
-    if let Some(idx) = header.find(attr_prefix) {
-        let quote_start = idx + attr_prefix.len();
-        if let Some(quote_char) = header.as_bytes().get(quote_start).map(|&b| b as char) {
-            if quote_char == '"' || quote_char == '\'' {
-                let rest = &header[quote_start + 1..];
-                if let Some(quote_end) = rest.find(quote_char) {
-                    let end_pos = quote_start + 1 + quote_end + 1;
-                    return format!(
-                        "{}{}{}{}{}{}",
-                        &header[..idx],
-                        attr_prefix,
-                        quote_char,
-                        new_value,
-                        quote_char,
-                        &header[end_pos..]
-                    );
-                }
-            }
-        }
-    }
-    header.to_string()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2600,18 +2567,6 @@ fn apply_svg_bounds(svg: &str, bounds: (f64, f64, f64, f64), padding: f64) -> St
     let suffix = &svg[g_tag_end..];
 
     format!("{}{}{}{}", new_header, prefix_before_g, new_g_tag, suffix)
-}
-
-fn extract_attr<'a>(s: &'a str, attr_prefix: &str) -> Option<&'a str> {
-    let idx = s.find(attr_prefix)?;
-    let quote_start = idx + attr_prefix.len();
-    let quote_char = *s.as_bytes().get(quote_start)? as char;
-    if quote_char != '"' && quote_char != '\'' {
-        return None;
-    }
-    let rest = &s[quote_start + 1..];
-    let quote_end = rest.find(quote_char)?;
-    Some(&rest[..quote_end])
 }
 
 /// Maps a window scale factor (e.g. 1.0, 1.25, 2.0) into discrete bucket IDs.

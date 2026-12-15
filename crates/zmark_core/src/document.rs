@@ -5,6 +5,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::{parse_markdown, ParsedDocument};
 
+static NEXT_PARSE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_parse_revision() -> u64 {
+    NEXT_PARSE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Plain source files share the fenced-code highlighting pipeline without changing their text.
 fn parse_document(buffer: &str, path: Option<&std::path::Path>) -> ParsedDocument {
     let Some(path) = path.filter(|path| !crate::file_ops::is_markdown(path)) else {
@@ -69,6 +75,7 @@ pub struct Document {
     pub buffer: String,
     pub status: DocumentStatus,
     pub parsed: Arc<ParsedDocument>,
+    parse_revision: u64,
     last_saved_content: String,
     observed_disk_content: Option<String>,
     parse_stale: bool,
@@ -94,6 +101,7 @@ impl Document {
             buffer,
             status: DocumentStatus::Clean,
             parsed,
+            parse_revision: next_parse_revision(),
             parse_stale: false,
         }
     }
@@ -135,8 +143,19 @@ impl Document {
             buffer,
             status: DocumentStatus::Clean,
             parsed,
+            parse_revision: next_parse_revision(),
             parse_stale: false,
         })
+    }
+
+    pub fn parse_revision(&self) -> u64 {
+        self.parse_revision
+    }
+
+    fn set_parsed(&mut self, parsed: ParsedDocument, stale: bool) {
+        self.parsed = Arc::new(parsed);
+        self.parse_revision = next_parse_revision();
+        self.parse_stale = stale;
     }
 
     /// User-friendly display name with custom localized fallback for untitled documents.
@@ -172,8 +191,7 @@ impl Document {
             return;
         }
         self.buffer = new_text;
-        self.parsed = Arc::new(parse_document(&self.buffer, self.path.as_deref()));
-        self.parse_stale = false;
+        self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
         if self.status != DocumentStatus::ConflictOnDisk {
             if self.buffer == self.last_saved_content && !self.scratch_name_dirty {
                 self.status = DocumentStatus::Clean;
@@ -205,8 +223,7 @@ impl Document {
         if !self.parse_stale {
             return false;
         }
-        self.parsed = Arc::new(parse_document(&self.buffer, self.path.as_deref()));
-        self.parse_stale = false;
+        self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
         true
     }
 
@@ -217,8 +234,7 @@ impl Document {
     /// Releases the AST of a document that is not visible. The buffer and saved
     /// text stay intact; [`Self::reparse`] rebuilds the AST when it is shown again.
     pub fn unload_parsed(&mut self) {
-        self.parsed = Arc::new(ParsedDocument::default());
-        self.parse_stale = true;
+        self.set_parsed(ParsedDocument::default(), true);
     }
 
     /// Checks the current disk version while keeping unsaved local edits intact.
@@ -282,8 +298,7 @@ impl Document {
                 self.buffer = new_disk_content.clone();
                 self.last_saved_content = new_disk_content;
                 self.observed_disk_content = None;
-                self.parsed = Arc::new(parse_document(&self.buffer, self.path.as_deref()));
-                self.parse_stale = false;
+                self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
                 self.status = DocumentStatus::Clean;
             }
             DocumentStatus::Modified | DocumentStatus::ConflictOnDisk => {
@@ -302,8 +317,7 @@ impl Document {
         self.buffer = disk_content.clone();
         self.last_saved_content = disk_content;
         self.observed_disk_content = None;
-        self.parsed = Arc::new(parse_document(&self.buffer, self.path.as_deref()));
-        self.parse_stale = false;
+        self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
         self.status = DocumentStatus::Clean;
     }
 }

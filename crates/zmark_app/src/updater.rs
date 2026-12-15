@@ -572,14 +572,11 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
         .target_bundle
         .as_ref()
         .ok_or_else(|| UpdateError::Io("no target bundle configured".into()))?;
-    let feed_path = config
-        .staging_root
-        .clone()
-        .unwrap_or_else(|| target.parent().unwrap_or(Path::new(".")).to_path_buf())
-        .join(format!(".ZMark.feed.{}.json", std::process::id()));
-    if let Some(parent) = feed_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| UpdateError::Io(e.to_string()))?;
-    }
+    let feed_dir = tempfile::Builder::new()
+        .prefix("zmark-feed-")
+        .tempdir()
+        .map_err(|e| UpdateError::Io(e.to_string()))?;
+    let feed_path = feed_dir.path().join("feed.json");
 
     let stable_res = fetch_verified_feed(
         &config.feed_url,

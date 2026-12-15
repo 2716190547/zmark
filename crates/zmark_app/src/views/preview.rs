@@ -200,6 +200,7 @@ pub fn render_preview_pane_with_callbacks(
     let item_toc = toc_headings;
     let item_images = images.clone();
     let motion_for_build = block_motions.clone();
+    let block_scroll_handle = scroll_handle.clone();
     let selection_bg = item_theme.preview_selection_bg(selection_active);
     let render_block = move |ix: usize| -> Option<AnyElement> {
         let Some(block) = item_parsed.blocks.get(ix) else { return None; };
@@ -312,6 +313,7 @@ pub fn render_preview_pane_with_callbacks(
             let regions_move = item_regions.clone();
             let on_open_link = item_callbacks.on_open_link.clone();
             let parsed_for_down = item_parsed.clone();
+            let autoscroll_handle = block_scroll_handle.clone();
 
             item = item
                 .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
@@ -415,9 +417,13 @@ pub fn render_preview_pane_with_callbacks(
                             on_sel_move(Some(PreviewSelection::new(sel.anchor, head)), true, window, cx);
                         }
                         if let Some(ref auto_cb) = on_autoscroll {
-                            let mouse_y = f32::from(event.position.y);
-                            if let Some(vel) = detect_edge_autoscroll(mouse_y, 0.0, 800.0) {
-                                auto_cb(vel, window, cx);
+                            let bounds = autoscroll_handle.bounds();
+                            let height = f32::from(bounds.size.height);
+                            if height > 1.0 {
+                                let mouse_y = f32::from(event.position.y);
+                                if let Some(vel) = detect_edge_autoscroll(mouse_y, f32::from(bounds.top()), height) {
+                                    auto_cb(vel, window, cx);
+                                }
                             }
                         }
                     }
@@ -1126,7 +1132,8 @@ fn render_block_element(
         ),
         BlockElement::Table { headers, rows } => {
             let (col_layout, min_table_w) = compute_table_column_layout(headers, rows);
-            let mut cur_offset = 0;
+            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let mut cur_offset = seg.map_or(0, |s| s.char_range.start);
             let mut header_cells = Vec::new();
             for (col_idx, h) in headers.iter().enumerate() {
                 let (min_w, weight) = col_layout
