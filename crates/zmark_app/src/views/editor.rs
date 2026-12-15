@@ -754,6 +754,112 @@ pub fn slice_tokens_for_visual_subline(
     sliced
 }
 
+pub(crate) fn append_source_row_layers(
+    row: Div,
+    row_offset: usize,
+    sub_len: usize,
+    row_h: f32,
+    font_size: f32,
+    positions: &[f32],
+    tokens: &[MarkdownToken],
+    selection_ranges: &[std::ops::Range<usize>],
+    marked_range: Option<&std::ops::Range<usize>>,
+    caret_x: Option<f32>,
+    debug_vis_idx: Option<usize>,
+    theme: &ThemeColors,
+) -> Div {
+    let selection_quads: Vec<_> = selection_ranges
+        .iter()
+        .filter_map(|range| {
+            let start = range.start.max(row_offset);
+            let end = range.end.min(row_offset + sub_len);
+            if start > end || (start == end && !range.is_empty()) {
+                return None;
+            }
+            let x0 = positions[start - row_offset];
+            let x1 = positions[end - row_offset];
+            let quad = div()
+                .absolute()
+                .top_0()
+                .left(px(x0))
+                .w(px((x1 - x0).max(2.)))
+                .h(px(row_h))
+                .bg(theme.selection_bg());
+            Some(
+                match debug_vis_idx {
+                    Some(vis_idx) => quad.debug_selector(move || {
+                        format!("source_selection_{vis_idx}_{start}_{end}")
+                    }),
+                    None => quad,
+                }
+                .into_any_element(),
+            )
+        })
+        .collect();
+
+    let mut token_offset = row_offset;
+    let token_elements: Vec<_> = tokens
+        .iter()
+        .map(|tok| {
+            let length = tok.text.chars().count();
+            let selected: Vec<_> = selection_ranges
+                .iter()
+                .filter_map(|range| {
+                    let start = range.start.max(token_offset);
+                    let end = range.end.min(token_offset + length);
+                    (start < end).then_some(
+                        start.saturating_sub(token_offset)..end.saturating_sub(token_offset),
+                    )
+                })
+                .collect();
+            token_offset += length;
+            render_markdown_token_element(tok, theme, &selected).into_any_element()
+        })
+        .collect();
+
+    let marked_underline = marked_range.and_then(|range| {
+        let start = range.start.max(row_offset);
+        let end = range.end.min(row_offset + sub_len);
+        if start >= end {
+            return None;
+        }
+        let x0 = positions[start - row_offset];
+        let x1 = positions[end - row_offset];
+        let line = div()
+            .absolute()
+            .bottom_0()
+            .left(px(x0.min(x1)))
+            .w(px((x1 - x0).abs().max(1.)))
+            .h(px(1.))
+            .bg(theme.text_primary);
+        Some(
+            match debug_vis_idx {
+                Some(vis_idx) => {
+                    line.debug_selector(move || format!("source_marked_{vis_idx}_{start}_{end}"))
+                }
+                None => line,
+            }
+            .into_any_element(),
+        )
+    });
+
+    let caret = caret_x.map(|x| {
+        div()
+            .absolute()
+            .top(px(((row_h - font_size * 1.2) * 0.5).max(0.0)))
+            .left(px(x))
+            .w(px(2.))
+            .h(px(font_size * 1.2))
+            .bg(theme.accent)
+            .into_any_element()
+    });
+
+    row.children(selection_quads)
+        .children(token_elements)
+        .children(marked_underline)
+        .children(caret)
+}
+
 pub fn render_editor_pane(
     lines: Arc<Vec<String>>,
     char_count: usize,
@@ -918,71 +1024,38 @@ pub fn render_editor_pane(
                         let geometry_tokens = tokens.clone();
                         let geometry_positions = positions.clone();
                         let geometry_source = list_source.clone();
-                        let selection_quads: Vec<_> = selection_ranges.iter().filter_map(|range| {
-                            let start = range.start.max(row_offset);
-                            let end = range.end.min(row_offset + sub_len);
-                            if start > end || (start == end && !range.is_empty()) { return None; }
-                            let x0 = positions[start - row_offset];
-                            let x1 = positions[end - row_offset];
-                            Some(div().debug_selector(move || format!("source_selection_{vis_idx}_{start}_{end}"))
-                                .absolute().top_0().left(px(x0)).w(px((x1 - x0).max(2.))).h(px(row_h))
-                                .bg(list_theme.selection_bg()).into_any_element())
-                        }).collect();
-                        let mut text_container = div()
-                            .debug_selector(|| format!("editor_text_{phys_idx}"))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h(px(row_h))
-                            .relative()
-                            .text_size(px(font_size))
-                            .line_height(relative(sanitized_lh))
-                            .font_family(crate::platform::mono_font())
-                            .flex()
-                            .items_center()
-                            .children(selection_quads)
-                            .children({
-                                let mut token_offset = row_offset;
-                                tokens.into_iter().map(|tok| {
-                                    let length = tok.text.chars().count();
-                                    let selected: Vec<_> = selection_ranges.iter().filter_map(|range| {
-                                            let start = range.start.max(token_offset);
-                                            let end = range.end.min(token_offset + length);
-                                            (start < end).then_some(start.saturating_sub(token_offset)..end.saturating_sub(token_offset))
-                                        }).collect();
-                                    token_offset += length;
-                                    render_markdown_token_element(&tok, &list_theme, &selected).into_any_element()
-                                }).collect::<Vec<_>>()
-                            })
-                            .children(marked_range.as_ref().and_then(|range| {
-                                let start = range.start.max(row_offset);
-                                let end = range.end.min(row_offset + sub_len);
-                                if start >= end { return None; }
-                                let x0 = positions[start - row_offset];
-                                let x1 = positions[end - row_offset];
-                                Some(div().debug_selector(move || format!("source_marked_{vis_idx}_{start}_{end}"))
-                                    .absolute().bottom_0().left(px(x0.min(x1))).w(px((x1 - x0).abs().max(1.))).h(px(1.))
-                                    .bg(list_theme.text_primary).into_any_element())
-                            }))
-                            .child(canvas(move |bounds, _, cx| {
-                                let source = geometry_source.read(cx);
-                                let mut rows = source.source_rows.lock().unwrap();
-                                rows.retain(|row| row.index != vis_idx);
-                                rows.push(crate::views::workspace::SourceRow {
-                                    bounds, index: vis_idx, visual: visual.clone(), offset: row_offset, tokens: geometry_tokens.clone(), positions: geometry_positions.clone(),
-                                });
-                            }, |_, _, _, _| {}).absolute().size_full());
-
-                        if is_active_subline {
-                            text_container = text_container.child(
-                                div()
-                                    .absolute()
-                                    .top(px(((row_h - font_size * 1.2) * 0.5).max(0.0)))
-                                    .left(px(cursor_x))
-                                    .w(ui_rem(2.))
-                                    .h(px(font_size * 1.2))
-                                    .bg(list_theme.accent),
-                            );
-                        }
+                        let text_container = append_source_row_layers(
+                            div()
+                                .debug_selector(|| format!("editor_text_{phys_idx}"))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(row_h))
+                                .relative()
+                                .text_size(px(font_size))
+                                .line_height(relative(sanitized_lh))
+                                .font_family(crate::platform::mono_font())
+                                .flex()
+                                .items_center(),
+                            row_offset,
+                            sub_len,
+                            row_h,
+                            font_size,
+                            &positions,
+                            &tokens,
+                            &selection_ranges,
+                            marked_range.as_ref(),
+                            is_active_subline.then_some(cursor_x),
+                            Some(vis_idx),
+                            &list_theme,
+                        )
+                        .child(canvas(move |bounds, _, cx| {
+                            let source = geometry_source.read(cx);
+                            let mut rows = source.source_rows.lock().unwrap();
+                            rows.retain(|row| row.index != vis_idx);
+                            rows.push(crate::views::workspace::SourceRow {
+                                bounds, index: vis_idx, visual: visual.clone(), offset: row_offset, tokens: geometry_tokens.clone(), positions: geometry_positions.clone(),
+                            });
+                        }, |_, _, _, _| {}).absolute().size_full());
 
                         styled_row
                             .child(

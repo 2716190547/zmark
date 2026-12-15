@@ -208,6 +208,25 @@ pub fn render_preview_pane_with_callbacks(
         let block_char_len = flat.text.chars().count();
         let selected_char_range = selection.and_then(|s| s.char_range_for_block(ix, block_char_len));
         let block_extends_past_end = selection.is_some_and(|s| s.normalized().1.block_ix > ix);
+        let ctx = PreviewRenderCtx {
+            theme: &item_theme,
+            strings,
+            base_font_size: font_size,
+            copied_code_hash,
+            callbacks: &item_callbacks,
+            selection_bg,
+            extends_past_end: block_extends_past_end,
+            block_ix: ix,
+            regions: &item_regions,
+            syntax_cache: &item_syntax_cache,
+            images: &item_images,
+            code_blocks: &item_parsed.code_blocks,
+            flat: &flat,
+            reduce_motion,
+            reading_mode,
+            show_line_numbers,
+            preview_font,
+        };
 
         let block_bounds_cell = Arc::new(std::cell::Cell::new(Bounds::default()));
         let bounds_for_canvas = block_bounds_cell.clone();
@@ -234,32 +253,7 @@ pub fn render_preview_pane_with_callbacks(
                     ix,
                     font_size,
                 ),
-                _ => render_block_element(
-                    block,
-                    &item_theme,
-                    strings,
-                    font_size,
-                    copied_code_hash,
-                    item_callbacks.on_copy.as_ref(),
-                    item_callbacks.on_open_lightbox.as_ref(),
-                    item_callbacks.on_image_recovery.as_ref(),
-                    item_callbacks.on_toggle_task.as_ref(),
-                    selected_char_range,
-                    selection_bg,
-                    block_extends_past_end,
-                    ix,
-                    item_regions.clone(),
-                    item_syntax_cache.clone(),
-                    &item_images,
-                    &item_parsed.code_blocks,
-                    &flat,
-                    "0",
-                    media_width,
-                    reduce_motion,
-                    reading_mode,
-                    show_line_numbers,
-                    preview_font,
-                ),
+                _ => render_block_element(&ctx, block, selected_char_range, "0", media_width),
             });
 
         // Positioned and measured by `MeasuredBlocks` in the same frame.
@@ -764,34 +758,45 @@ fn intersect_selection(
     (local_start < local_end).then_some(local_start..local_end)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_block_element(
-    block: &BlockElement,
-    theme: &ThemeColors,
+struct PreviewRenderCtx<'a> {
+    theme: &'a ThemeColors,
     strings: &'static I18nStrings,
     base_font_size: f32,
     copied_code_hash: Option<(u64, std::time::Instant)>,
-    on_copy: Option<&OnCopyCallback>,
-    on_open_lightbox: Option<&OnOpenLightboxCallback>,
-    on_image_recovery: Option<&OnImageRecoveryCallback>,
-    on_toggle_task: Option<&OnToggleTaskCallback>,
-    selected_char_range: Option<std::ops::Range<usize>>,
+    callbacks: &'a PreviewCallbacks,
     selection_bg: Hsla,
     extends_past_end: bool,
     block_ix: usize,
-    regions: Arc<RegionsRegistry>,
-    syntax_cache: Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
-    images: &crate::local_images::SharedImages,
-    code_blocks: &[zmark_core::ast::ParsedCodeBlock],
-    flat: &zmark_core::ast::FlattenResult,
-    path: &str,
-    media_width: f32,
+    regions: &'a Arc<RegionsRegistry>,
+    syntax_cache: &'a Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
+    images: &'a crate::local_images::SharedImages,
+    code_blocks: &'a [zmark_core::ast::ParsedCodeBlock],
+    flat: &'a zmark_core::ast::FlattenResult,
     reduce_motion: bool,
     reading_mode: zmark_core::config::ReadingMode,
     show_line_numbers: bool,
     preview_font: &'static str,
+}
+
+fn render_block_element(
+    ctx: &PreviewRenderCtx<'_>,
+    block: &BlockElement,
+    selected_char_range: Option<std::ops::Range<usize>>,
+    path: &str,
+    media_width: f32,
 ) -> AnyElement {
     use zmark_core::config::ReadingMode;
+    let theme = ctx.theme;
+    let strings = ctx.strings;
+    let base_font_size = ctx.base_font_size;
+    let selection_bg = ctx.selection_bg;
+    let extends_past_end = ctx.extends_past_end;
+    let block_ix = ctx.block_ix;
+    let regions = ctx.regions;
+    let flat = ctx.flat;
+    let reduce_motion = ctx.reduce_motion;
+    let reading_mode = ctx.reading_mode;
+    let preview_font = ctx.preview_font;
     let centers_media = reading_mode.centers_media();
     let body_line_height = crate::platform::preview_reading_line_height(reading_mode);
     match block {
@@ -827,17 +832,11 @@ fn render_block_element(
                     || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
             let (inlines_el, text_layout) = render_styled_inlines(
+                ctx,
                 content,
-                theme,
-                strings,
                 font_size,
                 el_range,
-                selection_bg,
                 seg_extends,
-                images,
-                on_image_recovery,
-                on_open_lightbox,
-                reduce_motion,
                 centers_media,
             );
 
@@ -867,7 +866,7 @@ fn render_block_element(
                         links: content.link_char_ranges(),
                     },
                     text_layout,
-                    regions,
+                    regions.clone(),
                 );
                 div()
                     .w_full()
@@ -921,7 +920,7 @@ fn render_block_element(
                         links: content.link_char_ranges(),
                     },
                     text_layout,
-                    regions,
+                    regions.clone(),
                 )
                 .into_any_element()
             }
@@ -937,17 +936,11 @@ fn render_block_element(
                     || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
             let (inlines_el, text_layout) = render_styled_inlines(
+                ctx,
                 content,
-                theme,
-                strings,
                 base_font_size,
                 el_range,
-                selection_bg,
                 seg_extends,
-                images,
-                on_image_recovery,
-                on_open_lightbox,
-                reduce_motion,
                 centers_media,
             );
             let el = div()
@@ -975,7 +968,7 @@ fn render_block_element(
                     links: content.link_char_ranges(),
                 },
                 text_layout,
-                regions,
+                regions.clone(),
             )
             .into_any_element()
         }
@@ -993,7 +986,7 @@ fn render_block_element(
                         hasher.finish()
                     };
                     fade_in_card(
-                        render_mermaid_diagram(code, theme, strings, el_range.is_some(), on_open_lightbox, media_width),
+                        render_mermaid_diagram(code, theme, strings, el_range.is_some(), ctx.callbacks.on_open_lightbox.as_ref(), media_width),
                         reduce_motion,
                         format!("mermaid_fade:{hash:016x}:{}", theme.is_dark),
                     )
@@ -1003,23 +996,12 @@ fn render_block_element(
 
                 let occurrence_path = format!("{}{}", block_ix, &path[1..]);
                 render_code_block(
+                    ctx,
                     lang.as_deref(),
                     code,
-                    theme,
-                    strings,
-                    base_font_size,
-                    copied_code_hash,
-                    on_copy,
                     el_range,
-                    selection_bg,
-                    extends_past_end,
-                    block_ix,
                     flat_char_offset,
-                    regions,
-                    &syntax_cache,
-                    code_blocks.iter().find(|b| b.child_path == occurrence_path),
-                    reduce_motion,
-                    show_line_numbers,
+                    ctx.code_blocks.iter().find(|b| b.child_path == occurrence_path),
                 )
             }
         }
@@ -1029,30 +1011,11 @@ fn render_block_element(
             for (i, b) in blocks.iter().enumerate() {
                 let child_path = format!("{}.{}", path, i);
                 child_elements.push(render_block_element(
+                    ctx,
                     b,
-                    theme,
-                    strings,
-                    base_font_size,
-                    copied_code_hash,
-                    on_copy,
-                    on_open_lightbox,
-                    on_image_recovery,
-                    on_toggle_task,
                     selected_char_range.clone(),
-                    selection_bg,
-                    extends_past_end,
-                    block_ix,
-                    regions.clone(),
-                    syntax_cache.clone(),
-                    images,
-                    code_blocks,
-                    flat,
                     &child_path,
                     media_width - 28.0,
-                    reduce_motion,
-                    reading_mode,
-                    show_line_numbers,
-                    preview_font,
                 ));
             }
 
@@ -1105,32 +1068,13 @@ fn render_block_element(
                 .into_any_element()
         }
         BlockElement::List { ordered, items } => render_list_element(
+            ctx,
             *ordered,
             items,
-            theme,
-            strings,
-            base_font_size,
             0,
-            copied_code_hash,
-            on_copy,
-            on_open_lightbox,
-            on_image_recovery,
-            on_toggle_task,
             selected_char_range,
-            selection_bg,
-            extends_past_end,
-            block_ix,
-            regions,
-            syntax_cache.clone(),
-            images,
-            code_blocks,
-            flat,
             path,
             media_width,
-            reduce_motion,
-            reading_mode,
-            show_line_numbers,
-            preview_font,
         ),
         BlockElement::Table { headers, rows } => {
             let (col_layout, min_table_w) = compute_table_column_layout(headers, rows);
@@ -1147,7 +1091,7 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) = render_styled_inlines(h, theme, strings, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
+                let (inlines_el, text_layout) = render_styled_inlines(ctx, h, base_font_size * 0.95, cell_range, false, false);
                 header_cells.push(
                     with_text_probe(
                         table_cell_box(div(), min_w, weight)
@@ -1189,7 +1133,7 @@ fn render_block_element(
                     let cell_start = cur_offset;
                     let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, strings, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
+                    let (inlines_el, text_layout) = render_styled_inlines(ctx, cell, base_font_size * 0.95, cell_range, false, false);
                     cells.push(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
@@ -1289,21 +1233,21 @@ fn render_block_element(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_styled_inlines(
+    ctx: &PreviewRenderCtx<'_>,
     group: &InlineGroup,
-    theme: &ThemeColors,
-    strings: &'static I18nStrings,
     font_size: f32,
     selected_char_range: Option<std::ops::Range<usize>>,
-    selection_bg: Hsla,
     extends_past_end: bool,
-    images: &crate::local_images::SharedImages,
-    on_image_recovery: Option<&OnImageRecoveryCallback>,
-    on_open_lightbox: Option<&OnOpenLightboxCallback>,
-    reduce_motion: bool,
     centers_media: bool,
 ) -> (AnyElement, Option<TextLayout>) {
+    let theme = ctx.theme;
+    let strings = ctx.strings;
+    let selection_bg = ctx.selection_bg;
+    let images = ctx.images;
+    let on_image_recovery = ctx.callbacks.on_image_recovery.as_ref();
+    let on_open_lightbox = ctx.callbacks.on_open_lightbox.as_ref();
+    let reduce_motion = ctx.reduce_motion;
     if !group.0.iter().any(|item| matches!(item, InlineItem::Image { .. })) {
         let styled = render_styled_text_only(group, theme, font_size, selected_char_range, selection_bg, extends_past_end);
         let layout = styled.layout().clone();
@@ -2042,35 +1986,23 @@ fn render_mermaid_diagram(
         open: on_open_lightbox.cloned(), width: media_width }.into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_list_element(
+    ctx: &PreviewRenderCtx<'_>,
     ordered: bool,
     items: &[zmark_core::ast::ListItem],
-    theme: &ThemeColors,
-    strings: &'static I18nStrings,
-    base_font_size: f32,
     depth: usize,
-    copied_code_hash: Option<(u64, std::time::Instant)>,
-    on_copy: Option<&OnCopyCallback>,
-    on_open_lightbox: Option<&OnOpenLightboxCallback>,
-    on_image_recovery: Option<&OnImageRecoveryCallback>,
-    on_toggle_task: Option<&OnToggleTaskCallback>,
     selected_char_range: Option<std::ops::Range<usize>>,
-    selection_bg: Hsla,
-    extends_past_end: bool,
-    block_ix: usize,
-    regions: Arc<RegionsRegistry>,
-    syntax_cache: Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
-    images: &crate::local_images::SharedImages,
-    code_blocks: &[zmark_core::ast::ParsedCodeBlock],
-    flat: &zmark_core::ast::FlattenResult,
     path: &str,
     media_width: f32,
-    reduce_motion: bool,
-    reading_mode: zmark_core::config::ReadingMode,
-    show_line_numbers: bool,
-    preview_font: &'static str,
 ) -> AnyElement {
+    let theme = ctx.theme;
+    let base_font_size = ctx.base_font_size;
+    let extends_past_end = ctx.extends_past_end;
+    let block_ix = ctx.block_ix;
+    let regions = ctx.regions;
+    let flat = ctx.flat;
+    let reading_mode = ctx.reading_mode;
+    let preview_font = ctx.preview_font;
     let list_line_height = (crate::platform::preview_reading_line_height(reading_mode)
         - crate::platform::PREVIEW_LINE_HEIGHT_OFFSET)
         .max(1.3);
@@ -2079,7 +2011,7 @@ fn render_list_element(
 
     for (idx, item) in items.iter().enumerate() {
         let bullet_element = if let Some(checked) = item.checked {
-            let toggle = on_toggle_task.zip(item.marker.clone());
+            let toggle = ctx.callbacks.on_toggle_task.as_ref().zip(item.marker.clone());
             div()
                 .id(SharedString::from(format!("task_box_{block_ix}_{path}_{idx}")))
                 .when_some(toggle, |el, (callback, marker)| {
@@ -2155,7 +2087,7 @@ fn render_list_element(
                     let seg_extends = child_range.is_some()
                         && (extends_past_end
                             || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
-                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, strings, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion, centers_media);
+                    let (inlines_el, text_layout) = render_styled_inlines(ctx, content, base_font_size, child_range, seg_extends, centers_media);
                     first_child_el = Some(
                         with_text_probe(
                             div()
@@ -2186,30 +2118,11 @@ fn render_list_element(
                     );
                 } else {
                     let rendered = render_block_element(
+                        ctx,
                         child,
-                        theme,
-                        strings,
-                        base_font_size,
-                        copied_code_hash,
-                        on_copy,
-                        on_open_lightbox,
-                        on_image_recovery,
-                        on_toggle_task,
                         selected_char_range.clone(),
-                        selection_bg,
-                        extends_past_end,
-                        block_ix,
-                        regions.clone(),
-                        syntax_cache.clone(),
-                        images,
-                        code_blocks,
-                        flat,
                         &child_path,
-                    media_width - 28.0,
-                    reduce_motion,
-                    reading_mode,
-                    show_line_numbers,
-                    preview_font,
+                        media_width - 28.0,
                     );
                     first_child_el = Some(
                         div()
@@ -2222,59 +2135,21 @@ fn render_list_element(
             } else {
                 let rendered = if let zmark_core::ast::BlockElement::List { ordered: sub_ordered, items: sub_items } = child {
                     render_list_element(
+                        ctx,
                         *sub_ordered,
                         sub_items,
-                        theme,
-                        strings,
-                        base_font_size,
                         depth + 1,
-                        copied_code_hash,
-                        on_copy,
-                        on_open_lightbox,
-                        on_image_recovery,
-                        on_toggle_task,
                         selected_char_range.clone(),
-                        selection_bg,
-                        extends_past_end,
-                        block_ix,
-                        regions.clone(),
-                        syntax_cache.clone(),
-                        images,
-                        code_blocks,
-                        flat,
                         &child_path,
-                    media_width - 28.0,
-                    reduce_motion,
-                    reading_mode,
-                    show_line_numbers,
-                    preview_font,
+                        media_width - 28.0,
                     )
                 } else {
                     render_block_element(
+                        ctx,
                         child,
-                        theme,
-                        strings,
-                        base_font_size,
-                        copied_code_hash,
-                        on_copy,
-                        on_open_lightbox,
-                        on_image_recovery,
-                        on_toggle_task,
                         selected_char_range.clone(),
-                        selection_bg,
-                        extends_past_end,
-                        block_ix,
-                        regions.clone(),
-                        syntax_cache.clone(),
-                        images,
-                        code_blocks,
-                        flat,
                         &child_path,
-                    media_width - 28.0,
-                    reduce_motion,
-                    reading_mode,
-                    show_line_numbers,
-                    preview_font,
+                        media_width - 28.0,
                     )
                 };
                 subsequent_child_els.push(
@@ -2450,26 +2325,26 @@ pub fn code_block_line_count(code: &str) -> usize {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_code_block(
+    ctx: &PreviewRenderCtx<'_>,
     lang: Option<&str>,
     code: &std::sync::Arc<str>,
-    theme: &ThemeColors,
-    strings: &'static I18nStrings,
-    base_font_size: f32,
-    copied_code_hash: Option<(u64, std::time::Instant)>,
-    on_copy: Option<&OnCopyCallback>,
     selected_char_range: Option<std::ops::Range<usize>>,
-    selection_bg: Hsla,
-    extends_past_end: bool,
-    block_ix: usize,
     base_char_offset: usize,
-    regions: Arc<RegionsRegistry>,
-    syntax_cache: &Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
     occurrence: Option<&zmark_core::ast::ParsedCodeBlock>,
-    reduce_motion: bool,
-    show_line_numbers: bool,
 ) -> AnyElement {
+    let theme = ctx.theme;
+    let strings = ctx.strings;
+    let base_font_size = ctx.base_font_size;
+    let copied_code_hash = ctx.copied_code_hash;
+    let on_copy = ctx.callbacks.on_copy.as_ref();
+    let selection_bg = ctx.selection_bg;
+    let extends_past_end = ctx.extends_past_end;
+    let block_ix = ctx.block_ix;
+    let regions = ctx.regions.clone();
+    let syntax_cache = ctx.syntax_cache;
+    let reduce_motion = ctx.reduce_motion;
+    let show_line_numbers = ctx.show_line_numbers;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     code.as_ref().hash(&mut hasher);
     let hash = hasher.finish();

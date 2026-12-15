@@ -666,64 +666,43 @@ impl WorkspaceView {
                 let active = cursor.0 == v.physical_line_idx
                     && cursor.1 >= v.char_start
                     && (cursor.1 < v.char_start + len || last_of_line);
-                let quads: Vec<AnyElement> = selection.iter().filter_map(|range| {
-                    let start = range.start.max(offset);
-                    let end = range.end.min(offset + len);
-                    if start > end || (start == end && !range.is_empty()) { return None; }
-                    let (x0, x1) = (positions[start - offset], positions[end - offset]);
-                    Some(div().absolute().top_0().left(px(x0)).w(px((x1 - x0).max(2.))).h(px(row_h))
-                        .bg(theme.selection_bg()).into_any_element())
-                }).collect();
-                let mut token_offset = offset;
-                let token_elements: Vec<AnyElement> = tokens.iter().map(|tok| {
-                    let length = tok.text.chars().count();
-                    let selected: Vec<_> = selection.iter().filter_map(|range| {
-                        let start = range.start.max(token_offset);
-                        let end = range.end.min(token_offset + length);
-                        (start < end).then_some(start - token_offset..end - token_offset)
-                    }).collect();
-                    token_offset += length;
-                    crate::views::editor::render_markdown_token_element(tok, &theme, &selected).into_any_element()
-                }).collect();
-                let underline = marked.as_ref().and_then(|range| {
-                    let start = range.start.max(offset);
-                    let end = range.end.min(offset + len);
-                    (start < end).then(|| {
-                        let (x0, x1) = (positions[start - offset], positions[end - offset]);
-                        div().absolute().bottom_0().left(px(x0.min(x1))).w(px((x1 - x0).abs().max(1.))).h(px(1.))
-                            .bg(theme.text_primary).into_any_element()
-                    })
-                });
-                let caret = active.then(|| {
-                    let x = positions[cursor.1.saturating_sub(v.char_start).min(positions.len() - 1)];
-                    div().absolute().top(px(((row_h - font_size * 1.2) * 0.5).max(0.0))).left(px(x))
-                        .w(px(2.)).h(px(font_size * 1.2)).bg(theme.accent).into_any_element()
+                let caret_x = active.then(|| {
+                    positions[cursor.1.saturating_sub(v.char_start).min(positions.len() - 1)]
                 });
                 let press_view = view.clone();
                 let press_right = view.clone();
                 let geometry = (registry.clone(), v.clone(), tokens.clone(), positions.clone());
-                div()
-                    .debug_selector(move || format!("block_edit_row_{index}"))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .h(px(row_h))
-                    .w_full()
-                    .text_size(px(font_size))
-                    .line_height(relative(line_height))
-                    .font_family(crate::platform::mono_font())
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        cx.stop_propagation();
-                        press_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
-                    })
-                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                        cx.stop_propagation();
-                        press_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
-                    })
-                    .children(quads)
-                    .children(token_elements)
-                    .children(underline)
-                    .children(caret)
+                crate::views::editor::append_source_row_layers(
+                    div()
+                        .debug_selector(move || format!("block_edit_row_{index}"))
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .h(px(row_h))
+                        .w_full()
+                        .text_size(px(font_size))
+                        .line_height(relative(line_height))
+                        .font_family(crate::platform::mono_font())
+                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                            cx.stop_propagation();
+                            press_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                        })
+                        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                            cx.stop_propagation();
+                            press_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                        }),
+                    offset,
+                    len,
+                    row_h,
+                    font_size,
+                    positions,
+                    tokens,
+                    &selection,
+                    marked.as_ref(),
+                    caret_x,
+                    None,
+                    &theme,
+                )
                     .child(canvas(move |bounds, _, _| {
                         let (registry, visual, tokens, positions) = &geometry;
                         let mut rows = registry.lock().unwrap();
