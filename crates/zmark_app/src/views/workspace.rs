@@ -5057,19 +5057,8 @@ impl WorkspaceView {
         );
         let dirty_generation = self.dirty_pulse_generation;
         let reduce_motion = self.state.preferences.reduce_motion;
-        let export_notice_closing = self.export_notice_closing;
-        let export_notice_generation = self.export_notice_generation;
-        let inline_edit_notice_closing = self.inline_edit_notice_closing;
-        let inline_edit_notice_generation = self.inline_edit_notice_generation;
         let theme = &self.state.theme;
-        let inline_edit_notice_bg = theme.bg;
-        let inline_edit_notice_border = theme.border;
-        let inline_edit_notice_accent = theme.accent;
-        let inline_edit_notice_fg = theme.text_primary;
-        let inline_edit_notice_muted = theme.text_muted;
-        let inline_edit_notice_hover = theme.hover_bg();
         let strings = self.state.strings;
-        let export_view = cx.entity().downgrade();
         let view_mode = self.state.view_mode;
         let preview_find_active = self.find.open && self.find.preview_target;
         let preview_text_selection = if preview_find_active {
@@ -5092,30 +5081,153 @@ impl WorkspaceView {
                 });
             },
         );
+        let preview_callbacks = self.build_preview_callbacks(cx);
+        let banners = self.render_canvas_banners(theme, reduce_motion, has_conflict, parse_paused, cx);
 
-        let view_heading = cx.entity().clone();
-        let on_select_heading = Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
-            view_heading.update(cx, |this, cx| {
-                this.jump_to_heading(block_idx, window, cx);
-            });
-        });
-
-        let view_lb = cx.entity().clone();
-        let on_open_lightbox = Arc::new(
-            move |svg_path: std::path::PathBuf, hash: u64, natural_size: Option<(f32, f32)>, window: &mut Window, cx: &mut App| {
-                view_lb.update(cx, |this, cx| {
-                    if hash == crate::views::preview::LOCAL_IMAGE_LIGHTBOX_HASH {
-                        this.open_image_lightbox(svg_path, window, cx);
-                        if let Some(size) = natural_size {
-                            this.lightbox.natural_size = size;
-                        }
-                    } else {
-                        this.open_lightbox(svg_path, hash, window, cx);
-                    }
-                    cx.notify();
-                });
-            },
-        );
+        let body_el = if self.state.active.is_none() {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_color(theme.text_muted)
+                .child(
+                    svg()
+                        .path("icons/files.svg")
+                        .size(ui_rem(40.))
+                        .text_color(theme.text_muted),
+                )
+                .child(
+                    div()
+                        .text_size(ui_rem(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
+                        .child(strings.no_document_open),
+                )
+                .child(
+                    div()
+                        .text_size(ui_rem(12.))
+                        .child(strings.no_document_open_desc),
+                )
+                .into_any_element()
+        } else {
+            let text_start = self.editor_text_start_offset(window);
+            let gutter_width =
+                text_start - crate::views::editor::editor_text_start_offset(0.) * ui_scale;
+            match view_mode {
+                ViewMode::Source => div()
+                    .size_full()
+                    .flex()
+                    .child(self.render_editor_pane_column(
+                        false,
+                        &visual_lines,
+                        gutter_width,
+                        on_click_line,
+                        &editor_failures,
+                        cx,
+                    ))
+                    .into_any_element(),
+                ViewMode::Preview => div()
+                    .size_full()
+                    .flex()
+                    .child(self.render_preview_pane_column(
+                        true,
+                        effective_column_width,
+                        reading_mode,
+                        ui_scale,
+                        &visible_range,
+                        preview_callbacks,
+                        preview_text_selection,
+                        preview_selection_active,
+                        &preview_failures,
+                        reduce_motion,
+                        &block_editor,
+                        &block_motions,
+                        show_column_handles,
+                        cx,
+                    ))
+                    .into_any_element(),
+                ViewMode::Split => div()
+                    .size_full()
+                    .flex()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .w(relative(self.split_ratio))
+                            .min_w(ui_rem(0.))
+                            .min_h(ui_rem(0.))
+                            .h_full()
+                            .flex()
+                            .overflow_hidden()
+                            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                                this.handle_editor_scroll_wheel(event, window, cx);
+                            }))
+                            .child(self.render_editor_pane_column(
+                                true,
+                                &visual_lines,
+                                gutter_width,
+                                on_click_line,
+                                &editor_failures,
+                                cx,
+                            )),
+                    )
+                    // Draggable Resizable Divider: 5px hit zone with 1px hairline
+                    .child(
+                        div()
+                            .w(ui_rem(5.))
+                            .h_full()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .cursor_col_resize()
+                            .bg(theme.reading_surface())
+                            .hover(|s| s.bg(theme.accent))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                                    if event.click_count == 2 {
+                                        this.split_ratio = 0.5;
+                                        cx.notify();
+                                    } else {
+                                        this.is_resizing_split = true;
+                                    }
+                                }),
+                            )
+                            .child(div().w(ui_rem(1.)).h_full().bg(theme.border)),
+                    )
+                    .child(
+                        div()
+                            .w(relative(1.0 - self.split_ratio))
+                            .min_w(ui_rem(0.))
+                            .min_h(ui_rem(0.))
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .overflow_hidden()
+                            .child(
+                                div().size_full().flex().child(self.render_preview_pane_column(
+                                    false,
+                                    effective_column_width,
+                                    reading_mode,
+                                    ui_scale,
+                                    &visible_range,
+                                    preview_callbacks,
+                                    preview_text_selection,
+                                    preview_selection_active,
+                                    &preview_failures,
+                                    reduce_motion,
+                                    &block_editor,
+                                    &block_motions,
+                                    show_column_handles,
+                                    cx,
+                                )),
+                            ),
+                    )
+                    .into_any_element(),
+            }
+        };
 
         let canvas_el = div()
             .size_full()
@@ -5133,838 +5245,16 @@ impl WorkspaceView {
                 cx,
             ))
             .children(find_panel)
-            // Error Feedback Banner
-            .when_some(self.error_banner.clone(), |el, err_msg| {
-                el.child(
-                    div()
-                        .id("workspace_error_banner")
-                        .h(ui_rem(36.))
-                        .px_4()
-                        .bg(rgba(0xef44441a))
-                        .border_b_1()
-                        .border_color(rgba(0xef444433))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    svg()
-                                        .path("icons/info.svg")
-                                        .size(ui_rem(14.))
-                                        .text_color(rgb(0xef4444)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xef4444))
-                                        .child(err_msg),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("btn_close_error_banner")
-                                .px_2()
-                                .py_0p5()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(rgb(0xef4444))
-                                .hover(|s| s.bg(rgba(0xef444422)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.error_banner = None;
-                                        this.state.clear_error();
-                                        cx.notify();
-                                    }),
-                                )
-                                .child("×"),
-                        ),
-                )
-            })
-            // HTML export success notice (auto-dismisses after 3s)
-            .when_some(self.export_notice.clone(), |el, (name, path)| {
-                let reveal_path = path.clone();
-                let close_view = export_view.clone();
-                el.child(crate::views::motion::animated(
-                    div()
-                        .id("export_success_banner")
-                        .h(ui_rem(32.))
-                        .px_4()
-                        .bg(rgba(0x22c55e1a))
-                        .border_b_1()
-                        .border_color(rgba(0x22c55e33))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    svg()
-                                        .path("icons/check.svg")
-                                        .size(ui_rem(14.))
-                                        .text_color(rgb(0x22c55e)),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0x16a34a))
-                                        .child(format!("{} {}", strings.export_done, name)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .id("btn_reveal_export")
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(rgb(0x16a34a))
-                                        .hover(|s| s.bg(rgba(0x22c55e22)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_, _, cx| {
-                                                crate::platform::reveal_in_folder(&reveal_path, cx);
-                                            },
-                                        )
-                                        .child(strings.reveal_in_folder),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn_close_export_banner")
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(rgb(0x16a34a))
-                                        .hover(|s| s.bg(rgba(0x22c55e22)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            move |_, _, cx| {
-                                                let _ = close_view.update(cx, |this, cx| {
-                                                    this.begin_export_notice_exit(cx);
-                                                });
-                                            },
-                                        )
-                                        .child("×"),
-                                ),
-                        ),
-                    reduce_motion,
-                    format!("export_banner_{export_notice_generation}_{export_notice_closing}"),
-                    160,
-                    move |el, delta| {
-                        let value = if export_notice_closing { 1.0 - delta } else { delta };
-                        el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
-                    },
-                ))
-            })
-            // Inline-edit toggle notice (auto-dismisses after 2s)
-            .when_some(self.inline_edit_notice, |el, enabled| {
-                let close_view = export_view.clone();
-                let message = if enabled {
-                    strings.preview_inline_edit_enabled_notice
-                } else {
-                    strings.preview_inline_edit_disabled_notice
-                };
-                let icon_color = if enabled {
-                    inline_edit_notice_accent
-                } else {
-                    inline_edit_notice_muted
-                };
-                el.child(crate::views::motion::animated(
-                    div()
-                        .id("inline_edit_toggle_banner")
-                        .h(ui_rem(32.))
-                        .px_4()
-                        .bg(inline_edit_notice_bg)
-                        .border_b_1()
-                        .border_color(inline_edit_notice_border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    svg()
-                                        .path("icons/pencil.svg")
-                                        .size(ui_rem(14.))
-                                        .text_color(icon_color),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(inline_edit_notice_fg)
-                                        .child(message),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("btn_close_inline_edit_banner")
-                                .px_2()
-                                .py_0p5()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(inline_edit_notice_muted)
-                                .hover(move |s| s.bg(inline_edit_notice_hover))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    move |_, _, cx| {
-                                        let _ = close_view.update(cx, |this, cx| {
-                                            this.begin_inline_edit_notice_exit(cx);
-                                        });
-                                    },
-                                )
-                                .child("×"),
-                        ),
-                    reduce_motion,
-                    format!("inline_edit_banner_{inline_edit_notice_generation}_{inline_edit_notice_closing}"),
-                    160,
-                    move |el, delta| {
-                        let value = if inline_edit_notice_closing { 1.0 - delta } else { delta };
-                        el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
-                    },
-                ))
-            })
-            // Conflict Warning Banner
-            .when(has_conflict, |el| {
-                el.child(
-                    div()
-                        .h(ui_rem(36.))
-                        .px_4()
-                        .bg(theme.conflict_bg)
-                        .border_b_1()
-                        .border_color(theme.conflict_border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xfef08a))
-                                .child(strings.conflict_warning),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .bg(theme.surface)
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _window, cx| {
-                                                this.state.doc_mut().resolve_conflict_keep_local();
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(strings.keep_local),
-                                )
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .py_0p5()
-                                        .rounded_sm()
-                                        .bg(theme.surface)
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, window, cx| {
-                                                match this.state.reload_active_document() {
-                                                    Ok(()) => this.on_document_swapped(Some(window), cx),
-                                                    Err(error) => this.error_banner = Some(this.state.strings.reload_failed.replace("{}", &error.to_string())),
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .child(strings.reload_disk),
-                                ),
-                        ),
-                )
-            })
-            // Large Document Parse Pause Banner
-            .when(parse_paused, |el| {
-                el.child(
-                    div()
-                        .h(ui_rem(36.))
-                        .px_4()
-                        .bg(theme.surface)
-                        .border_b_1()
-                        .border_color(theme.border)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.text_muted)
-                                .child(strings.parse_paused),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py_0p5()
-                                .rounded_sm()
-                                .bg(theme.bg)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(theme.accent))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        this.reset_syntax_attempts_and_refresh(cx);
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(strings.refresh_preview),
-                        ),
-                )
-            })
-                    .child({
-                        let copied_code_hash = self.copied_code_hash;
-                        let on_copy = {
-                            let view_entity = cx.entity().clone();
-                            Arc::new(move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
-                                app.write_to_clipboard(ClipboardItem::new_string(code_text));
-                                let view_entity = view_entity.clone();
-                                view_entity.update(app, |view, cx| {
-                                    view.copied_code_hash = Some((hash, std::time::Instant::now()));
-                                    cx.notify();
-                                    cx.spawn(async move |this, app| {
-                                        app.background_executor().timer(std::time::Duration::from_millis(1200)).await;
-                                        let _ = this.update(app, |view, cx| {
-                                            if let Some((curr_h, _)) = view.copied_code_hash {
-                                                if curr_h == hash {
-                                                    view.copied_code_hash = None;
-                                                    cx.notify();
-                                                }
-                                            }
-                                        });
-                                    }).detach();
-                                });
-                            })
-                        };
-
-                        let view_for_sel = cx.entity().clone();
-                        let on_selection_change: crate::views::preview::OnPreviewSelectionCallback = Arc::new(move |sel, is_selecting, window, app| {
-                            let view = view_for_sel.clone();
-                            view.update(app, |this, cx| {
-                                if this.lightbox.is_open { return; }
-                                let was_selecting = this.is_preview_selecting;
-                                let mut sel = sel;
-                                // A press outside the open block closes it; the hit was
-                                // made on the parse before the edit, so shift it.
-                                if is_selecting && this.block_edit.is_some() {
-                                    if let Some(shift) = this.exit_block_edit(cx) {
-                                        sel = sel.map(|s| crate::views::preview::PreviewSelection::new(
-                                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.anchor.block_ix), s.anchor.char_offset),
-                                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.head.block_ix), s.head.char_offset),
-                                        ));
-                                    }
-                                }
-                                if is_selecting && !was_selecting {
-                                    this.preview_selection_granularity = 1;
-                                    this.preview_selection_anchor_range = None;
-                                } else if is_selecting && was_selecting && this.preview_selection_granularity > 1 {
-                                    if let Some(incoming) = sel {
-                                        sel = this.extend_preview_selection_to(incoming.head);
-                                    }
-                                }
-                                if is_selecting
-                                    && was_selecting
-                                    && sel == this.preview_selection
-                                    && this.preview_focused
-                                    && this.block_edit.is_none()
-                                {
-                                    this.preview_mouse_window_pos = Some(window.mouse_position());
-                                    this.trigger_preview_autoscroll_if_needed(cx);
-                                    return;
-                                }
-                                if !is_selecting {
-                                    let changed = was_selecting || (sel.is_none() && this.preview_selection.is_some());
-                                    if sel.is_none() {
-                                        this.preview_selection = None;
-                                    }
-                                    this.end_preview_selection();
-                                    if changed {
-                                        cx.notify();
-                                    }
-                                    return;
-                                }
-                                this.preview_selection = sel;
-                                this.is_preview_selecting = true;
-                                this.preview_focused = true;
-                                this.preview_autoscroll_accum = 0.0;
-                                window.focus(&this.focus_handle, cx);
-                                this.preview_mouse_window_pos = Some(window.mouse_position());
-                                this.trigger_preview_autoscroll_if_needed(cx);
-                                cx.notify();
-                            });
-                        });
-
-                        let view_for_scroll = cx.entity().clone();
-                        let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback = Arc::new(move |velocity, window, app| {
-                            let view = view_for_scroll.clone();
-                            view.update(app, |this, cx| {
-                                this.preview_mouse_window_pos = Some(window.mouse_position());
-                                if let (Some(mouse_pos), Some(bounds)) = (this.preview_mouse_window_pos, this.preview_content_bounds) {
-                                    this.step_preview_autoscroll(velocity, mouse_pos, bounds, window.text_system(), cx);
-                                }
-                                this.trigger_preview_autoscroll_if_needed(cx);
-                            });
-                        });
-
-                        let recovery_view = cx.entity().clone();
-                        let recovery_doc = self.state.active.clone();
-                        let recovery_revision = self.state.editor.revision;
-                        let on_image_recovery: crate::views::preview::OnImageRecoveryCallback = Arc::new(move |range, url, candidate, _window, app| {
-                            let doc = recovery_doc.clone();
-                            let view = recovery_view.clone();
-                            view.update(app, |this, cx| {
-                                if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                    this.error_banner = Some(this.state.strings.image_recovery_doc_changed.into());
-                                    cx.notify();
-                                    return;
-                                }
-                                let document = this.state.doc().path.clone();
-                                cx.spawn(async move |view, app| {
-                                    let check_url = url.clone();
-                                    let check_candidate = candidate.clone();
-                                    let valid = app.background_executor().spawn(async move {
-                                        crate::local_images::validate_image_recovery(&check_url, document.as_deref(), &check_candidate)
-                                    }).await;
-                                    let _ = view.update(app, |this, cx| {
-                                        if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                            this.error_banner = Some(this.state.strings.image_recovery_candidate_changed.into());
-                                            cx.notify();
-                                            return;
-                                        }
-                                        let source = this.state.editor.to_text();
-                                        let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
-                                            this.error_banner = Some(this.state.strings.image_recovery_locate_failed.into());
-                                            cx.notify();
-                                            return;
-                                        };
-                                        let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
-                                            this.error_banner = Some(this.state.strings.image_recovery_convert_failed.into());
-                                            cx.notify();
-                                            return;
-                                        };
-                                        let expected = &source[target.clone()];
-                                        if !this.state.editor.replace_source_range(target, expected, &replacement) {
-                                            this.error_banner = Some(this.state.strings.image_recovery_replace_failed.into());
-                                            cx.notify();
-                                            return;
-                                        }
-                                        this.preview_selection = None;
-                                        this.is_preview_selecting = false;
-                                        this.preview_autoscroll_task = None;
-                                        this.preview_mouse_window_pos = None;
-                                        this.error_banner = None;
-                                        this.state.sync_from_editor();
-                                        this.schedule_parse(cx);
-                                        this.trigger_auto_save(cx);
-                                        cx.notify();
-                                    });
-                                }).detach();
-                            });
-                        });
-
-                        let task_view = cx.entity().clone();
-                        let task_doc = self.state.active.clone();
-                        let on_toggle_task: crate::views::preview::OnToggleTaskCallback = Arc::new(move |marker, checked, _window, app| {
-                            task_view.update(app, |this, cx| {
-                                // The AST ranges are only valid for the document they came from.
-                                if this.state.active == task_doc { this.toggle_task(marker, checked, cx); }
-                            });
-                        });
-
-                        let wheel_view = cx.entity().clone();
-                        let on_wheel: crate::views::preview::OnPreviewWheelCallback =
-                            Arc::new(move |event, window, app| {
-                                wheel_view.update(app, |this, cx| {
-                                    this.handle_preview_scroll_wheel(event, window, cx);
-                                });
-                            });
-
-                        let press_view = cx.entity().clone();
-                        let on_block_press: crate::views::preview::OnBlockPressCallback =
-                            Arc::new(move |ix, offset, clicks, shift, position, window, app| {
-                                press_view.update(app, |this, cx| {
-                                    this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
-                                });
-                            });
-
-                        let right_view = cx.entity().clone();
-                        let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
-                            Arc::new(move |block_ix, offset, position, hit_url, window, app| {
-                                right_view.update(app, |this, cx| {
-                                    this.preview_right_click(
-                                        block_ix,
-                                        offset,
-                                        position,
-                                        hit_url,
-                                        window,
-                                        cx,
-                                    );
-                                });
-                            });
-
-                        let link_view = cx.entity().clone();
-                        let on_open_link: crate::views::preview::OnOpenLinkCallback =
-                            Arc::new(move |url, window, app| {
-                                link_view.update(app, |this, cx| {
-                                    this.open_preview_link(&url, window, cx);
-                                });
-                            });
-
-                        let preview_callbacks = crate::views::preview::PreviewCallbacks {
-                            on_copy: Some(on_copy.clone()),
-                            on_open_lightbox: Some(on_open_lightbox.clone()),
-                            on_selection_change: Some(on_selection_change),
-                            on_autoscroll: Some(on_autoscroll),
-                            on_image_recovery: Some(on_image_recovery),
-                            on_toggle_task: Some(on_toggle_task),
-                            on_select_heading: Some(on_select_heading.clone()),
-                            on_wheel: Some(on_wheel),
-                            on_block_press: Some(on_block_press),
-                            on_right_click: Some(on_right_click),
-                            on_open_link: Some(on_open_link),
-                        };
-
-                        div()
-                            .flex_1()
-                            .min_w(ui_rem(0.))
-                            .min_h(ui_rem(0.))
-                            .size_full()
-                            .overflow_hidden()
-                            .child(if self.state.active.is_none() {
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap_3()
-                                    .text_color(theme.text_muted)
-                                    .child(
-                                        svg()
-                                            .path("icons/files.svg")
-                                            .size(ui_rem(40.))
-                                            .text_color(theme.text_muted),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_rem(14.))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.text_primary)
-                                            .child(strings.no_document_open),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(ui_rem(12.))
-                                            .child(strings.no_document_open_desc),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                let text_start = self.editor_text_start_offset(window);
-                                let gutter_width = text_start - crate::views::editor::editor_text_start_offset(0.) * ui_scale;
-                                match view_mode {
-                                    ViewMode::Source => {
-                                        let view_bounds = cx.entity().clone();
-                                        div()
-                                            .size_full()
-                                            .flex()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .h_full()
-                                                    .relative()
-                                                    .min_w(ui_rem(0.))
-                                                    .on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, _cx| {
-                                                        this.cancel_pending_preview_seek();
-                                                    }))
-                                                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                                                        window.focus(&this.focus_handle, cx);
-                                                        this.search_focused = false;
-                                                        cx.notify();
-                                                    }))
-                                                    .child(
-                                                        canvas(
-                                                            move |bounds, _window, cx| {
-                                                                view_bounds.update(cx, |this, _cx| {
-                                                                    this.editor_content_bounds = Some(bounds);
-                                                                    this.preview_content_bounds = None;
-                                                                });
-                                                            },
-                                                            |_bounds, _, _window, _cx| {},
-                                                        )
-                                                        .absolute()
-                                                        .size_full(),
-                                                    )
-                                                    .child(render_editor_pane(
-                                                        self.source_display_lines(),
-                                                        self.state.editor.char_count,
-                                                        visual_lines.clone(),
-                                                        self.document_layout_cache.line_offsets.clone(),
-                                                        self.syntax_cache.clone(),
-                                                        self.source_code_blocks.clone(),
-                                                        !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
-                                                        self.source_display_cursor(),
-                                                        theme,
-                                                        strings,
-                                                        self.editor_font_size(),
-                                                        self.state.preferences.line_height,
-                                                        self.state.preferences.show_line_numbers,
-                                                        &self.editor_scroll_handle,
-                                                        gutter_width,
-                                                        on_click_line.clone(),
-                                                        cx.entity().clone(),
-                                                        Arc::new(self.source_display_selection_ranges()),
-                                                        self.source_marked_range(),
-                                                        &editor_failures,
-                                                    ))
-                                                    .child(self.render_editor_scrollbar()),
-                                            )
-                                            .into_any_element()
-                                    }
-                                    ViewMode::Preview => {
-                                        let view_bounds = cx.entity().clone();
-                                        div().size_full().flex()
-                                            .child(div()
-                                            .flex_1().h_full().relative()
-                                            .min_w(ui_rem(0.))
-                                            .child(
-                                                canvas(
-                                                    move |bounds, _window, cx| {
-                                                        view_bounds.update(cx, |this, _cx| {
-                                                            this.preview_content_bounds = Some(bounds);
-                                                            this.editor_content_bounds = None;
-                                                        });
-                                                    },
-                                                    |_bounds, _, _window, _cx| {},
-                                                )
-                                                .absolute()
-                                                .size_full(),
-                                            )
-                                            .child(crate::views::preview::render_preview_pane_with_callbacks(
-                                                self.state.doc().parsed.clone(),
-                                                theme,
-                                                strings,
-                                                effective_column_width,
-                                                reading_mode,
-                                                self.state.preferences.show_line_numbers,
-                                                ui_scale,
-                                                self.state.preferences.font_size,
-                                                &self.preview_list,
-                                                visible_range.clone(),
-                                                copied_code_hash,
-                                                preview_callbacks.clone(),
-                                                preview_text_selection,
-                                                self.is_preview_selecting,
-                                                preview_selection_active,
-                                                self.rendered_regions.clone(),
-                                                self.syntax_cache.clone(),
-                                                &preview_failures,
-                                                self.local_images.clone(),
-                                                reduce_motion,
-                                                block_editor.clone(),
-                                                block_motions.clone(),
-                                            ))
-                                            .when(show_column_handles, |el| {
-                                                el.child(self.render_column_resize_handles(cx))
-                                            })
-                                            .child(self.render_preview_scrollbar()))
-                                            .into_any_element()
-                                    }
-                                    ViewMode::Split => div()
-                                        .size_full()
-                                        .flex()
-                                        .overflow_hidden()
-                                        // Left Editor Pane
-                                        .child({
-                                            let view_bounds = cx.entity().clone();
-                                            div()
-                                                .w(relative(self.split_ratio))
-                                                .min_w(ui_rem(0.))
-                                                .min_h(ui_rem(0.))
-                                                .h_full()
-                                                .flex()
-                                                .overflow_hidden()
-                                                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                                                    this.handle_editor_scroll_wheel(event, window, cx);
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w(ui_rem(0.))
-                                                        .min_h(ui_rem(0.))
-                                                        .h_full()
-                                                        .flex()
-                                                        .flex_col()
-                                                        .relative()
-                                                        .overflow_hidden()
-                                                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                                                            window.focus(&this.focus_handle, cx);
-                                                            this.search_focused = false;
-                                                            cx.notify();
-                                                        }))
-                                                        .child(
-                                                            canvas(
-                                                                move |bounds, _window, cx| {
-                                                                    view_bounds.update(cx, |this, _cx| {
-                                                                        this.editor_content_bounds = Some(bounds);
-                                                                    });
-                                                                },
-                                                                |_bounds, _, _window, _cx| {},
-                                                            )
-                                                            .absolute()
-                                                            .size_full(),
-                                                        )
-                                                        .child(render_editor_pane(
-                                                            self.source_display_lines(),
-                                                            self.state.editor.char_count,
-                                                            visual_lines.clone(),
-                                                            self.document_layout_cache.line_offsets.clone(),
-                                                            self.syntax_cache.clone(),
-                                                            self.source_code_blocks.clone(),
-                                                            !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
-                                                            self.source_display_cursor(),
-                                                            theme,
-                                                            strings,
-                                                            self.editor_font_size(),
-                                                            self.state.preferences.line_height,
-                                                            self.state.preferences.show_line_numbers,
-                                                            &self.editor_scroll_handle,
-                                                            gutter_width,
-                                                            on_click_line,
-                                                            cx.entity().clone(),
-                                                            Arc::new(self.source_display_selection_ranges()),
-                                                            self.source_marked_range(),
-                                                            &editor_failures,
-                                                        ))
-                                                        .child(self.render_editor_scrollbar()),
-                                                )
-                                        })
-                                        // Draggable Resizable Divider: 5px hit zone with 1px hairline
-                                        .child(
-                                            div()
-                                                .w(ui_rem(5.))
-                                                .h_full()
-                                                .flex()
-                                                .justify_center()
-                                                .items_center()
-                                                .cursor_col_resize()
-                                                .bg(theme.reading_surface())
-                                                .hover(|s| s.bg(theme.accent))
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                                        if event.click_count == 2 {
-                                                            this.split_ratio = 0.5;
-                                                            cx.notify();
-                                                        } else {
-                                                            this.is_resizing_split = true;
-                                                        }
-                                                    }),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .w(ui_rem(1.))
-                                                        .h_full()
-                                                        .bg(theme.border),
-                                                ),
-                                        )
-                                        // Right Preview Pane
-                                        .child(
-                                            div()
-                                                .w(relative(1.0 - self.split_ratio))
-                                                .min_w(ui_rem(0.))
-                                                .min_h(ui_rem(0.))
-                                                .h_full()
-                                                .flex()
-                                                .flex_col()
-                                                .overflow_hidden()
-                                                .child({
-                                                    let view_bounds = cx.entity().clone();
-                                                    div().size_full().flex().child(div()
-                                                        .flex_1().h_full().relative()
-                                                        .min_w(ui_rem(0.))
-                                                        .child(
-                                                            canvas(
-                                                                move |bounds, _window, cx| {
-                                                                    view_bounds.update(cx, |this, _cx| {
-                                                                        this.preview_content_bounds = Some(bounds);
-                                                                    });
-                                                                },
-                                                                |_bounds, _, _window, _cx| {},
-                                                            )
-                                                            .absolute()
-                                                            .size_full(),
-                                                        )
-                                                        .child(crate::views::preview::render_preview_pane_with_callbacks(
-                                                            self.state.doc().parsed.clone(),
-                                                            theme,
-                                                            strings,
-                                                            effective_column_width,
-                                                            reading_mode,
-                                                            self.state.preferences.show_line_numbers,
-                                                            ui_scale,
-                                                            self.state.preferences.font_size,
-                                                            &self.preview_list,
-                                                            visible_range.clone(),
-                                                            copied_code_hash,
-                                                            preview_callbacks,
-                                                            preview_text_selection,
-                                                            self.is_preview_selecting,
-                                                            preview_selection_active,
-                                                            self.rendered_regions.clone(),
-                                                            self.syntax_cache.clone(),
-                                                            &preview_failures,
-                                                            self.local_images.clone(),
-                                                            reduce_motion,
-                                                            block_editor.clone(),
-                                                            block_motions.clone(),
-                                                        ))
-                                                        .when(show_column_handles, |el| {
-                                                el.child(self.render_column_resize_handles(cx))
-                                            })
-                                                        .child(self.render_preview_scrollbar()))
-                                                }),
-                                        )
-                                        .into_any_element(),
-                                }
-                            })
-                    })
+            .children(banners)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(ui_rem(0.))
+                    .min_h(ui_rem(0.))
+                    .size_full()
+                    .overflow_hidden()
+                    .child(body_el),
+            )
             .into_any_element();
         let pinned_diagram = self.lightbox.svg_path.clone();
         let release_hidden = std::mem::take(&mut self.release_hidden_diagrams)
@@ -5985,6 +5275,667 @@ impl WorkspaceView {
             window.request_animation_frame();
         }
         canvas_el
+    }
+
+    fn render_animated_notice_banner(
+        content: Stateful<Div>,
+        reduce_motion: bool,
+        anim_id: String,
+        closing: bool,
+    ) -> AnyElement {
+        crate::views::motion::animated(
+            content,
+            reduce_motion,
+            anim_id,
+            160,
+            move |el, delta| {
+                let value = if closing { 1.0 - delta } else { delta };
+                el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
+            },
+        )
+    }
+
+    fn render_canvas_banners(
+        &self,
+        theme: &crate::theme::ThemeColors,
+        reduce_motion: bool,
+        has_conflict: bool,
+        parse_paused: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let strings = self.state.strings;
+        let export_view = cx.entity().downgrade();
+        let mut banners = Vec::new();
+
+        if let Some(err_msg) = self.error_banner.clone() {
+            banners.push(
+                div()
+                    .id("workspace_error_banner")
+                    .h(ui_rem(36.))
+                    .px_4()
+                    .bg(rgba(0xef44441a))
+                    .border_b_1()
+                    .border_color(rgba(0xef444433))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(svg().path("icons/info.svg").size(ui_rem(14.)).text_color(rgb(0xef4444)))
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(0xef4444)).child(err_msg)),
+                    )
+                    .child(
+                        div()
+                            .id("btn_close_error_banner")
+                            .px_2()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(0xef4444))
+                            .hover(|s| s.bg(rgba(0xef444422)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    this.error_banner = None;
+                                    this.state.clear_error();
+                                    cx.notify();
+                                }),
+                            )
+                            .child("×"),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        if let Some((name, path)) = self.export_notice.clone() {
+            let close_view = export_view.clone();
+            let closing = self.export_notice_closing;
+            banners.push(Self::render_animated_notice_banner(
+                div()
+                    .id("export_success_banner")
+                    .h(ui_rem(32.))
+                    .px_4()
+                    .bg(rgba(0x22c55e1a))
+                    .border_b_1()
+                    .border_color(rgba(0x22c55e33))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(svg().path("icons/check.svg").size(ui_rem(14.)).text_color(rgb(0x22c55e)))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(0x16a34a))
+                                    .child(format!("{} {}", strings.export_done, name)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn_reveal_export")
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0x16a34a))
+                                    .hover(|s| s.bg(rgba(0x22c55e22)))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        crate::platform::reveal_in_folder(&path, cx);
+                                    })
+                                    .child(strings.reveal_in_folder),
+                            )
+                            .child(
+                                div()
+                                    .id("btn_close_export_banner")
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(rgb(0x16a34a))
+                                    .hover(|s| s.bg(rgba(0x22c55e22)))
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        let _ = close_view.update(cx, |this, cx| {
+                                            this.begin_export_notice_exit(cx);
+                                        });
+                                    })
+                                    .child("×"),
+                            ),
+                    ),
+                reduce_motion,
+                format!("export_banner_{}_{}", self.export_notice_generation, closing),
+                closing,
+            ));
+        }
+
+        if let Some(enabled) = self.inline_edit_notice {
+            let close_view = export_view;
+            let closing = self.inline_edit_notice_closing;
+            let message = if enabled {
+                strings.preview_inline_edit_enabled_notice
+            } else {
+                strings.preview_inline_edit_disabled_notice
+            };
+            let icon_color = if enabled { theme.accent } else { theme.text_muted };
+            let hover_bg = theme.hover_bg();
+            banners.push(Self::render_animated_notice_banner(
+                div()
+                    .id("inline_edit_toggle_banner")
+                    .h(ui_rem(32.))
+                    .px_4()
+                    .bg(theme.bg)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(svg().path("icons/pencil.svg").size(ui_rem(14.)).text_color(icon_color))
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.text_primary).child(message)),
+                    )
+                    .child(
+                        div()
+                            .id("btn_close_inline_edit_banner")
+                            .px_2()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                let _ = close_view.update(cx, |this, cx| {
+                                    this.begin_inline_edit_notice_exit(cx);
+                                });
+                            })
+                            .child("×"),
+                    ),
+                reduce_motion,
+                format!("inline_edit_banner_{}_{}", self.inline_edit_notice_generation, closing),
+                closing,
+            ));
+        }
+
+        if has_conflict {
+            banners.push(
+                div()
+                    .h(ui_rem(36.))
+                    .px_4()
+                    .bg(theme.conflict_bg)
+                    .border_b_1()
+                    .border_color(theme.conflict_border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(0xfef08a))
+                            .child(strings.conflict_warning),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(theme.surface)
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _window, cx| {
+                                            this.state.doc_mut().resolve_conflict_keep_local();
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(strings.keep_local),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_sm()
+                                    .bg(theme.surface)
+                                    .text_xs()
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            match this.state.reload_active_document() {
+                                                Ok(()) => this.on_document_swapped(Some(window), cx),
+                                                Err(error) => this.error_banner = Some(this.state.strings.reload_failed.replace("{}", &error.to_string())),
+                                            }
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(strings.reload_disk),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        if parse_paused {
+            banners.push(
+                div()
+                    .h(ui_rem(36.))
+                    .px_4()
+                    .bg(theme.surface)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_xs().text_color(theme.text_muted).child(strings.parse_paused))
+                    .child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_sm()
+                            .bg(theme.bg)
+                            .border_1()
+                            .border_color(theme.border)
+                            .text_xs()
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme.accent))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    this.reset_syntax_attempts_and_refresh(cx);
+                                    cx.notify();
+                                }),
+                            )
+                            .child(strings.refresh_preview),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        banners
+    }
+
+    fn build_preview_callbacks(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> crate::views::preview::PreviewCallbacks {
+        let view_entity = cx.entity().clone();
+        let on_copy = Arc::new(move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
+            app.write_to_clipboard(ClipboardItem::new_string(code_text));
+            let view_entity = view_entity.clone();
+            view_entity.update(app, |view, cx| {
+                view.copied_code_hash = Some((hash, std::time::Instant::now()));
+                cx.notify();
+                cx.spawn(async move |this, app| {
+                    app.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+                    let _ = this.update(app, |view, cx| {
+                        if let Some((curr_h, _)) = view.copied_code_hash {
+                            if curr_h == hash {
+                                view.copied_code_hash = None;
+                                cx.notify();
+                            }
+                        }
+                    });
+                }).detach();
+            });
+        });
+
+        let view_lb = cx.entity().clone();
+        let on_open_lightbox = Arc::new(
+            move |svg_path: std::path::PathBuf, hash: u64, natural_size: Option<(f32, f32)>, window: &mut Window, cx: &mut App| {
+                view_lb.update(cx, |this, cx| {
+                    if hash == crate::views::preview::LOCAL_IMAGE_LIGHTBOX_HASH {
+                        this.open_image_lightbox(svg_path, window, cx);
+                        if let Some(size) = natural_size {
+                            this.lightbox.natural_size = size;
+                        }
+                    } else {
+                        this.open_lightbox(svg_path, hash, window, cx);
+                    }
+                    cx.notify();
+                });
+            },
+        );
+
+        let view_for_sel = cx.entity().clone();
+        let on_selection_change: crate::views::preview::OnPreviewSelectionCallback = Arc::new(move |sel, is_selecting, window, app| {
+            view_for_sel.update(app, |this, cx| {
+                if this.lightbox.is_open { return; }
+                let was_selecting = this.is_preview_selecting;
+                let mut sel = sel;
+                if is_selecting && this.block_edit.is_some() {
+                    if let Some(shift) = this.exit_block_edit(cx) {
+                        sel = sel.map(|s| crate::views::preview::PreviewSelection::new(
+                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.anchor.block_ix), s.anchor.char_offset),
+                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.head.block_ix), s.head.char_offset),
+                        ));
+                    }
+                }
+                if is_selecting && !was_selecting {
+                    this.preview_selection_granularity = 1;
+                    this.preview_selection_anchor_range = None;
+                } else if is_selecting && was_selecting && this.preview_selection_granularity > 1 {
+                    if let Some(incoming) = sel {
+                        sel = this.extend_preview_selection_to(incoming.head);
+                    }
+                }
+                if is_selecting
+                    && was_selecting
+                    && sel == this.preview_selection
+                    && this.preview_focused
+                    && this.block_edit.is_none()
+                {
+                    this.preview_mouse_window_pos = Some(window.mouse_position());
+                    this.trigger_preview_autoscroll_if_needed(cx);
+                    return;
+                }
+                if !is_selecting {
+                    let changed = was_selecting || (sel.is_none() && this.preview_selection.is_some());
+                    if sel.is_none() {
+                        this.preview_selection = None;
+                    }
+                    this.end_preview_selection();
+                    if changed {
+                        cx.notify();
+                    }
+                    return;
+                }
+                this.preview_selection = sel;
+                this.is_preview_selecting = true;
+                this.preview_focused = true;
+                this.preview_autoscroll_accum = 0.0;
+                window.focus(&this.focus_handle, cx);
+                this.preview_mouse_window_pos = Some(window.mouse_position());
+                this.trigger_preview_autoscroll_if_needed(cx);
+                cx.notify();
+            });
+        });
+
+        let view_for_scroll = cx.entity().clone();
+        let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback = Arc::new(move |velocity, window, app| {
+            view_for_scroll.update(app, |this, cx| {
+                this.preview_mouse_window_pos = Some(window.mouse_position());
+                if let (Some(mouse_pos), Some(bounds)) = (this.preview_mouse_window_pos, this.preview_content_bounds) {
+                    this.step_preview_autoscroll(velocity, mouse_pos, bounds, window.text_system(), cx);
+                }
+                this.trigger_preview_autoscroll_if_needed(cx);
+            });
+        });
+
+        let recovery_view = cx.entity().clone();
+        let recovery_doc = self.state.active.clone();
+        let recovery_revision = self.state.editor.revision;
+        let on_image_recovery: crate::views::preview::OnImageRecoveryCallback = Arc::new(move |range, url, candidate, _window, app| {
+            let doc = recovery_doc.clone();
+            recovery_view.update(app, |this, cx| {
+                if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
+                    this.error_banner = Some(this.state.strings.image_recovery_doc_changed.into());
+                    cx.notify();
+                    return;
+                }
+                let document = this.state.doc().path.clone();
+                cx.spawn(async move |view, app| {
+                    let check_url = url.clone();
+                    let check_candidate = candidate.clone();
+                    let valid = app.background_executor().spawn(async move {
+                        crate::local_images::validate_image_recovery(&check_url, document.as_deref(), &check_candidate)
+                    }).await;
+                    let _ = view.update(app, |this, cx| {
+                        if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
+                            this.error_banner = Some(this.state.strings.image_recovery_candidate_changed.into());
+                            cx.notify();
+                            return;
+                        }
+                        let source = this.state.editor.to_text();
+                        let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
+                            this.error_banner = Some(this.state.strings.image_recovery_locate_failed.into());
+                            cx.notify();
+                            return;
+                        };
+                        let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
+                            this.error_banner = Some(this.state.strings.image_recovery_convert_failed.into());
+                            cx.notify();
+                            return;
+                        };
+                        let expected = &source[target.clone()];
+                        if !this.state.editor.replace_source_range(target, expected, &replacement) {
+                            this.error_banner = Some(this.state.strings.image_recovery_replace_failed.into());
+                            cx.notify();
+                            return;
+                        }
+                        this.preview_selection = None;
+                        this.is_preview_selecting = false;
+                        this.preview_autoscroll_task = None;
+                        this.preview_mouse_window_pos = None;
+                        this.error_banner = None;
+                        this.state.sync_from_editor();
+                        this.schedule_parse(cx);
+                        this.trigger_auto_save(cx);
+                        cx.notify();
+                    });
+                }).detach();
+            });
+        });
+
+        let task_view = cx.entity().clone();
+        let task_doc = self.state.active.clone();
+        let on_toggle_task: crate::views::preview::OnToggleTaskCallback = Arc::new(move |marker, checked, _window, app| {
+            task_view.update(app, |this, cx| {
+                if this.state.active == task_doc { this.toggle_task(marker, checked, cx); }
+            });
+        });
+
+        let view_heading = cx.entity().clone();
+        let on_select_heading = Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
+            view_heading.update(cx, |this, cx| {
+                this.jump_to_heading(block_idx, window, cx);
+            });
+        });
+
+        let wheel_view = cx.entity().clone();
+        let on_wheel: crate::views::preview::OnPreviewWheelCallback = Arc::new(move |event, window, app| {
+            wheel_view.update(app, |this, cx| {
+                this.handle_preview_scroll_wheel(event, window, cx);
+            });
+        });
+
+        let press_view = cx.entity().clone();
+        let on_block_press: crate::views::preview::OnBlockPressCallback = Arc::new(move |ix, offset, clicks, shift, position, window, app| {
+            press_view.update(app, |this, cx| {
+                this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+            });
+        });
+
+        let right_view = cx.entity().clone();
+        let on_right_click: crate::views::preview::OnPreviewRightClickCallback = Arc::new(move |block_ix, offset, position, hit_url, window, app| {
+            right_view.update(app, |this, cx| {
+                this.preview_right_click(block_ix, offset, position, hit_url, window, cx);
+            });
+        });
+
+        let link_view = cx.entity().clone();
+        let on_open_link: crate::views::preview::OnOpenLinkCallback = Arc::new(move |url, window, app| {
+            link_view.update(app, |this, cx| {
+                this.open_preview_link(&url, window, cx);
+            });
+        });
+
+        crate::views::preview::PreviewCallbacks {
+            on_copy: Some(on_copy),
+            on_open_lightbox: Some(on_open_lightbox),
+            on_selection_change: Some(on_selection_change),
+            on_autoscroll: Some(on_autoscroll),
+            on_image_recovery: Some(on_image_recovery),
+            on_toggle_task: Some(on_toggle_task),
+            on_select_heading: Some(on_select_heading),
+            on_wheel: Some(on_wheel),
+            on_block_press: Some(on_block_press),
+            on_right_click: Some(on_right_click),
+            on_open_link: Some(on_open_link),
+        }
+    }
+
+    fn render_editor_pane_column(
+        &self,
+        is_split: bool,
+        visual_lines: &Arc<Vec<crate::editor_engine::VisualLine>>,
+        gutter_width: f32,
+        on_click_line: Arc<dyn Fn(usize, usize, &mut Window, &mut App) + Send + Sync>,
+        editor_failures: &[crate::syntax::VisibleSyntaxFailure],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view_bounds = cx.entity().clone();
+        let mut col = div()
+            .flex_1()
+            .min_w(ui_rem(0.))
+            .min_h(ui_rem(0.))
+            .h_full()
+            .relative()
+            .overflow_hidden();
+        if !is_split {
+            col = col.on_scroll(cx.listener(|this, _event: &ScrollEvent, _window, _cx| {
+                this.cancel_pending_preview_seek();
+            }));
+        } else {
+            col = col.flex().flex_col();
+        }
+        col.on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+            window.focus(&this.focus_handle, cx);
+            this.search_focused = false;
+            cx.notify();
+        }))
+        .child(
+            canvas(
+                move |bounds, _window, cx| {
+                    view_bounds.update(cx, |this, _cx| {
+                        this.editor_content_bounds = Some(bounds);
+                        if !is_split {
+                            this.preview_content_bounds = None;
+                        }
+                    });
+                },
+                |_bounds, _, _window, _cx| {},
+            )
+            .absolute()
+            .size_full(),
+        )
+        .child(render_editor_pane(
+            self.source_display_lines(),
+            self.state.editor.char_count,
+            visual_lines.clone(),
+            self.document_layout_cache.line_offsets.clone(),
+            self.syntax_cache.clone(),
+            self.source_code_blocks.clone(),
+            !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
+            self.source_display_cursor(),
+            &self.state.theme,
+            self.state.strings,
+            self.editor_font_size(),
+            self.state.preferences.line_height,
+            self.state.preferences.show_line_numbers,
+            &self.editor_scroll_handle,
+            gutter_width,
+            on_click_line,
+            cx.entity().clone(),
+            Arc::new(self.source_display_selection_ranges()),
+            self.source_marked_range(),
+            editor_failures,
+        ))
+        .child(self.render_editor_scrollbar())
+        .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_preview_pane_column(
+        &self,
+        clear_editor_bounds: bool,
+        effective_column_width: Option<f32>,
+        reading_mode: zmark_core::config::ReadingMode,
+        ui_scale: f32,
+        visible_range: &std::ops::Range<usize>,
+        preview_callbacks: crate::views::preview::PreviewCallbacks,
+        preview_text_selection: Option<crate::views::preview::PreviewSelection>,
+        preview_selection_active: bool,
+        preview_failures: &[crate::syntax::VisibleSyntaxFailure],
+        reduce_motion: bool,
+        block_editor: &Option<BlockEditorSlot>,
+        block_motions: &[crate::views::preview::BlockMotion],
+        show_column_handles: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view_bounds = cx.entity().clone();
+        div()
+            .flex_1()
+            .h_full()
+            .relative()
+            .min_w(ui_rem(0.))
+            .child(
+                canvas(
+                    move |bounds, _window, cx| {
+                        view_bounds.update(cx, |this, _cx| {
+                            this.preview_content_bounds = Some(bounds);
+                            if clear_editor_bounds {
+                                this.editor_content_bounds = None;
+                            }
+                        });
+                    },
+                    |_bounds, _, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(crate::views::preview::render_preview_pane_with_callbacks(
+                self.state.doc().parsed.clone(),
+                &self.state.theme,
+                self.state.strings,
+                effective_column_width,
+                reading_mode,
+                self.state.preferences.show_line_numbers,
+                ui_scale,
+                self.state.preferences.font_size,
+                &self.preview_list,
+                visible_range.clone(),
+                self.copied_code_hash,
+                preview_callbacks,
+                preview_text_selection,
+                self.is_preview_selecting,
+                preview_selection_active,
+                self.rendered_regions.clone(),
+                self.syntax_cache.clone(),
+                preview_failures,
+                self.local_images.clone(),
+                reduce_motion,
+                block_editor.clone(),
+                block_motions.to_vec(),
+            ))
+            .when(show_column_handles, |el| {
+                el.child(self.render_column_resize_handles(cx))
+            })
+            .child(self.render_preview_scrollbar())
+            .into_any_element()
     }
 }
 

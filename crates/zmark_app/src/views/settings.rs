@@ -557,27 +557,6 @@ impl Render for SettingsWindowView {
         let update_status = self.update_status.clone();
         let update_enabled = self.update_enabled;
         let update_reason = self.update_reason.clone();
-        let workspace_for_update = self.workspace.clone();
-        // Once an update is downloaded, the same button restarts into it, like the
-        // toolbar's update icon.
-        let on_check_update = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-            if let Some(ws) = workspace_for_update.upgrade() {
-                ws.update(cx, |ws, cx| {
-                    if matches!(ws.update_status, UpdateStatus::Downloaded(_)) {
-                        ws.restart_for_update(Some(window), cx);
-                    } else {
-                        ws.check_for_updates(cx, true);
-                    }
-                });
-            }
-        };
-
-        let workspace_for_welcome = self.workspace.clone();
-        let on_restore_welcome = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-            if let Some(ws) = workspace_for_welcome.upgrade() {
-                ws.update(cx, |ws, cx| ws.restore_welcome_guide(cx));
-            }
-        };
 
         let view_tab = cx.entity().clone();
         let on_set_tab = Arc::new(move |tab: SettingsTab, _window: &mut Window, cx: &mut App| {
@@ -592,348 +571,21 @@ impl Render for SettingsWindowView {
             });
         });
 
-        let view_mode = cx.entity().clone();
-        let on_set_mode = Arc::new(move |mode: ThemeMode, _window: &mut Window, cx: &mut App| {
-            view_mode.update(cx, |this, cx| {
-                this.preferences.theme = mode;
-                this.editing_custom_dark = None;
-                let dark = match mode {
-                    ThemeMode::Dark => true,
-                    ThemeMode::Light => false,
-                    ThemeMode::Auto => is_sys_dark,
-                };
-                this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_theme_mode(mode);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_pal = cx.entity().clone();
-        let on_set_palette = Arc::new(move |palette: &'static str, _window: &mut Window, cx: &mut App| {
-            view_pal.update(cx, |this, cx| {
-                this.preferences.palette = palette.to_string();
-                if palette != CUSTOM_PALETTE_ID {
-                    this.editing_custom_dark = None;
-                    this.custom_preset_open = false;
-                }
-                let dark = match this.preferences.theme {
-                    ThemeMode::Dark => true,
-                    ThemeMode::Light => false,
-                    ThemeMode::Auto => is_sys_dark,
-                };
-                this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_palette(palette);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_edit_dark = cx.entity().clone();
-        let on_set_editing_dark = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
-            view_edit_dark.update(cx, |this, cx| {
-                this.editing_custom_dark = Some(dark);
-                cx.notify();
-            });
-        });
-
-        let view_toggle_syntax = cx.entity().clone();
-        let on_toggle_custom_syntax = Arc::new(move |_window: &mut Window, cx: &mut App| {
-            view_toggle_syntax.update(cx, |this, cx| {
-                this.custom_syntax_expanded = !this.custom_syntax_expanded;
-                cx.notify();
-            });
-        });
-
-        let view_toggle_preset = cx.entity().clone();
-        let on_toggle_custom_preset = Arc::new(move |_window: &mut Window, cx: &mut App| {
-            view_toggle_preset.update(cx, |this, cx| {
-                this.custom_preset_open = !this.custom_preset_open;
-                cx.notify();
-            });
-        });
-
-        let view_import = cx.entity().clone();
-        let on_import_preset = Arc::new(move |dark: bool, preset_id: &'static str, _window: &mut Window, cx: &mut App| {
-            view_import.update(cx, |this, cx| {
-                let imported = ThemeColors::resolve(preset_id, dark).to_custom_palette();
-                *this.preferences.custom_theme.variant_mut(dark) = imported;
-                this.preferences.palette = CUSTOM_PALETTE_ID.to_string();
-                this.custom_preset_open = false;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.import_palette_into_custom(dark, preset_id);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_reset = cx.entity().clone();
-        let on_reset_custom = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
-            view_reset.update(cx, |this, cx| {
-                *this.preferences.custom_theme.variant_mut(dark) = Default::default();
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.reset_custom_theme(dark);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_loc = cx.entity().clone();
-        let on_set_locale = Arc::new(move |locale: SupportedLocale, _window: &mut Window, cx: &mut App| {
-            view_loc.update(cx, |this, cx| {
-                this.preferences.locale = locale;
-                this.strings = zmark_core::i18n::get_strings(locale);
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_locale(locale);
-                        cx.notify();
-                    });
-                }
-                crate::actions::sync_app_menus(locale, cx);
-                cx.notify();
-            });
-        });
-
-        let view_as = cx.entity().clone();
-        let on_toggle_auto_save = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_as.update(cx, |this, cx| {
-                this.preferences.auto_save = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_auto_save(enabled);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_asb = cx.entity().clone();
-        let on_toggle_auto_save_on_blur = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_asb.update(cx, |this, cx| {
-                this.preferences.auto_save_on_blur = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_auto_save_on_blur(enabled);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let settings = cx.entity().clone();
-        let on_toggle_mermaid_colors = Arc::new(move |enabled: bool, _: &mut Window, cx: &mut App| {
-            settings.update(cx, |this, cx| {
-                this.preferences.mermaid_default_colors = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.preferences.mermaid_default_colors = enabled;
-                        ws.state.recompute_theme();
-                        ws.state.save_preferences();
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let settings_sel = cx.entity().clone();
-        let on_set_text_selection_color =
-            Arc::new(move |mode: TextSelectionColor, _window: &mut Window, cx: &mut App| {
-                settings_sel.update(cx, |this, cx| {
-                    this.preferences.text_selection_color = mode;
-                    if let Some(ws) = this.workspace.upgrade() {
-                        ws.update(cx, |ws, cx| {
-                            ws.state.set_text_selection_color(mode);
-                            cx.notify();
-                        });
-                    }
-                    cx.notify();
-                });
-            });
-
-        let view_ln = cx.entity().clone();
-        let on_toggle_line_numbers = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_ln.update(cx, |this, cx| {
-                this.preferences.show_line_numbers = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_show_line_numbers(enabled);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_tb = cx.entity().clone();
-        let on_toggle_tab_bar = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_tb.update(cx, |this, cx| {
-                this.preferences.show_tab_bar = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_show_tab_bar(enabled);
-                        ws.reveal_active_tab();
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_ie = cx.entity().clone();
-        let on_toggle_inline_edit = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_ie.update(cx, |this, cx| {
-                this.preferences.preview_inline_edit = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_preview_inline_edit(enabled);
-                        if !enabled {
-                            ws.exit_block_edit(cx);
-                        }
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_rm_mode = cx.entity().clone();
-        let on_set_reading_mode =
-            Arc::new(move |mode: zmark_core::config::ReadingMode, _window: &mut Window, cx: &mut App| {
-                view_rm_mode.update(cx, |this, cx| {
-                    this.preferences.reading_mode = mode;
-                    if let Some(ws) = this.workspace.upgrade() {
-                        ws.update(cx, |ws, cx| {
-                            ws.state.set_reading_mode(mode);
-                            cx.notify();
-                        });
-                    }
-                    cx.notify();
-                });
-            });
-
-        let view_pw = cx.entity().clone();
-        let on_toggle_preview_width_resizable =
+        let on_pref = |local: fn(&mut Preferences, bool), remote: fn(&mut crate::state::AppState, bool)| {
+            let view = cx.entity().clone();
             Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-                view_pw.update(cx, |this, cx| {
-                    this.preferences.preview_width_resizable = enabled;
+                view.update(cx, |this, cx| {
+                    local(&mut this.preferences, enabled);
                     if let Some(ws) = this.workspace.upgrade() {
                         ws.update(cx, |ws, cx| {
-                            ws.state.set_preview_width_resizable(enabled);
-                            if !enabled {
-                                ws.is_resizing_column = false;
-                            }
+                            remote(&mut ws.state, enabled);
                             cx.notify();
                         });
                     }
                     cx.notify();
                 });
-            });
-
-        let view_rm = cx.entity().clone();
-        let on_toggle_reduce_motion = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_rm.update(cx, |this, cx| {
-                this.preferences.reduce_motion = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_reduce_motion(enabled);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_beta = cx.entity().clone();
-        let on_toggle_include_beta = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-            view_beta.update(cx, |this, cx| {
-                this.preferences.include_beta_updates = enabled;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.set_include_beta_updates(enabled, cx);
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_ts = cx.entity().clone();
-        let on_set_tab_size = Arc::new(move |size: usize, _window: &mut Window, cx: &mut App| {
-            view_ts.update(cx, |this, cx| {
-                this.preferences.tab_size = size;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_tab_size(size);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_lh = cx.entity().clone();
-        let on_set_line_height = Arc::new(move |lh: f32, _window: &mut Window, cx: &mut App| {
-            view_lh.update(cx, |this, cx| {
-                let clamped = Preferences::sanitize_line_height(lh);
-                this.preferences.line_height = clamped;
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        ws.state.set_line_height(clamped);
-                        cx.notify();
-                    });
-                }
-                cx.notify();
-            });
-        });
-
-        let view_cw = cx.entity().clone();
-        let on_set_column_width =
-            Arc::new(move |width: Option<f32>, _window: &mut Window, cx: &mut App| {
-                view_cw.update(cx, |this, cx| {
-                    match width {
-                        Some(w) => {
-                            let clamped = Preferences::sanitize_column_width(w);
-                            this.preferences.preview_full_width = false;
-                            this.preferences.max_column_width = clamped;
-                            if let Some(ws) = this.workspace.upgrade() {
-                                ws.update(cx, |ws, cx| {
-                                    ws.state.preferences.preview_full_width = false;
-                                    ws.state.set_column_width(clamped);
-                                    ws.state.save_preferences();
-                                    cx.notify();
-                                });
-                            }
-                        }
-                        None => {
-                            this.preferences.preview_full_width = true;
-                            if let Some(ws) = this.workspace.upgrade() {
-                                ws.update(cx, |ws, cx| {
-                                    ws.state.set_preview_full_width(true);
-                                    ws.is_resizing_column = false;
-                                    cx.notify();
-                                });
-                            }
-                        }
-                    }
-                    cx.notify();
-                });
-            });
+            })
+        };
 
         let ui_zoom = self.preferences.ui_zoom;
         let settings = cx.weak_entity();
@@ -1168,74 +820,339 @@ impl Render for SettingsWindowView {
                         )
                     })
                     .child(match current_tab {
-                        SettingsTab::Appearance => render_appearance_tab(
-                            current_mode,
-                            &current_palette,
-                            effective_dark,
-                            self.preferences.mermaid_default_colors,
-                            self.preferences.text_selection_color,
-                            &theme,
-                            strings,
-                            CustomThemeEditorProps {
-                                custom_theme: &custom_theme,
-                                editing_dark,
-                                syntax_expanded: custom_syntax_expanded,
-                                preset_open: custom_preset_open,
-                                pickers: &custom_pickers,
-                                on_set_editing_dark,
-                                on_toggle_syntax: on_toggle_custom_syntax,
-                                on_toggle_preset: on_toggle_custom_preset,
-                                on_import_preset,
-                                on_reset_custom,
-                            },
-                            on_set_mode,
-                            on_set_palette,
-                            on_toggle_mermaid_colors,
-                            on_set_text_selection_color,
-                        )
-                        .into_any_element(),
-                        SettingsTab::Display => render_display_tab(
-                            font_selects,
-                            self.preferences.reading_mode,
-                            self.preferences.reduce_motion,
-                            &theme,
-                            strings,
-                            on_set_reading_mode,
-                            on_toggle_reduce_motion,
-                            zoom_controls,
-                        )
-                        .into_any_element(),
-                        SettingsTab::EditorSave => render_editor_save_tab(
-                            auto_save,
-                            auto_save_on_blur,
-                            self.preferences.show_line_numbers,
-                            self.preferences.show_tab_bar,
-                            self.preferences.preview_inline_edit,
-                            self.preferences.preview_full_width,
-                            self.preferences.preview_width_resizable,
-                            tab_size,
-                            line_height,
-                            column_width,
-                            &theme,
-                            strings,
-                            on_toggle_auto_save,
-                            on_toggle_auto_save_on_blur,
-                            on_toggle_line_numbers,
-                            on_toggle_tab_bar,
-                            on_toggle_inline_edit,
-                            on_toggle_preview_width_resizable,
-                            on_set_tab_size,
-                            on_set_line_height,
-                            on_set_column_width,
-                        )
-                        .into_any_element(),
-                        SettingsTab::Language => render_language_tab(
-                            current_locale,
-                            &theme,
-                            strings,
-                            on_set_locale,
-                        )
-                        .into_any_element(),
+                        SettingsTab::Appearance => {
+                            let view_mode = cx.entity().clone();
+                            let on_set_mode = Arc::new(move |mode: ThemeMode, _window: &mut Window, cx: &mut App| {
+                                view_mode.update(cx, |this, cx| {
+                                    this.preferences.theme = mode;
+                                    this.editing_custom_dark = None;
+                                    let dark = match mode {
+                                        ThemeMode::Dark => true,
+                                        ThemeMode::Light => false,
+                                        ThemeMode::Auto => is_sys_dark,
+                                    };
+                                    this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_theme_mode(mode);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_pal = cx.entity().clone();
+                            let on_set_palette = Arc::new(move |palette: &'static str, _window: &mut Window, cx: &mut App| {
+                                view_pal.update(cx, |this, cx| {
+                                    this.preferences.palette = palette.to_string();
+                                    if palette != CUSTOM_PALETTE_ID {
+                                        this.editing_custom_dark = None;
+                                        this.custom_preset_open = false;
+                                    }
+                                    let dark = match this.preferences.theme {
+                                        ThemeMode::Dark => true,
+                                        ThemeMode::Light => false,
+                                        ThemeMode::Auto => is_sys_dark,
+                                    };
+                                    this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_palette(palette);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_edit_dark = cx.entity().clone();
+                            let on_set_editing_dark = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
+                                view_edit_dark.update(cx, |this, cx| {
+                                    this.editing_custom_dark = Some(dark);
+                                    cx.notify();
+                                });
+                            });
+                            let view_toggle_syntax = cx.entity().clone();
+                            let on_toggle_custom_syntax = Arc::new(move |_window: &mut Window, cx: &mut App| {
+                                view_toggle_syntax.update(cx, |this, cx| {
+                                    this.custom_syntax_expanded = !this.custom_syntax_expanded;
+                                    cx.notify();
+                                });
+                            });
+                            let view_toggle_preset = cx.entity().clone();
+                            let on_toggle_custom_preset = Arc::new(move |_window: &mut Window, cx: &mut App| {
+                                view_toggle_preset.update(cx, |this, cx| {
+                                    this.custom_preset_open = !this.custom_preset_open;
+                                    cx.notify();
+                                });
+                            });
+                            let view_import = cx.entity().clone();
+                            let on_import_preset = Arc::new(move |dark: bool, preset_id: &'static str, _window: &mut Window, cx: &mut App| {
+                                view_import.update(cx, |this, cx| {
+                                    let imported = ThemeColors::resolve(preset_id, dark).to_custom_palette();
+                                    *this.preferences.custom_theme.variant_mut(dark) = imported;
+                                    this.preferences.palette = CUSTOM_PALETTE_ID.to_string();
+                                    this.custom_preset_open = false;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.import_palette_into_custom(dark, preset_id);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_reset = cx.entity().clone();
+                            let on_reset_custom = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
+                                view_reset.update(cx, |this, cx| {
+                                    *this.preferences.custom_theme.variant_mut(dark) = Default::default();
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.reset_custom_theme(dark);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let on_toggle_mermaid_colors = on_pref(
+                                |p, v| p.mermaid_default_colors = v,
+                                |s, v| {
+                                    s.preferences.mermaid_default_colors = v;
+                                    s.recompute_theme();
+                                    s.save_preferences();
+                                },
+                            );
+                            let settings_sel = cx.entity().clone();
+                            let on_set_text_selection_color =
+                                Arc::new(move |mode: TextSelectionColor, _window: &mut Window, cx: &mut App| {
+                                    settings_sel.update(cx, |this, cx| {
+                                        this.preferences.text_selection_color = mode;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_text_selection_color(mode);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            render_appearance_tab(
+                                current_mode,
+                                &current_palette,
+                                effective_dark,
+                                self.preferences.mermaid_default_colors,
+                                self.preferences.text_selection_color,
+                                &theme,
+                                strings,
+                                CustomThemeEditorProps {
+                                    custom_theme: &custom_theme,
+                                    editing_dark,
+                                    syntax_expanded: custom_syntax_expanded,
+                                    preset_open: custom_preset_open,
+                                    pickers: &custom_pickers,
+                                    on_set_editing_dark,
+                                    on_toggle_syntax: on_toggle_custom_syntax,
+                                    on_toggle_preset: on_toggle_custom_preset,
+                                    on_import_preset,
+                                    on_reset_custom,
+                                },
+                                on_set_mode,
+                                on_set_palette,
+                                on_toggle_mermaid_colors,
+                                on_set_text_selection_color,
+                            )
+                            .into_any_element()
+                        }
+                        SettingsTab::Display => {
+                            let view_rm_mode = cx.entity().clone();
+                            let on_set_reading_mode =
+                                Arc::new(move |mode: zmark_core::config::ReadingMode, _window: &mut Window, cx: &mut App| {
+                                    view_rm_mode.update(cx, |this, cx| {
+                                        this.preferences.reading_mode = mode;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_reading_mode(mode);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            let on_toggle_reduce_motion = on_pref(
+                                |p, v| p.reduce_motion = v,
+                                crate::state::AppState::set_reduce_motion,
+                            );
+                            render_display_tab(
+                                font_selects,
+                                self.preferences.reading_mode,
+                                self.preferences.reduce_motion,
+                                &theme,
+                                strings,
+                                on_set_reading_mode,
+                                on_toggle_reduce_motion,
+                                zoom_controls,
+                            )
+                            .into_any_element()
+                        }
+                        SettingsTab::EditorSave => {
+                            let on_toggle_auto_save = on_pref(|p, v| p.auto_save = v, crate::state::AppState::set_auto_save);
+                            let on_toggle_auto_save_on_blur = on_pref(|p, v| p.auto_save_on_blur = v, crate::state::AppState::set_auto_save_on_blur);
+                            let on_toggle_line_numbers = on_pref(|p, v| p.show_line_numbers = v, crate::state::AppState::set_show_line_numbers);
+                            let view_tb = cx.entity().clone();
+                            let on_toggle_tab_bar = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                view_tb.update(cx, |this, cx| {
+                                    this.preferences.show_tab_bar = enabled;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_show_tab_bar(enabled);
+                                            ws.reveal_active_tab();
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_ie = cx.entity().clone();
+                            let on_toggle_inline_edit = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                view_ie.update(cx, |this, cx| {
+                                    this.preferences.preview_inline_edit = enabled;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_preview_inline_edit(enabled);
+                                            if !enabled {
+                                                ws.exit_block_edit(cx);
+                                            }
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_pw = cx.entity().clone();
+                            let on_toggle_preview_width_resizable =
+                                Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                    view_pw.update(cx, |this, cx| {
+                                        this.preferences.preview_width_resizable = enabled;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_preview_width_resizable(enabled);
+                                                if !enabled {
+                                                    ws.is_resizing_column = false;
+                                                }
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            let view_ts = cx.entity().clone();
+                            let on_set_tab_size = Arc::new(move |size: usize, _window: &mut Window, cx: &mut App| {
+                                view_ts.update(cx, |this, cx| {
+                                    this.preferences.tab_size = size;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_tab_size(size);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_lh = cx.entity().clone();
+                            let on_set_line_height = Arc::new(move |lh: f32, _window: &mut Window, cx: &mut App| {
+                                view_lh.update(cx, |this, cx| {
+                                    let clamped = Preferences::sanitize_line_height(lh);
+                                    this.preferences.line_height = clamped;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_line_height(clamped);
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            let view_cw = cx.entity().clone();
+                            let on_set_column_width =
+                                Arc::new(move |width: Option<f32>, _window: &mut Window, cx: &mut App| {
+                                    view_cw.update(cx, |this, cx| {
+                                        match width {
+                                            Some(w) => {
+                                                let clamped = Preferences::sanitize_column_width(w);
+                                                this.preferences.preview_full_width = false;
+                                                this.preferences.max_column_width = clamped;
+                                                if let Some(ws) = this.workspace.upgrade() {
+                                                    ws.update(cx, |ws, cx| {
+                                                        ws.state.preferences.preview_full_width = false;
+                                                        ws.state.set_column_width(clamped);
+                                                        ws.state.save_preferences();
+                                                        cx.notify();
+                                                    });
+                                                }
+                                            }
+                                            None => {
+                                                this.preferences.preview_full_width = true;
+                                                if let Some(ws) = this.workspace.upgrade() {
+                                                    ws.update(cx, |ws, cx| {
+                                                        ws.state.set_preview_full_width(true);
+                                                        ws.is_resizing_column = false;
+                                                        cx.notify();
+                                                    });
+                                                }
+                                            }
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            render_editor_save_tab(
+                                auto_save,
+                                auto_save_on_blur,
+                                self.preferences.show_line_numbers,
+                                self.preferences.show_tab_bar,
+                                self.preferences.preview_inline_edit,
+                                self.preferences.preview_full_width,
+                                self.preferences.preview_width_resizable,
+                                tab_size,
+                                line_height,
+                                column_width,
+                                &theme,
+                                strings,
+                                on_toggle_auto_save,
+                                on_toggle_auto_save_on_blur,
+                                on_toggle_line_numbers,
+                                on_toggle_tab_bar,
+                                on_toggle_inline_edit,
+                                on_toggle_preview_width_resizable,
+                                on_set_tab_size,
+                                on_set_line_height,
+                                on_set_column_width,
+                            )
+                            .into_any_element()
+                        }
+                        SettingsTab::Language => {
+                            let view_loc = cx.entity().clone();
+                            let on_set_locale = Arc::new(move |locale: SupportedLocale, _window: &mut Window, cx: &mut App| {
+                                view_loc.update(cx, |this, cx| {
+                                    this.preferences.locale = locale;
+                                    this.strings = zmark_core::i18n::get_strings(locale);
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.state.set_locale(locale);
+                                            cx.notify();
+                                        });
+                                    }
+                                    crate::actions::sync_app_menus(locale, cx);
+                                    cx.notify();
+                                });
+                            });
+                            render_language_tab(
+                                current_locale,
+                                &theme,
+                                strings,
+                                on_set_locale,
+                            )
+                            .into_any_element()
+                        }
                         SettingsTab::Shortcuts => {
                             let view_rec = cx.entity().clone();
                             let on_start_record: Arc<
@@ -1295,26 +1212,58 @@ impl Render for SettingsWindowView {
                             )
                             .into_any_element()
                         }
-                        SettingsTab::About => render_about_tab(
-                            &theme,
-                            strings,
-                            &update_status,
-                            update_enabled,
-                            update_reason.as_deref(),
-                            self.preferences.include_beta_updates,
-                            on_toggle_include_beta,
-                            on_check_update,
-                            move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                                cx.open_url("https://github.com/2716190547/zmark");
-                            },
-                            crate::platform::licenses_dir().map(|dir| {
-                                move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                                    cx.open_with_system(&dir);
+                        SettingsTab::About => {
+                            let workspace_for_update = self.workspace.clone();
+                            let on_check_update = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                                if let Some(ws) = workspace_for_update.upgrade() {
+                                    ws.update(cx, |ws, cx| {
+                                        if matches!(ws.update_status, UpdateStatus::Downloaded(_)) {
+                                            ws.restart_for_update(Some(window), cx);
+                                        } else {
+                                            ws.check_for_updates(cx, true);
+                                        }
+                                    });
                                 }
-                            }),
-                            on_restore_welcome,
-                        )
-                        .into_any_element(),
+                            };
+                            let workspace_for_welcome = self.workspace.clone();
+                            let on_restore_welcome = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                                if let Some(ws) = workspace_for_welcome.upgrade() {
+                                    ws.update(cx, |ws, cx| ws.restore_welcome_guide(cx));
+                                }
+                            };
+                            let view_beta = cx.entity().clone();
+                            let on_toggle_include_beta = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                view_beta.update(cx, |this, cx| {
+                                    this.preferences.include_beta_updates = enabled;
+                                    if let Some(ws) = this.workspace.upgrade() {
+                                        ws.update(cx, |ws, cx| {
+                                            ws.set_include_beta_updates(enabled, cx);
+                                        });
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            render_about_tab(
+                                &theme,
+                                strings,
+                                &update_status,
+                                update_enabled,
+                                update_reason.as_deref(),
+                                self.preferences.include_beta_updates,
+                                on_toggle_include_beta,
+                                on_check_update,
+                                move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                                    cx.open_url("https://github.com/2716190547/zmark");
+                                },
+                                crate::platform::licenses_dir().map(|dir| {
+                                    move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                                        cx.open_with_system(&dir);
+                                    }
+                                }),
+                                on_restore_welcome,
+                            )
+                            .into_any_element()
+                        }
                     }),
             )
             .when(show_client_controls, |el| {
