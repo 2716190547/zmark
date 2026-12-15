@@ -326,9 +326,21 @@ h1#_top {
 
 /* Asides */
 .starlight-aside {
+	position: relative;
+	border: 1px solid color-mix(in srgb, var(--sl-color-asides-border) 24%, transparent);
 	border-radius: 0.5rem;
-	border-inline-start-width: 3px;
-	padding: 0.95rem 1.15rem;
+	padding: 0.95rem 1.15rem 0.95rem 1.45rem;
+}
+
+.starlight-aside::before {
+	content: '';
+	position: absolute;
+	inset-block: 0.7rem;
+	inset-inline-start: 0.55rem;
+	width: 3px;
+	border-radius: 999px;
+	background: var(--sl-color-asides-border);
+	pointer-events: none;
 }
 
 /* Right TOC */

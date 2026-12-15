@@ -479,7 +479,9 @@ a {
 
 	.zm-drawer {
 		timeline-scope: --zm-drawer-fade;
-		animation: zm-fade-drawer-backdrop linear both;
+		animation-name: zm-fade-drawer-backdrop;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
 		animation-timeline: --zm-drawer-fade;
 	}
 
@@ -759,7 +761,6 @@ dialog.zm-lb::backdrop {
 	border-radius: 18px;
 	padding: 1.5rem;
 	overflow: hidden;
-	perspective: 1100px;
 	background: var(--zm-surface);
 }
 
@@ -794,6 +795,7 @@ dialog.zm-lb::backdrop {
 	transform-origin: 50% 80%;
 	opacity: var(--scroll-op, 1);
 	transform:
+		perspective(1100px)
 		translate3d(0, var(--scroll-ty, 0px), 0)
 		scale(var(--scroll-sc, 1))
 		rotateX(calc(var(--scroll-rx, 0deg) + var(--card-rx, 0deg)))
@@ -864,13 +866,17 @@ dialog.zm-lb::backdrop {
 		}
 
 		[data-flip-3d='left'] .zm-band-card-3d {
-			animation: zm-band-flip-left linear both;
+			animation-name: zm-band-flip-left;
+			animation-timing-function: linear;
+			animation-fill-mode: both;
 			animation-timeline: view();
 			animation-range: entry 4% entry 100%;
 		}
 
 		[data-flip-3d='right'] .zm-band-card-3d {
-			animation: zm-band-flip-right linear both;
+			animation-name: zm-band-flip-right;
+			animation-timing-function: linear;
+			animation-fill-mode: both;
 			animation-timeline: view();
 			animation-range: entry 4% entry 100%;
 		}

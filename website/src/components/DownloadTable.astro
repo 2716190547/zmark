@@ -83,7 +83,6 @@ const rows = [
 		border-radius: 16px;
 		border: 1px solid var(--zm-border);
 		overflow: hidden;
-		perspective: 1000px;
 	}
 
 	.zm-dl-art-bg {
@@ -119,7 +118,7 @@ const rows = [
 		box-shadow:
 			0 16px 36px -12px rgba(24, 22, 18, 0.18),
 			0 4px 10px -4px rgba(24, 22, 18, 0.08);
-		transform: rotateX(var(--dl-rx, 0deg)) rotateY(var(--dl-ry, 0deg));
+		transform: perspective(1000px) rotateX(var(--dl-rx, 0deg)) rotateY(var(--dl-ry, 0deg));
 		transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
 	}
 
