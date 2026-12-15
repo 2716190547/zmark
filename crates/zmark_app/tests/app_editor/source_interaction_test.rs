@@ -36,6 +36,26 @@ fn source_window<'a>(
 }
 
 #[gpui::test]
+fn find_tracks_the_visible_pane_when_switching_modes(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = source_window(cx, "see **this** text");
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("see this");
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_none());
+
+    cx.update(|_, cx| view.update(cx, |ws, cx| ws.set_view_mode(ViewMode::Preview, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_some());
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(view.read_with(cx, |ws, _| ws.state.view_mode), ViewMode::Preview);
+
+    cx.update(|_, cx| view.update(cx, |ws, cx| ws.set_view_mode(ViewMode::Source, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_none());
+}
+
+#[gpui::test]
 fn find_results_scroll_independently_and_click_keeps_the_selected_match(cx: &mut gpui::TestAppContext) {
     let text = (0..80).map(|index| format!("match {index}")).collect::<Vec<_>>().join("\n");
     let (view, cx) = source_window(cx, &text);

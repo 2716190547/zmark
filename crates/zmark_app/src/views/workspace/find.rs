@@ -148,7 +148,9 @@ impl FindMatches {
     fn line_at_byte(&self, byte: usize) -> &str {
         let pos = byte.min(self.text.len());
         let start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
-        let end = self.text[pos..].find('\n').map_or(self.text.len(), |i| pos + i);
+        let end = self.text[pos..]
+            .find('\n')
+            .map_or(self.text.len(), |i| pos + i);
         self.text[start..end].trim_end_matches('\r')
     }
 }
@@ -279,6 +281,16 @@ impl WorkspaceView {
         if !self.find.open || self.state.active.is_none() {
             return;
         }
+        // Keep the original pane in split mode, but never search a hidden pane.
+        let preview_target = match self.state.view_mode {
+            ViewMode::Source => false,
+            ViewMode::Preview => true,
+            ViewMode::Split => self.find.preview_target,
+        };
+        if self.find.preview_target != preview_target {
+            self.find.invalidate();
+            self.find.preview_target = preview_target;
+        }
         let parsed_revision = self
             .find
             .preview_target
@@ -290,18 +302,18 @@ impl WorkspaceView {
         } else if self.find.revision == Some(self.state.editor.revision) {
             return;
         }
-        let text = if self.find.preview_target {
+        self.find.matches = if self.find.query.is_empty() {
+            self.find.preview_blocks.clear();
+            Arc::default()
+        } else if self.find.preview_target {
             let (text, spans) = preview_plain_text_and_spans(&self.state.doc().parsed);
             self.find.preview_blocks = spans;
-            text
-        } else {
-            self.find.preview_blocks.clear();
-            self.state.editor.to_text()
-        };
-        self.find.matches = if self.find.query.is_empty() {
-            Arc::default()
-        } else {
             Arc::new(FindMatches::new(text, &self.find.query))
+        } else {
+            Arc::new(FindMatches::new(
+                self.state.editor.to_text(),
+                &self.find.query,
+            ))
         };
         self.find.current = self
             .find
@@ -551,9 +563,7 @@ impl WorkspaceView {
                 uniform_list("find_results", count, move |range, _, _| {
                     range
                         .map(|index| {
-                            let found = matches
-                                .get(index)
-                                .expect("result index is within count");
+                            let found = matches.get(index).expect("result index is within count");
                             let line = found.line;
                             let source_line = if preview_target {
                                 matches.line_at_byte(found.byte)
@@ -622,8 +632,8 @@ impl WorkspaceView {
 #[cfg(test)]
 mod tests {
     use super::{
-        FindMatches, FindState, MAX_FIND_CHECKPOINTS, preview_block_spans,
-        preview_selection_for_range,
+        preview_block_spans, preview_selection_for_range, FindMatches, FindState,
+        MAX_FIND_CHECKPOINTS,
     };
     use crate::views::preview::{PreviewCharPosition, PreviewSelection};
     use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
