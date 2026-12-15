@@ -353,4 +353,3 @@ fn set_or_insert_attr(tag: &str, attr_name: &str, new_value: &str) -> String {
         tag.to_string()
     }
 }
-

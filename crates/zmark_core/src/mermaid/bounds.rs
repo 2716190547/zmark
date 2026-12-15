@@ -490,4 +490,3 @@ pub(super) fn scene_content_bounds(
     }
     bounds.finish()
 }
-

@@ -658,4 +658,3 @@ pub fn sanitize_mermaid(code: &str) -> String {
 
     out
 }
-

@@ -471,4 +471,3 @@ pub(super) fn apply_init_theme(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
 }
-
