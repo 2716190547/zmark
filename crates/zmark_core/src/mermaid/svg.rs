@@ -9,7 +9,12 @@ pub fn apply_texture_budget(svg: &str, max_dimension: f64) -> String {
         if val.contains('%') {
             return None;
         }
-        let num = val.trim().trim_end_matches("px").trim().parse::<f64>().ok()?;
+        let num = val
+            .trim()
+            .trim_end_matches("px")
+            .trim()
+            .parse::<f64>()
+            .ok()?;
         (num.is_finite() && num > 0.0).then_some(num)
     };
     if let (Some(w), Some(h)) = (parse_dim("width"), parse_dim("height")) {
@@ -21,7 +26,6 @@ pub fn apply_texture_budget(svg: &str, max_dimension: f64) -> String {
     }
     svg.to_string()
 }
-
 
 pub(super) fn apply_svg_bounds(svg: &str, bounds: (f64, f64, f64, f64), padding: f64) -> String {
     let (min_x, min_y, max_x, max_y) = bounds;
@@ -51,7 +55,11 @@ pub(super) fn apply_svg_bounds(svg: &str, bounds: (f64, f64, f64, f64), padding:
         return svg.to_string();
     }
 
-    let pad = if padding.is_finite() && padding > 0.0 { padding } else { 20.0 };
+    let pad = if padding.is_finite() && padding > 0.0 {
+        padding
+    } else {
+        20.0
+    };
     let content_w = max_x - min_x;
     let content_h = max_y - min_y;
     let new_w = (content_w + pad * 2.0).max(1.0);
@@ -105,8 +113,10 @@ pub fn calculate_hidpi_dimensions(orig_w: f64, orig_h: f64, scale_factor: f32) -
     let wanted_h = h * effective_scale;
     const MAX_PHYSICAL_PIXELS: f64 = 16_000_000.0;
     const MAX_PHYSICAL_SIDE: f64 = 4000.0;
-    let ratio = (MAX_PHYSICAL_PIXELS / (wanted_w * wanted_h)).sqrt()
-        .min(MAX_PHYSICAL_SIDE / wanted_w.max(wanted_h)).min(1.0);
+    let ratio = (MAX_PHYSICAL_PIXELS / (wanted_w * wanted_h))
+        .sqrt()
+        .min(MAX_PHYSICAL_SIDE / wanted_w.max(wanted_h))
+        .min(1.0);
     let target_w = (wanted_w * ratio / GPUI_SVG_DECODER_SCALE).floor().max(1.0);
     let target_h = (wanted_h * ratio / GPUI_SVG_DECODER_SCALE).floor().max(1.0);
     let decoded_w = target_w * GPUI_SVG_DECODER_SCALE;
@@ -252,7 +262,8 @@ pub fn crop_svg_to_region(svg: &str, natural: (f64, f64), region: (f64, f64, f64
     }
     format!(
         r#"{}<svg xmlns="http://www.w3.org/2000/svg" width="{rw}" height="{rh}" viewBox="{rx} {ry} {rw} {rh}">{inner}{}</svg>"#,
-        &svg[..tag_start], &svg[tag_end..],
+        &svg[..tag_start],
+        &svg[tag_end..],
     )
 }
 
@@ -323,13 +334,7 @@ fn find_attr_range(tag: &str, attr_name: &str) -> Option<(usize, usize)> {
                     if quote == b'"' || quote == b'\'' {
                         let val_start = 1;
                         if let Some(val_end) = trimmed_after_eq[val_start..].find(quote as char) {
-                            let total_end = after_name
-                                + ws_len
-                                + 1
-                                + ws_after_eq
-                                + 1
-                                + val_end
-                                + 1;
+                            let total_end = after_name + ws_len + 1 + ws_after_eq + 1 + val_end + 1;
                             return Some((idx, total_end));
                         }
                     }
@@ -342,10 +347,16 @@ fn find_attr_range(tag: &str, attr_name: &str) -> Option<(usize, usize)> {
 }
 
 fn set_or_insert_attr(tag: &str, attr_name: &str, new_value: &str) -> String {
-    let range = find_attr_range(tag, attr_name)
-        .or_else(|| find_attr_range(tag, &attr_name.to_lowercase()));
+    let range =
+        find_attr_range(tag, attr_name).or_else(|| find_attr_range(tag, &attr_name.to_lowercase()));
     if let Some((start, end)) = range {
-        format!("{}{}=\"{}\"{}", &tag[..start], attr_name, new_value, &tag[end..])
+        format!(
+            "{}{}=\"{}\"{}",
+            &tag[..start],
+            attr_name,
+            new_value,
+            &tag[end..]
+        )
     } else if tag.starts_with("<svg") || tag.starts_with("<SVG") {
         let prefix_len = 4;
         format!("<svg {}=\"{}\"{}", attr_name, new_value, &tag[prefix_len..])

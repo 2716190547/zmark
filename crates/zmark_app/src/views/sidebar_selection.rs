@@ -219,12 +219,9 @@ pub fn selection_layer(
                     return;
                 }
             }
-            window.with_content_mask(
-                target_clip.map(|bounds| ContentMask { bounds }),
-                |window| {
-                    window.paint_quad(fill(bounds, color).corner_radii(px(6.)));
-                },
-            );
+            window.with_content_mask(target_clip.map(|bounds| ContentMask { bounds }), |window| {
+                window.paint_quad(fill(bounds, color).corner_radii(px(6.)));
+            });
             if delta < 1.0 {
                 window.request_animation_frame();
             }
@@ -246,8 +243,17 @@ mod tests {
         let draft = DocKey::Scratch(1);
         let a = DocKey::Path("a.md".into());
         let b = DocKey::Path("b.md".into());
-        for (index, key) in [a.clone(), draft.clone(), b.clone()].into_iter().enumerate() {
-            state.rows.insert(key, Bounds::new(point(px(0.), px(index as f32 * 30.)), size(px(100.), px(28.))));
+        for (index, key) in [a.clone(), draft.clone(), b.clone()]
+            .into_iter()
+            .enumerate()
+        {
+            state.rows.insert(
+                key,
+                Bounds::new(
+                    point(px(0.), px(index as f32 * 30.)),
+                    size(px(100.), px(28.)),
+                ),
+            );
         }
         state.click(a.clone(), false, false);
         state.click(b.clone(), true, false);

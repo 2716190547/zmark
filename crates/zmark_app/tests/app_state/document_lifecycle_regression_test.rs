@@ -1,6 +1,6 @@
+use std::fs;
 use zmark_app::state::{AppState, DocKey};
 use zmark_core::document::Document;
-use std::fs;
 
 #[test]
 fn disk_checks_preserve_dirty_text_and_reload_only_clean_active_documents() {
@@ -37,10 +37,12 @@ fn manual_and_automatic_save_failures_keep_text_and_show_an_error(cx: &mut gpui:
         state.preferences.auto_save_on_blur = false;
         WorkspaceView::new(state, cx)
     });
-    cx.update(|_, cx| view.update(cx, |ws, _| {
-        ws.state.editor.insert_text(" local");
-        ws.state.mark_editor_dirty();
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, _| {
+            ws.state.editor.insert_text(" local");
+            ws.state.mark_editor_dirty();
+        })
+    });
     fs::remove_file(&path).unwrap();
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.trigger_save(cx)));
     cx.update(|_, cx| {
@@ -49,12 +51,15 @@ fn manual_and_automatic_save_failures_keep_text_and_show_an_error(cx: &mut gpui:
         assert!(ws.state.is_dirty());
         assert_eq!(ws.state.editor.to_text(), "original local");
     });
-    cx.update(|_, cx| view.update(cx, |ws, cx| {
-        ws.error_banner = None;
-        ws.state.preferences.auto_save = true;
-        ws.trigger_auto_save(cx);
-    }));
-    cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            ws.error_banner = None;
+            ws.state.preferences.auto_save = true;
+            ws.trigger_auto_save(cx);
+        })
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1100));
     cx.run_until_parked();
     cx.update(|_, cx| {
         let ws = view.read(cx);
@@ -82,16 +87,22 @@ fn scratch_auto_save_waits_for_manual_save_as(cx: &mut gpui::TestAppContext) {
             state.preferences.auto_save_on_blur = false;
             WorkspaceView::new(state, cx)
         });
-        cx.update(|_, cx| view.update(cx, |ws, cx| {
-            ws.state.editor.insert_text(" local");
-            ws.state.mark_editor_dirty();
-            ws.trigger_auto_save(cx);
-        }));
-        cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+        cx.update(|_, cx| {
+            view.update(cx, |ws, cx| {
+                ws.state.editor.insert_text(" local");
+                ws.state.mark_editor_dirty();
+                ws.trigger_auto_save(cx);
+            })
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1100));
         cx.run_until_parked();
         let edited = cx.update(|_, cx| {
             let ws = view.read(cx);
-            assert!(ws.error_banner.is_none(), "draft auto-save must not report a missing path");
+            assert!(
+                ws.error_banner.is_none(),
+                "draft auto-save must not report a missing path"
+            );
             assert!(ws.state.doc().path.is_none());
             assert!(ws.state.is_dirty());
             assert!(ws.state.editor.can_undo());
@@ -116,26 +127,34 @@ fn scratch_auto_save_waits_for_manual_save_as(cx: &mut gpui::TestAppContext) {
         cx.simulate_new_path_selection(move |_| Some(selected.clone()));
         cx.run_until_parked();
         assert_eq!(fs::read_to_string(&target).unwrap(), edited);
-        cx.update(|_, cx| view.update(cx, |ws, cx| {
-            assert!(!ws.state.is_dirty());
-            ws.state.editor.insert_text(" saved edit");
-            ws.state.mark_editor_dirty();
-            ws.trigger_auto_save(cx);
-        }));
-        cx.executor().advance_clock(std::time::Duration::from_millis(1100));
+        cx.update(|_, cx| {
+            view.update(cx, |ws, cx| {
+                assert!(!ws.state.is_dirty());
+                ws.state.editor.insert_text(" saved edit");
+                ws.state.mark_editor_dirty();
+                ws.trigger_auto_save(cx);
+            })
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(1100));
         cx.run_until_parked();
         cx.update(|_, cx| {
             let ws = view.read(cx);
             assert!(ws.error_banner.is_none());
             assert!(!ws.state.is_dirty());
-            assert_eq!(fs::read_to_string(&target).unwrap(), ws.state.editor.to_text());
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                ws.state.editor.to_text()
+            );
             assert_ne!(ws.state.editor.to_text(), edited);
         });
     }
 }
 
 #[gpui::test]
-fn reactivation_detects_disk_changes_without_overwriting_editor_input(cx: &mut gpui::TestAppContext) {
+fn reactivation_detects_disk_changes_without_overwriting_editor_input(
+    cx: &mut gpui::TestAppContext,
+) {
     use zmark_app::views::workspace::WorkspaceView;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("note.md");
@@ -153,10 +172,12 @@ fn reactivation_detects_disk_changes_without_overwriting_editor_input(cx: &mut g
     cx.update(|window, _| assert!(window.is_window_active()));
     cx.deactivate_window();
     cx.update(|window, _| assert!(!window.is_window_active()));
-    cx.update(|_, cx| view.update(cx, |ws, _| {
-        ws.state.editor.insert_text(" local");
-        ws.state.mark_editor_dirty();
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, _| {
+            ws.state.editor.insert_text(" local");
+            ws.state.mark_editor_dirty();
+        })
+    });
     fs::write(&path, "external").unwrap();
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
@@ -168,7 +189,9 @@ fn reactivation_detects_disk_changes_without_overwriting_editor_input(cx: &mut g
 }
 
 #[gpui::test]
-fn save_as_dialog_keeps_its_original_document_when_another_file_is_activated(cx: &mut gpui::TestAppContext) {
+fn save_as_dialog_keeps_its_original_document_when_another_file_is_activated(
+    cx: &mut gpui::TestAppContext,
+) {
     use zmark_app::views::workspace::WorkspaceView;
     let dir = tempfile::tempdir().unwrap();
     let other = dir.path().join("other.md");
@@ -188,7 +211,12 @@ fn save_as_dialog_keeps_its_original_document_when_another_file_is_activated(cx:
     cx.run_until_parked();
     assert_eq!(fs::read_to_string(&target).unwrap(), "original draft");
     assert_eq!(fs::read_to_string(&other).unwrap(), "other document");
-    cx.update(|_, cx| assert_eq!(view.read(cx).state.doc().path, Some(other.canonicalize().unwrap())));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).state.doc().path,
+            Some(other.canonicalize().unwrap())
+        )
+    });
 }
 
 #[gpui::test]
@@ -197,15 +225,18 @@ fn closing_a_draft_after_save_as_removes_the_new_document_key(cx: &mut gpui::Tes
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("draft.md");
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut state = AppState::new_isolated(Document::new_scratch_with_text("draft content".into()));
+        let mut state =
+            AppState::new_isolated(Document::new_scratch_with_text("draft content".into()));
         state.preferences.auto_save = false;
         state.preferences.auto_save_on_blur = false;
         WorkspaceView::new(state, cx)
     });
-    cx.update(|_, cx| view.update(cx, |ws, cx| {
-        let key = ws.state.active_key().cloned().unwrap();
-        ws.prompt_save_as_and_close(key, cx);
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            let key = ws.state.active_key().cloned().unwrap();
+            ws.prompt_save_as_and_close(key, cx);
+        })
+    });
     let selected = target.clone();
     cx.simulate_new_path_selection(move |_| Some(selected.clone()));
     cx.run_until_parked();
@@ -217,19 +248,26 @@ fn closing_a_draft_after_save_as_removes_the_new_document_key(cx: &mut gpui::Tes
 fn concurrent_new_files_never_overwrite_each_other() {
     let dir = tempfile::tempdir().unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
-    let threads: Vec<_> = (0..4).map(|index| {
-        let path = dir.path().to_path_buf();
-        let barrier = barrier.clone();
-        std::thread::spawn(move || {
-            let mut state = AppState::new_isolated(Document::new_scratch());
-            barrier.wait();
-            let created = state.create_file_in_dir(&path).unwrap();
-            fs::write(&created, format!("writer {index}")).unwrap();
-            (created, format!("writer {index}"))
+    let threads: Vec<_> = (0..4)
+        .map(|index| {
+            let path = dir.path().to_path_buf();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let mut state = AppState::new_isolated(Document::new_scratch());
+                barrier.wait();
+                let created = state.create_file_in_dir(&path).unwrap();
+                fs::write(&created, format!("writer {index}")).unwrap();
+                (created, format!("writer {index}"))
+            })
         })
-    }).collect();
-    let files: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
-    for (path, expected) in &files { assert_eq!(&fs::read_to_string(path).unwrap(), expected); }
+        .collect();
+    let files: Vec<_> = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
+    for (path, expected) in &files {
+        assert_eq!(&fs::read_to_string(path).unwrap(), expected);
+    }
     let unique: std::collections::HashSet<_> = files.iter().map(|(path, _)| path).collect();
     assert_eq!(unique.len(), 4);
 }

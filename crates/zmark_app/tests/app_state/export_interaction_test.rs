@@ -87,7 +87,10 @@ async fn export_write_failure_uses_the_error_banner(cx: &mut TestAppContext) {
         (ws.export_notice.clone(), ws.error_banner.clone())
     });
     assert!(notice.is_none());
-    assert!(banner.is_some(), "write errors must surface in the error banner");
+    assert!(
+        banner.is_some(),
+        "write errors must surface in the error banner"
+    );
 }
 
 #[gpui::test]

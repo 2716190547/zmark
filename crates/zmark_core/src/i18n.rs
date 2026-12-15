@@ -435,7 +435,8 @@ static ZH_CN: I18nStrings = I18nStrings {
     show_tab_bar_label: "显示标签条",
     show_tab_bar_desc: "在顶部为已打开的文档显示标签，可拖动排序",
     preview_inline_edit_label: "预览中点击编辑",
-    preview_inline_edit_desc: "在预览里单击段落、标题、列表、引用或表格，就地编辑它的 Markdown 源码",
+    preview_inline_edit_desc:
+        "在预览里单击段落、标题、列表、引用或表格，就地编辑它的 Markdown 源码",
     preview_inline_edit_enabled_notice: "已开启预览中点击编辑",
     preview_inline_edit_disabled_notice: "已关闭预览中点击编辑",
     reading_mode_label: "阅读模式",
@@ -630,7 +631,8 @@ static ZH_CN: I18nStrings = I18nStrings {
     image_recovery_convert_failed: "图片路径无法安全转换，请手动修复",
     image_recovery_replace_failed: "图片路径无法撤销地修改（文档可能超过 8 MiB），请手动修复",
     rename_config_save_rolled_back: "配置保存失败，已回滚更名：{}",
-    rename_config_save_rollback_failed: "已更名到 {path}，但配置未保存且回滚失败：{error}；{rollback}",
+    rename_config_save_rollback_failed:
+        "已更名到 {path}，但配置未保存且回滚失败：{error}；{rollback}",
     shortcut_custom_badge: "已自定义",
 };
 
@@ -668,7 +670,8 @@ static ZH_TW: I18nStrings = I18nStrings {
     show_tab_bar_label: "顯示標籤列",
     show_tab_bar_desc: "在頂部為已開啟的文件顯示標籤，可拖曳排序",
     preview_inline_edit_label: "預覽中點擊編輯",
-    preview_inline_edit_desc: "在預覽中單擊段落、標題、清單、引用或表格，就地編輯其 Markdown 原始碼",
+    preview_inline_edit_desc:
+        "在預覽中單擊段落、標題、清單、引用或表格，就地編輯其 Markdown 原始碼",
     preview_inline_edit_enabled_notice: "已開啟預覽中點擊編輯",
     preview_inline_edit_disabled_notice: "已關閉預覽中點擊編輯",
     reading_mode_label: "閱讀模式",
@@ -863,7 +866,8 @@ static ZH_TW: I18nStrings = I18nStrings {
     image_recovery_convert_failed: "無法安全轉換圖片路徑，請手動修復",
     image_recovery_replace_failed: "無法以可復原方式修改圖片路徑（文件可能超過 8 MiB），請手動修復",
     rename_config_save_rolled_back: "設定儲存失敗，已復原重新命名：{}",
-    rename_config_save_rollback_failed: "已重新命名為 {path}，但設定未儲存且復原失敗：{error}；{rollback}",
+    rename_config_save_rollback_failed:
+        "已重新命名為 {path}，但設定未儲存且復原失敗：{error}；{rollback}",
     shortcut_custom_badge: "已自訂",
 };
 

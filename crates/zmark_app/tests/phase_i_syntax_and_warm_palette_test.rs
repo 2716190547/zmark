@@ -1,20 +1,18 @@
-use zmark_app::syntax::{VisibleSyntaxFailure, WarmState};
-use zmark_app::state::{AppState, DocKey, ViewMode};
-use zmark_app::theme::ThemeColors;
-use zmark_app::views::editor::MarkdownTokenKind;
-use zmark_app::views::preview::{apply_selection_to_highlights, obs};
-use zmark_app::views::workspace::{
-    PaneKind, SyntaxBatchRequest, SyntaxBlockState, WorkspaceView,
-};
-use zmark_core::document::Document;
-use zmark_core::syntax::{
-    parse_code_spans, parse_code_spans_bounded, reset_test_clock, resolve_canonical_language,
-    CodeKey, ParseResult, SyntaxCache, SyntaxRole, MAX_CODE_BLOCK_BYTES,
-    TEST_FORCE_WARM_FAILURE, TEST_INITIAL_ADVANCE_MS, TEST_LINE_DELTAS_MS, TEST_MOCK_CLOCK_MS,
-};
 use gpui::{px, HighlightStyle, TestAppContext};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use zmark_app::state::{AppState, DocKey, ViewMode};
+use zmark_app::syntax::{VisibleSyntaxFailure, WarmState};
+use zmark_app::theme::ThemeColors;
+use zmark_app::views::editor::MarkdownTokenKind;
+use zmark_app::views::preview::{apply_selection_to_highlights, obs};
+use zmark_app::views::workspace::{PaneKind, SyntaxBatchRequest, SyntaxBlockState, WorkspaceView};
+use zmark_core::document::Document;
+use zmark_core::syntax::{
+    parse_code_spans, parse_code_spans_bounded, reset_test_clock, resolve_canonical_language,
+    CodeKey, ParseResult, SyntaxCache, SyntaxRole, MAX_CODE_BLOCK_BYTES, TEST_FORCE_WARM_FAILURE,
+    TEST_INITIAL_ADVANCE_MS, TEST_LINE_DELTAS_MS, TEST_MOCK_CLOCK_MS,
+};
 
 static TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -56,8 +54,14 @@ fn test_phase_i_canonical_language_aliases_and_plain_fallbacks() {
     }
 
     // 2. Info string with extra parameters, e.g. "```rust,no_run" or "```python title='main.py'"
-    assert_eq!(resolve_canonical_language(Some("rust,no_run")), Some("Rust"));
-    assert_eq!(resolve_canonical_language(Some("python title='main.py'")), Some("Python"));
+    assert_eq!(
+        resolve_canonical_language(Some("rust,no_run")),
+        Some("Rust")
+    );
+    assert_eq!(
+        resolve_canonical_language(Some("python title='main.py'")),
+        Some("Python")
+    );
     assert_eq!(resolve_canonical_language(Some("  xml  ")), Some("XML"));
 
     // 3. Plain / empty fallbacks
@@ -70,7 +74,12 @@ fn test_phase_i_canonical_language_aliases_and_plain_fallbacks() {
     assert_eq!(resolve_canonical_language(Some("plaintext")), None);
 
     // Bundled extra languages are now supported; truly unknown tokens remain plain.
-    for (token, canonical) in [("typescript", "TypeScript"), ("ts", "TypeScript"), ("toml", "TOML"), ("zsh", "Bourne Again Shell (bash)")] {
+    for (token, canonical) in [
+        ("typescript", "TypeScript"),
+        ("ts", "TypeScript"),
+        ("toml", "TOML"),
+        ("zsh", "Bourne Again Shell (bash)"),
+    ] {
         assert_eq!(resolve_canonical_language(Some(token)), Some(canonical));
     }
     assert_eq!(resolve_canonical_language(Some("unknown_lang")), None);
@@ -101,7 +110,10 @@ fn test_phase_i_maven_xml_semantic_distinction() {
     // 1. Comment
     let comment_span = spans
         .iter()
-        .find(|s| s.role == SyntaxRole::Comment && xml[s.range.clone()].contains("Maven POM configuration"))
+        .find(|s| {
+            s.role == SyntaxRole::Comment
+                && xml[s.range.clone()].contains("Maven POM configuration")
+        })
         .expect("Must have Comment span for XML comment");
     assert_eq!(comment_span.role, SyntaxRole::Comment);
 
@@ -128,13 +140,19 @@ fn test_phase_i_maven_xml_semantic_distinction() {
     // 4. Attribute values (String)
     let attr_val = spans
         .iter()
-        .find(|s| s.role == SyntaxRole::String && xml[s.range.clone()].contains("http://maven.apache.org/POM/4.0.0"))
+        .find(|s| {
+            s.role == SyntaxRole::String
+                && xml[s.range.clone()].contains("http://maven.apache.org/POM/4.0.0")
+        })
         .expect("Attribute string must be String");
     assert_eq!(attr_val.role, SyntaxRole::String);
 
     // Invariant: contiguous byte reconstruction
     let reconstructed: String = spans.iter().map(|s| &xml[s.range.clone()]).collect();
-    assert_eq!(reconstructed, xml, "Reconstructed text must match exactly byte-for-byte");
+    assert_eq!(
+        reconstructed, xml,
+        "Reconstructed text must match exactly byte-for-byte"
+    );
 }
 
 /// Test 3: Multi-line continuity across lines (comments and strings)
@@ -155,7 +173,10 @@ pub fn calculate() -> i32 {
     // Multi-line comment should span across lines
     let comment_span = spans
         .iter()
-        .find(|s| s.role == SyntaxRole::Comment && rust_code[s.range.clone()].contains("Multi-line Rust block comment"))
+        .find(|s| {
+            s.role == SyntaxRole::Comment
+                && rust_code[s.range.clone()].contains("Multi-line Rust block comment")
+        })
         .expect("Must have multi-line comment span");
     assert!(rust_code[comment_span.range.clone()].contains("continuing across lines"));
 
@@ -189,14 +210,22 @@ fn test_phase_i_threshold_downgrades_to_plain() {
     // 2. > 2000 physical lines
     let long_code = "\n".repeat(2005);
     let spans_long = parse_code_spans(&long_code, Some("rust"));
-    assert_eq!(spans_long.len(), 1, "Block with > 2000 lines must downgrade to Plain");
+    assert_eq!(
+        spans_long.len(),
+        1,
+        "Block with > 2000 lines must downgrade to Plain"
+    );
     assert_eq!(spans_long[0].role, SyntaxRole::Plain);
     assert_eq!(spans_long[0].range, 0..long_code.len());
 
     // 3. Any line > 1000 unicode scalars
     let wide_line = format!("let s = \"{}\";\n", "a".repeat(1005));
     let spans_wide = parse_code_spans(&wide_line, Some("rust"));
-    assert_eq!(spans_wide.len(), 1, "Block with line > 1000 unicode scalars must downgrade to Plain");
+    assert_eq!(
+        spans_wide.len(),
+        1,
+        "Block with line > 1000 unicode scalars must downgrade to Plain"
+    );
     assert_eq!(spans_wide[0].role, SyntaxRole::Plain);
     assert_eq!(spans_wide[0].range, 0..wide_line.len());
 }
@@ -205,7 +234,8 @@ fn test_phase_i_threshold_downgrades_to_plain() {
 #[test]
 fn test_phase_i_utf8_contiguous_non_overlapping_coverage() {
     let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-    let complex_code = "fn main() {\r\n\tlet cjk = \"你好，世界 🦀\";\r\n\tlet tab_indent = \t123;\r\n}\r\n";
+    let complex_code =
+        "fn main() {\r\n\tlet cjk = \"你好，世界 🦀\";\r\n\tlet tab_indent = \t123;\r\n}\r\n";
     let spans = parse_code_spans(complex_code, Some("rust"));
 
     let mut current_offset = 0;
@@ -232,7 +262,10 @@ fn test_phase_i_utf8_contiguous_non_overlapping_coverage() {
         "Spans must completely cover the full byte range of the code payload"
     );
 
-    let reconstructed: String = spans.iter().map(|s| &complex_code[s.range.clone()]).collect();
+    let reconstructed: String = spans
+        .iter()
+        .map(|s| &complex_code[s.range.clone()])
+        .collect();
     assert_eq!(reconstructed, complex_code);
 }
 
@@ -245,7 +278,8 @@ fn test_phase_i_bounded_lru_cache_and_theme_independence() {
 
     // 1. First call parses and inserts into cache
     let key = SyntaxCache::key(code, Some("python"));
-    let spans1: Arc<[zmark_core::syntax::SyntaxSpan]> = parse_code_spans(code, Some("python")).into();
+    let spans1: Arc<[zmark_core::syntax::SyntaxSpan]> =
+        parse_code_spans(code, Some("python")).into();
     let retained = std::collections::HashSet::new();
     let inserted = cache.insert(key.clone(), spans1.clone(), &retained);
     assert!(inserted, "Cache must admit entry within budget");
@@ -306,7 +340,8 @@ fn test_phase_i_preview_and_editor_syntax_consistency() {
             let overlap_end = s.range.end.min(line2_mapping.payload_range.end);
             if overlap_start < overlap_end {
                 Some(zmark_core::syntax::SyntaxSpan {
-                    range: (overlap_start - line2_mapping.payload_range.start)..(overlap_end - line2_mapping.payload_range.start),
+                    range: (overlap_start - line2_mapping.payload_range.start)
+                        ..(overlap_end - line2_mapping.payload_range.start),
                     role: s.role,
                 })
             } else {
@@ -314,17 +349,25 @@ fn test_phase_i_preview_and_editor_syntax_consistency() {
             }
         })
         .collect();
-    let line2_tokens = zmark_app::views::editor::spans_to_code_tokens(markdown_doc[2], &line2_spans);
+    let line2_tokens =
+        zmark_app::views::editor::spans_to_code_tokens(markdown_doc[2], &line2_spans);
     assert!(
-        line2_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "project"),
+        line2_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "project"),
         "Editor must recognize 'project' tag as Keyword"
     );
     assert!(
-        line2_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Attribute && t.text == "xmlns"),
+        line2_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Attribute && t.text == "xmlns"),
         "Editor must recognize 'xmlns' as Attribute"
     );
     assert!(
-        line2_tokens.iter().any(|t| t.kind == MarkdownTokenKind::StringLiteral && t.text.contains("maven.apache.org")),
+        line2_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::StringLiteral
+                && t.text.contains("maven.apache.org")),
         "Editor must recognize attribute value as StringLiteral"
     );
 
@@ -337,7 +380,8 @@ fn test_phase_i_preview_and_editor_syntax_consistency() {
             let overlap_end = s.range.end.min(line3_mapping.payload_range.end);
             if overlap_start < overlap_end {
                 Some(zmark_core::syntax::SyntaxSpan {
-                    range: (overlap_start - line3_mapping.payload_range.start)..(overlap_end - line3_mapping.payload_range.start),
+                    range: (overlap_start - line3_mapping.payload_range.start)
+                        ..(overlap_end - line3_mapping.payload_range.start),
                     role: s.role,
                 })
             } else {
@@ -345,19 +389,26 @@ fn test_phase_i_preview_and_editor_syntax_consistency() {
             }
         })
         .collect();
-    let line3_tokens = zmark_app::views::editor::spans_to_code_tokens(markdown_doc[3], &line3_spans);
+    let line3_tokens =
+        zmark_app::views::editor::spans_to_code_tokens(markdown_doc[3], &line3_spans);
     assert!(
-        line3_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "groupId"),
+        line3_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "groupId"),
         "Editor must recognize 'groupId' tag as Keyword"
     );
 
     // 2. Preview semantic spans
     assert!(
-        preview_spans.iter().any(|s| s.role == SyntaxRole::Keyword && &xml_payload[s.range.clone()] == "project"),
+        preview_spans
+            .iter()
+            .any(|s| s.role == SyntaxRole::Keyword && &xml_payload[s.range.clone()] == "project"),
         "Preview must recognize 'project' tag as Keyword"
     );
     assert!(
-        preview_spans.iter().any(|s| s.role == SyntaxRole::Attribute && &xml_payload[s.range.clone()] == "xmlns"),
+        preview_spans
+            .iter()
+            .any(|s| s.role == SyntaxRole::Attribute && &xml_payload[s.range.clone()] == "xmlns"),
         "Preview must recognize 'xmlns' as Attribute"
     );
 
@@ -377,14 +428,21 @@ fn test_phase_i_preview_and_editor_syntax_consistency() {
         .collect();
 
     // Select middle range 5..25
-    let selected = apply_selection_to_highlights(xml_payload, &syntax_highlights, 5..25, theme.selection_bg());
+    let selected =
+        apply_selection_to_highlights(xml_payload, &syntax_highlights, 5..25, theme.selection_bg());
     assert!(!selected.is_empty());
 
     // Highlight spans inside the selection must have both background_color AND color preserved
     for (range, style) in &selected {
         if range.start >= 5 && range.end <= 25 {
-            assert!(style.background_color.is_some(), "Selection background must be set");
-            assert!(style.color.is_some(), "Syntax foreground color must NOT be wiped by selection");
+            assert!(
+                style.background_color.is_some(),
+                "Selection background must be set"
+            );
+            assert!(
+                style.color.is_some(),
+                "Syntax foreground color must NOT be wiped by selection"
+            );
         }
     }
 }
@@ -417,8 +475,12 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
         let _ = window.draw(cx);
     });
 
-    let highlights = obs::last_code_highlights().expect("Must record rendered preview code block highlights");
-    assert!(!highlights.is_empty(), "Preview code block must render syntax highlights");
+    let highlights =
+        obs::last_code_highlights().expect("Must record rendered preview code block highlights");
+    assert!(
+        !highlights.is_empty(),
+        "Preview code block must render syntax highlights"
+    );
 
     let theme = ThemeColors::default_palette(false);
     let keyword_color = theme.syntax_keyword;
@@ -426,29 +488,44 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
     let string_color = theme.syntax_string;
 
     // Check tag 'project' has keyword color
-    let project_highlight = highlights.iter().find(|(r, h)| {
-        r.start == 1 && r.end == 8 && h.color == Some(keyword_color)
-    });
-    assert!(project_highlight.is_some(), "Tag 'project' must be rendered with syntax_keyword color");
+    let project_highlight = highlights
+        .iter()
+        .find(|(r, h)| r.start == 1 && r.end == 8 && h.color == Some(keyword_color));
+    assert!(
+        project_highlight.is_some(),
+        "Tag 'project' must be rendered with syntax_keyword color"
+    );
 
     // Check 'xmlns' has attribute color
-    let xmlns_highlight = highlights.iter().find(|(r, h)| {
-        r.start == 9 && r.end == 14 && h.color == Some(attribute_color)
-    });
-    assert!(xmlns_highlight.is_some(), "Attribute 'xmlns' must be rendered with syntax_attribute color");
+    let xmlns_highlight = highlights
+        .iter()
+        .find(|(r, h)| r.start == 9 && r.end == 14 && h.color == Some(attribute_color));
+    assert!(
+        xmlns_highlight.is_some(),
+        "Attribute 'xmlns' must be rendered with syntax_attribute color"
+    );
 
     // Check attribute string has string color
-    let string_highlight = highlights.iter().find(|(_r, h)| {
-        h.color == Some(string_color)
-    });
-    assert!(string_highlight.is_some(), "Attribute value string must be rendered with syntax_string color");
+    let string_highlight = highlights
+        .iter()
+        .find(|(_r, h)| h.color == Some(string_color));
+    assert!(
+        string_highlight.is_some(),
+        "Attribute value string must be rendered with syntax_string color"
+    );
 
     // Test selection overlay: simulate selection over xmlns attribute (char offset 9..14 in code block)
     cx.update(|_window, cx| {
         view.update(cx, |this, cx| {
             this.preview_selection = Some(zmark_app::views::preview::PreviewSelectionRange {
-                anchor: zmark_app::views::preview::PreviewCharPosition { block_ix: 1, char_offset: 9 },
-                head: zmark_app::views::preview::PreviewCharPosition { block_ix: 1, char_offset: 14 },
+                anchor: zmark_app::views::preview::PreviewCharPosition {
+                    block_ix: 1,
+                    char_offset: 9,
+                },
+                head: zmark_app::views::preview::PreviewCharPosition {
+                    block_ix: 1,
+                    char_offset: 14,
+                },
             });
             cx.notify();
         });
@@ -458,14 +535,23 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
         let _ = window.draw(cx);
     });
 
-    let selected_highlights = obs::last_code_highlights().expect("Must record highlights after selection");
-    let selected_xmlns = selected_highlights.iter().find(|(r, _)| r.start == 9 && r.end == 14);
-    let (_sel_range, sel_style) = selected_xmlns.expect("xmlns highlight must exist under selection");
+    let selected_highlights =
+        obs::last_code_highlights().expect("Must record highlights after selection");
+    let selected_xmlns = selected_highlights
+        .iter()
+        .find(|(r, _)| r.start == 9 && r.end == 14);
+    let (_sel_range, sel_style) =
+        selected_xmlns.expect("xmlns highlight must exist under selection");
     let actual_theme = view.read_with(cx, |workspace, _| workspace.state.theme.clone());
-    assert_eq!(sel_style.background_color, None,
-        "Option A selection renders behind text without splitting StyledText background_color");
-    assert_eq!(sel_style.color, Some(actual_theme.syntax_attribute),
-        "Selected code must preserve its syntax color");
+    assert_eq!(
+        sel_style.background_color, None,
+        "Option A selection renders behind text without splitting StyledText background_color"
+    );
+    assert_eq!(
+        sel_style.color,
+        Some(actual_theme.syntax_attribute),
+        "Selected code must preserve its syntax color"
+    );
     assert_eq!(
         obs::last_code_selection(),
         Some((Some(9..14), actual_theme.preview_selection_bg(true))),
@@ -478,7 +564,8 @@ async fn test_phase_i_real_preview_render_and_selection_overlay(cx: &mut TestApp
 async fn test_phase_i_real_editor_render_tokens(cx: &mut TestAppContext) {
     let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     obs::reset();
-    let rust_doc = "# Title\n```rust\nfn main() {\n    let val = 42;\n    let msg = \"hello\";\n}\n```\n";
+    let rust_doc =
+        "# Title\n```rust\nfn main() {\n    let val = 42;\n    let msg = \"hello\";\n}\n```\n";
     let (_view, cx) = cx.add_window_view(|_window, cx| {
         let mut doc = Document::new_scratch();
         doc.update_buffer(rust_doc.to_string());
@@ -503,25 +590,33 @@ async fn test_phase_i_real_editor_render_tokens(cx: &mut TestAppContext) {
     // Check physical line 2: "fn main() {"
     let line2_tokens = obs::editor_tokens(2).expect("Editor line 2 tokens must be logged");
     assert!(
-        line2_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn"),
+        line2_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn"),
         "Editor must render 'fn' with Keyword token kind"
     );
 
     // Check physical line 3: "    let val = 42;"
     let line3_tokens = obs::editor_tokens(3).expect("Editor line 3 tokens must be logged");
     assert!(
-        line3_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "let"),
+        line3_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "let"),
         "Editor must render 'let' with Keyword token kind"
     );
     assert!(
-        line3_tokens.iter().any(|t| t.kind == MarkdownTokenKind::Number && t.text == "42"),
+        line3_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Number && t.text == "42"),
         "Editor must render '42' with Number token kind"
     );
 
     // Check physical line 4: "    let msg = \"hello\";"
     let line4_tokens = obs::editor_tokens(4).expect("Editor line 4 tokens must be logged");
     assert!(
-        line4_tokens.iter().any(|t| t.kind == MarkdownTokenKind::StringLiteral && t.text.contains("hello")),
+        line4_tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::StringLiteral && t.text.contains("hello")),
         "Editor must render '\"hello\"' with StringLiteral token kind"
     );
 }
@@ -545,7 +640,10 @@ async fn test_phase_i_cold_start_nonblocking_and_async_refresh(cx: &mut TestAppC
         let _ = window.draw(cx);
     });
     let draw_duration = draw_start.elapsed();
-    assert!(draw_duration.as_millis() < 500, "Cold render must not block UI thread waiting for syntax parser");
+    assert!(
+        draw_duration.as_millis() < 500,
+        "Cold render must not block UI thread waiting for syntax parser"
+    );
 
     // Background executor finishes parsing
     cx.run_until_parked();
@@ -554,8 +652,12 @@ async fn test_phase_i_cold_start_nonblocking_and_async_refresh(cx: &mut TestAppC
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    let highlights = obs::last_code_highlights().expect("Must have highlights after background parse completes");
-    assert!(!highlights.is_empty(), "Post-async draw must contain highlights");
+    let highlights =
+        obs::last_code_highlights().expect("Must have highlights after background parse completes");
+    assert!(
+        !highlights.is_empty(),
+        "Post-async draw must contain highlights"
+    );
 }
 
 /// Test 11: Cursor movement and scroll reuse tokens without reconstructing or reparsing
@@ -597,8 +699,14 @@ async fn test_phase_i_scroll_and_cursor_reuse_without_reparsing(cx: &mut TestApp
         let ws = view.read(cx);
         (ws.source_code_blocks.clone(), ws.source_code_blocks_rev)
     });
-    assert_eq!(moved_rev, initial_rev, "Cursor movement must not bump revision");
-    assert!(Arc::ptr_eq(&initial_blocks, &moved_blocks), "Source code blocks must be 100% reused across cursor moves");
+    assert_eq!(
+        moved_rev, initial_rev,
+        "Cursor movement must not bump revision"
+    );
+    assert!(
+        Arc::ptr_eq(&initial_blocks, &moved_blocks),
+        "Source code blocks must be 100% reused across cursor moves"
+    );
 }
 
 /// Test 12a: Old doc completion is rejected by guard and does not pollute cache
@@ -617,7 +725,11 @@ async fn test_phase_i_stale_doc_rejection_does_not_pollute_cache(cx: &mut TestAp
 
     let (current_doc, current_rev, current_req_id) = cx.update(|_window, cx| {
         let ws = view.read(cx);
-        (ws.state.active_key().cloned(), ws.state.editor.revision, ws.syntax_request_counter)
+        (
+            ws.state.active_key().cloned(),
+            ws.state.editor.revision,
+            ws.syntax_request_counter,
+        )
     });
 
     // Positive control: valid request with matching doc, rev, and req_id enters cache
@@ -649,7 +761,11 @@ async fn test_phase_i_stale_doc_rejection_does_not_pollute_cache(cx: &mut TestAp
     // Re-read current state
     let (_current_doc, current_rev, current_req_id) = cx.update(|_window, cx| {
         let ws = view.read(cx);
-        (ws.state.active_key().cloned(), ws.state.editor.revision, ws.syntax_request_counter)
+        (
+            ws.state.active_key().cloned(),
+            ws.state.editor.revision,
+            ws.syntax_request_counter,
+        )
     });
 
     // Stale doc request: different doc_key, BUT revision and request_id match exactly (no + 1!)
@@ -706,15 +822,16 @@ async fn test_phase_i_stale_revision_rejection_does_not_pollute_cache(cx: &mut T
     });
     cx.run_until_parked();
 
-    let (current_doc_key, current_rev, _current_code_rev, current_req_id) = cx.update(|_window, cx| {
-        let ws = view.read(cx);
-        (
-            ws.state.active_key().cloned(),
-            ws.state.editor.revision,
-            ws.source_code_blocks_rev,
-            ws.syntax_request_counter,
-        )
-    });
+    let (current_doc_key, current_rev, _current_code_rev, current_req_id) =
+        cx.update(|_window, cx| {
+            let ws = view.read(cx);
+            (
+                ws.state.active_key().cloned(),
+                ws.state.editor.revision,
+                ws.source_code_blocks_rev,
+                ws.syntax_request_counter,
+            )
+        });
 
     // Positive control: valid request with matching doc, rev, and req_id enters cache
     let valid_code = "fn valid_rev_positive_control() {}";
@@ -743,15 +860,16 @@ async fn test_phase_i_stale_revision_rejection_does_not_pollute_cache(cx: &mut T
     assert!(valid_in_cache, "Positive control request must enter cache");
 
     // Re-read current state
-    let (current_doc_key, current_rev, current_code_rev, current_req_id) = cx.update(|_window, cx| {
-        let ws = view.read(cx);
-        (
-            ws.state.active_key().cloned(),
-            ws.state.editor.revision,
-            ws.source_code_blocks_rev,
-            ws.syntax_request_counter,
-        )
-    });
+    let (current_doc_key, current_rev, current_code_rev, current_req_id) =
+        cx.update(|_window, cx| {
+            let ws = view.read(cx);
+            (
+                ws.state.active_key().cloned(),
+                ws.state.editor.revision,
+                ws.source_code_blocks_rev,
+                ws.syntax_request_counter,
+            )
+        });
 
     // Stale revision request: revision is stale (e.g. current_rev.saturating_sub(1)), BUT doc_key and request_id match (no + 1!)
     let sentinel_rev = "fn should_be_rejected_rev() {}";
@@ -792,7 +910,9 @@ async fn test_phase_i_stale_revision_rejection_does_not_pollute_cache(cx: &mut T
 
 /// Test 12c: Cancelled request does not enter cache and does not become permanent Plain
 #[gpui::test]
-async fn test_phase_i_cancellation_does_not_enter_cache_and_not_permanent_plain(cx: &mut TestAppContext) {
+async fn test_phase_i_cancellation_does_not_enter_cache_and_not_permanent_plain(
+    cx: &mut TestAppContext,
+) {
     let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let doc_str = "```rust\nfn cancelled_test() { let x = 1; }\n```\n";
     let (view, cx) = cx.add_window_view(|_window, cx| {
@@ -820,7 +940,8 @@ async fn test_phase_i_cancellation_does_not_enter_cache_and_not_permanent_plain(
             };
             this.current_ordered_candidates = vec![key.clone()];
             this.run_syntax_batch(req, cx);
-            this.syntax_cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            this.syntax_cancel_flag
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         });
     });
     cx.run_until_parked();
@@ -834,7 +955,10 @@ async fn test_phase_i_cancellation_does_not_enter_cache_and_not_permanent_plain(
         (in_cache, block_state)
     });
     assert!(!in_cache, "Cancelled request must NOT enter cache");
-    assert_ne!(state_is_plain, Some(zmark_app::views::workspace::SyntaxBlockState::HardLimit));
+    assert_ne!(
+        state_is_plain,
+        Some(zmark_app::views::workspace::SyntaxBlockState::HardLimit)
+    );
 
     // Now re-request the same block normally: it must be parsed and admitted with syntax highlighting
     cx.update(|_window, cx| {
@@ -885,7 +1009,11 @@ async fn test_phase_i_latest_pending_request_is_executed_and_admitted(cx: &mut T
     let (current_doc, current_rev, current_req_id) = cx.update(|_window, cx| {
         view.update(cx, |this, _cx| {
             this.syntax_request_counter = 10;
-            (this.state.active_key().cloned(), this.state.editor.revision, this.syntax_request_counter)
+            (
+                this.state.active_key().cloned(),
+                this.state.editor.revision,
+                this.syntax_request_counter,
+            )
         })
     });
 
@@ -913,12 +1041,19 @@ async fn test_phase_i_latest_pending_request_is_executed_and_admitted(cx: &mut T
         let mut cache = ws.syntax_cache.lock().unwrap();
         cache.get(&valid_key).is_some()
     });
-    assert!(valid_in_cache, "Positive control request with matching req_id must enter cache");
+    assert!(
+        valid_in_cache,
+        "Positive control request with matching req_id must enter cache"
+    );
 
     // 2. Stale request_id check: request_id is stale (current_req_id - 1), but doc_key and revision match
     let (current_doc, current_rev, current_req_id) = cx.update(|_window, cx| {
         let ws = view.read(cx);
-        (ws.state.active_key().cloned(), ws.state.editor.revision, ws.syntax_request_counter)
+        (
+            ws.state.active_key().cloned(),
+            ws.state.editor.revision,
+            ws.syntax_request_counter,
+        )
     });
     let stale_code = "fn should_be_rejected_stale_req_id() {}";
     let stale_key = CodeKey::from_raw(Some("rust"), Arc::from(stale_code));
@@ -993,7 +1128,8 @@ async fn test_phase_i_latest_pending_request_is_executed_and_admitted(cx: &mut T
         let mut cache = ws.syntax_cache.lock().unwrap();
         cache.get(&key_second)
     });
-    let spans2 = cached_second.expect("Latest pending request must be executed and admitted into cache");
+    let spans2 =
+        cached_second.expect("Latest pending request must be executed and admitted into cache");
     assert!(
         spans2.iter().any(|s| s.role == SyntaxRole::Keyword),
         "Latest pending request spans must be highlighted: {:?}",
@@ -1058,11 +1194,15 @@ async fn test_phase_i_33_blocks_cache_thrashing_infinite_render_loop(cx: &mut Te
             let ws = view.read(cx);
             // Check editor tokens
             let tokens = obs::editor_tokens(1).unwrap_or_default();
-            let editor_kw = tokens.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn");
+            let editor_kw = tokens
+                .iter()
+                .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn");
 
             // Check preview highlights
             let highlights = obs::last_code_highlights().unwrap_or_default();
-            let preview_kw = highlights.iter().any(|(_, h)| h.color == Some(ws.state.theme.syntax_keyword));
+            let preview_kw = highlights
+                .iter()
+                .any(|(_, h)| h.color == Some(ws.state.theme.syntax_keyword));
 
             (editor_kw, preview_kw)
         });
@@ -1119,7 +1259,9 @@ async fn test_phase_i_small_blocks_eviction_and_scroll_recovery(cx: &mut TestApp
         let mut cache = ws.syntax_cache.lock().unwrap();
         let spans = cache.get(&key0).unwrap_or_else(|| Arc::from([]));
         let entry_heap = zmark_core::syntax::SyntaxCache::entry_heap_bytes(&key0, &spans);
-        let overhead = zmark_core::syntax::heap_usable_size(8 * std::mem::size_of::<zmark_core::syntax::CacheEntry>());
+        let overhead = zmark_core::syntax::heap_usable_size(
+            8 * std::mem::size_of::<zmark_core::syntax::CacheEntry>(),
+        );
         cache.max_bytes = overhead + 6 * entry_heap;
         spans
     });
@@ -1148,7 +1290,10 @@ async fn test_phase_i_small_blocks_eviction_and_scroll_recovery(cx: &mut TestApp
         let mut cache = ws.syntax_cache.lock().unwrap();
         cache.get(&key0).is_some()
     });
-    assert!(!contains_key0, "Block 0 must be evicted when capacity/budget is exceeded");
+    assert!(
+        !contains_key0,
+        "Block 0 must be evicted when capacity/budget is exceeded"
+    );
 
     // Scroll back / re-request block 0: verify it recovers!
     cx.update(|_window, cx| {
@@ -1173,7 +1318,10 @@ async fn test_phase_i_small_blocks_eviction_and_scroll_recovery(cx: &mut TestApp
         let mut cache = ws.syntax_cache.lock().unwrap();
         cache.get(&key0).is_some()
     });
-    assert!(recovered_key0, "Block 0 must recover when scrolled back / re-requested");
+    assert!(
+        recovered_key0,
+        "Block 0 must recover when scrolled back / re-requested"
+    );
 }
 
 struct TestClockGuard;
@@ -1301,22 +1449,33 @@ async fn test_phase_i_real_ui_failure_reason_presentation(cx: &mut TestAppContex
     cx.update(|_window, cx| {
         view.update(cx, |this, _cx| {
             // HardLimit
-            this.syntax_block_states.insert(key_hard.clone(), SyntaxBlockState::HardLimit);
+            this.syntax_block_states
+                .insert(key_hard.clone(), SyntaxBlockState::HardLimit);
             // MappingInvalid on Block 1 (fence open line 4)
-            this.syntax_invalid_positions.insert((key_shared.clone(), 4));
+            this.syntax_invalid_positions
+                .insert((key_shared.clone(), 4));
             // BudgetExceeded on Block 2
-            this.syntax_block_states.insert(key_budget.clone(), SyntaxBlockState::BudgetExceeded);
+            this.syntax_block_states
+                .insert(key_budget.clone(), SyntaxBlockState::BudgetExceeded);
             // InitFailed for Python
-            this.syntax_warm_states.insert("Python", WarmState::InitFailed);
-            this.syntax_block_states.insert(key_init.clone(), SyntaxBlockState::InitFailed);
+            this.syntax_warm_states
+                .insert("Python", WarmState::InitFailed);
+            this.syntax_block_states
+                .insert(key_init.clone(), SyntaxBlockState::InitFailed);
             // ResourceConstrained on Block 4
-            this.syntax_block_states.insert(key_rc.clone(), SyntaxBlockState::ResourceConstrained);
+            this.syntax_block_states
+                .insert(key_rc.clone(), SyntaxBlockState::ResourceConstrained);
 
             // Valid block 5 (key_shared): ensure it has Ready state and valid spans in cache!
-            let spans: Arc<[zmark_core::syntax::SyntaxSpan]> = zmark_core::syntax::parse_code_spans(shared_code, Some("rust")).into();
+            let spans: Arc<[zmark_core::syntax::SyntaxSpan]> =
+                zmark_core::syntax::parse_code_spans(shared_code, Some("rust")).into();
             let retained = std::collections::HashSet::new();
-            this.syntax_cache.lock().unwrap().insert(key_shared.clone(), spans, &retained);
-            this.syntax_block_states.insert(key_shared.clone(), SyntaxBlockState::Ready);
+            this.syntax_cache
+                .lock()
+                .unwrap()
+                .insert(key_shared.clone(), spans, &retained);
+            this.syntax_block_states
+                .insert(key_shared.clone(), SyntaxBlockState::Ready);
         });
     });
 
@@ -1334,27 +1493,55 @@ async fn test_phase_i_real_ui_failure_reason_presentation(cx: &mut TestAppContex
     assert!(!failures.is_empty(), "Visible failures must be non-empty");
 
     let reasons: Vec<&str> = failures.iter().map(|f| f.reason).collect();
-    assert!(reasons.contains(&strings.syntax_hard_limit), "Must contain HardLimit failure");
-    assert!(reasons.contains(&strings.syntax_mapping_invalid), "Must contain MappingInvalid failure");
-    assert!(reasons.contains(&strings.syntax_budget_exceeded), "Must contain BudgetExceeded failure");
-    assert!(reasons.contains(&strings.syntax_init_failed), "Must contain InitFailed failure");
-    assert!(reasons.contains(&strings.syntax_resource_constrained), "Must contain ResourceConstrained failure");
+    assert!(
+        reasons.contains(&strings.syntax_hard_limit),
+        "Must contain HardLimit failure"
+    );
+    assert!(
+        reasons.contains(&strings.syntax_mapping_invalid),
+        "Must contain MappingInvalid failure"
+    );
+    assert!(
+        reasons.contains(&strings.syntax_budget_exceeded),
+        "Must contain BudgetExceeded failure"
+    );
+    assert!(
+        reasons.contains(&strings.syntax_init_failed),
+        "Must contain InitFailed failure"
+    );
+    assert!(
+        reasons.contains(&strings.syntax_resource_constrained),
+        "Must contain ResourceConstrained failure"
+    );
 
     // Verify source line numbers are 1-based line indices
     for f in &failures {
-        assert!(f.source_line > 0, "Source line must be 1-based (got {})", f.source_line);
+        assert!(
+            f.source_line > 0,
+            "Source line must be 1-based (got {})",
+            f.source_line
+        );
     }
 
     assert_eq!(failures.len(), 5);
-    assert!(!failures.iter().any(|f| f.source_line == 21), "Legal shared occurrence must not fail");
-    assert!(cx.debug_bounds("editor_syntax_failure_badge").is_some(), "Production badge must be laid out");
+    assert!(
+        !failures.iter().any(|f| f.source_line == 21),
+        "Legal shared occurrence must not fail"
+    );
+    assert!(
+        cx.debug_bounds("editor_syntax_failure_badge").is_some(),
+        "Production badge must be laid out"
+    );
     // A click on the badge goes to its named source line, even when the badge is at the bottom.
     let bounds = cx.debug_bounds("editor_syntax_failure_badge").unwrap();
     let point = bounds.center();
     cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(cx.update(|_, cx| view.read(cx).state.editor.cursor().0), failures[0].source_line - 1);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).state.editor.cursor().0),
+        failures[0].source_line - 1
+    );
 
     // Verify valid code block with the SAME CodeKey elsewhere is still highlighted
     let (shared_cached, shared_state) = cx.update(|_window, cx| {
@@ -1364,10 +1551,20 @@ async fn test_phase_i_real_ui_failure_reason_presentation(cx: &mut TestAppContex
         let state = ws.syntax_block_states.get(&key_shared).copied();
         (spans, state)
     });
-    assert!(shared_cached.is_some(), "Shared valid CodeKey must remain in cache");
-    assert_eq!(shared_state, Some(SyntaxBlockState::Ready), "Shared valid CodeKey state must be Ready");
+    assert!(
+        shared_cached.is_some(),
+        "Shared valid CodeKey must remain in cache"
+    );
+    assert_eq!(
+        shared_state,
+        Some(SyntaxBlockState::Ready),
+        "Shared valid CodeKey state must be Ready"
+    );
     let cached_spans = shared_cached.unwrap();
-    assert!(cached_spans.iter().any(|s| s.role == SyntaxRole::Keyword), "Shared block must still be highlighted");
+    assert!(
+        cached_spans.iter().any(|s| s.role == SyntaxRole::Keyword),
+        "Shared block must still be highlighted"
+    );
 }
 
 /// Test 16: Warm gating, force failure via TEST_FORCE_WARM_FAILURE, and failure recovery via reset_syntax_attempts_and_refresh
@@ -1434,8 +1631,15 @@ async fn test_phase_i_warm_gating_and_failure_recovery(cx: &mut TestAppContext) 
         let has = c.get(&key).is_some();
         (s, has)
     });
-    assert_eq!(state_ready, Some(SyntaxBlockState::Ready), "When warm finishes, block state must be Ready");
-    assert!(in_cache_ready, "When warm finishes, block must be admitted into cache");
+    assert_eq!(
+        state_ready,
+        Some(SyntaxBlockState::Ready),
+        "When warm finishes, block state must be Ready"
+    );
+    assert!(
+        in_cache_ready,
+        "When warm finishes, block must be admitted into cache"
+    );
 
     // 3. When TEST_FORCE_WARM_FAILURE is set, language becomes InitFailed without consuming user attempts
     TEST_FORCE_WARM_FAILURE.store(true, Ordering::Relaxed);
@@ -1457,9 +1661,20 @@ async fn test_phase_i_warm_gating_and_failure_recovery(cx: &mut TestAppContext) 
         let count = ws.syntax_attempts.get(&key).copied().unwrap_or((0, 0)).1;
         (warm, state, count)
     });
-    assert_eq!(warm_failed, Some(WarmState::InitFailed), "Forced failure must transition warm state to InitFailed");
-    assert_eq!(block_failed, Some(SyntaxBlockState::InitFailed), "Block state must become InitFailed");
-    assert_eq!(attempts_count, 0, "Warm failure must not consume user attempts counter");
+    assert_eq!(
+        warm_failed,
+        Some(WarmState::InitFailed),
+        "Forced failure must transition warm state to InitFailed"
+    );
+    assert_eq!(
+        block_failed,
+        Some(SyntaxBlockState::InitFailed),
+        "Block state must become InitFailed"
+    );
+    assert_eq!(
+        attempts_count, 0,
+        "Warm failure must not consume user attempts counter"
+    );
 
     // 4. Verify that save, scroll, or draw does NOT recover warm failure
     // 4a. Save
@@ -1469,27 +1684,46 @@ async fn test_phase_i_warm_gating_and_failure_recovery(cx: &mut TestAppContext) 
         });
     });
     cx.run_until_parked();
-    let warm_after_save = cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
-    assert_eq!(warm_after_save, Some(WarmState::InitFailed), "Save must NOT recover warm failure");
+    let warm_after_save =
+        cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
+    assert_eq!(
+        warm_after_save,
+        Some(WarmState::InitFailed),
+        "Save must NOT recover warm failure"
+    );
 
     // 4b. Scroll
     cx.update(|_window, cx| {
         view.update(cx, |this, cx| {
-            this.editor_scroll_handle.0.borrow_mut().base_handle.set_offset(gpui::point(px(0.), px(50.)));
+            this.editor_scroll_handle
+                .0
+                .borrow_mut()
+                .base_handle
+                .set_offset(gpui::point(px(0.), px(50.)));
             this.process_visible_syntax_defer(cx);
         });
     });
     cx.run_until_parked();
-    let warm_after_scroll = cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
-    assert_eq!(warm_after_scroll, Some(WarmState::InitFailed), "Scroll must NOT recover warm failure");
+    let warm_after_scroll =
+        cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
+    assert_eq!(
+        warm_after_scroll,
+        Some(WarmState::InitFailed),
+        "Scroll must NOT recover warm failure"
+    );
 
     // 4c. Draw
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
     cx.run_until_parked();
-    let warm_after_draw = cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
-    assert_eq!(warm_after_draw, Some(WarmState::InitFailed), "Draw must NOT recover warm failure");
+    let warm_after_draw =
+        cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
+    assert_eq!(
+        warm_after_draw,
+        Some(WarmState::InitFailed),
+        "Draw must NOT recover warm failure"
+    );
 
     // 5. Calling reset_syntax_attempts_and_refresh recovers failed languages back to Waiting and restarts warm task, recovering to Ready
     TEST_FORCE_WARM_FAILURE.store(false, Ordering::Relaxed);
@@ -1499,7 +1733,8 @@ async fn test_phase_i_warm_gating_and_failure_recovery(cx: &mut TestAppContext) 
         });
     });
 
-    let warm_recovering = cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
+    let warm_recovering =
+        cx.update(|_window, cx| view.read(cx).syntax_warm_states.get("Rust").copied());
     assert_eq!(
         warm_recovering,
         Some(WarmState::Waiting),
@@ -1516,9 +1751,20 @@ async fn test_phase_i_warm_gating_and_failure_recovery(cx: &mut TestAppContext) 
         let has = c.get(&key).is_some();
         (warm, state, has)
     });
-    assert_eq!(warm_recovered, Some(WarmState::Ready), "Warm task must recover language to Ready");
-    assert_eq!(block_recovered, Some(SyntaxBlockState::Ready), "Block state must recover to Ready");
-    assert!(in_cache_recovered, "Cache must contain parsed block after recovery");
+    assert_eq!(
+        warm_recovered,
+        Some(WarmState::Ready),
+        "Warm task must recover language to Ready"
+    );
+    assert_eq!(
+        block_recovered,
+        Some(SyntaxBlockState::Ready),
+        "Block state must recover to Ready"
+    );
+    assert!(
+        in_cache_recovered,
+        "Cache must contain parsed block after recovery"
+    );
 }
 
 /// The scheduler, not the test, chooses candidates and admits results.
@@ -1533,57 +1779,104 @@ async fn test_phase_i_reading_order_admission_split_mode(cx: &mut TestAppContext
         WorkspaceView::new(state, cx)
     });
     cx.run_until_parked();
-    cx.update(|w, cx| { let _ = w.draw(cx); });
+    cx.update(|w, cx| {
+        let _ = w.draw(cx);
+    });
     cx.run_until_parked();
-    let keys = cx.update(|_, cx| view.read(cx).source_code_blocks.iter().map(|b| b.key.clone()).collect::<Vec<_>>());
+    let keys = cx.update(|_, cx| {
+        view.read(cx)
+            .source_code_blocks
+            .iter()
+            .map(|b| b.key.clone())
+            .collect::<Vec<_>>()
+    });
     assert_eq!(keys.len(), 2);
     // The preview has only the second occurrence visible. Source has both,
     // with the first closer to its measured viewport center.
-    cx.update(|_, cx| view.update(cx, |ws, cx| {
-        ws.syntax_cache.lock().unwrap().clear();
-        ws.syntax_attempts.clear();
-        ws.last_visible_syntax_keys.clear();
-        ws.current_ordered_candidates.clear();
-        ws.syntax_active_task = None;
-        ws.syntax_pending_request = None;
-        ws.editor_content_bounds = Some(gpui::Bounds::new(gpui::point(px(0.), px(0.)), gpui::size(px(300.), px(70.))));
-        let mut regions = ws.rendered_regions.lock().unwrap();
-        regions.retain(|r| r.fence_open_line == Some(4));
-        let r = regions.first_mut().expect("Second preview occurrence rendered");
-        r.bounds = gpui::Bounds::new(gpui::point(px(400.), px(0.)), gpui::size(px(300.), px(70.)));
-        drop(regions);
-        ws.preview_content_bounds = Some(gpui::Bounds::new(gpui::point(px(400.), px(0.)), gpui::size(px(300.), px(70.))));
-        ws.current_reading_pane = Some(PaneKind::Source);
-        ws.process_visible_syntax_defer(cx);
-        assert_eq!(ws.current_ordered_candidates, keys);
-        // Switch focus while the first request is in flight, without starting
-        // another request: completion must use this current order.
-        let request_id = ws.syntax_request_counter;
-        for key in &keys { ws.syntax_attempts.insert(key.clone(), (1, 2)); }
-        ws.current_reading_pane = Some(PaneKind::Preview);
-        ws.process_visible_syntax_defer(cx);
-        assert_eq!(ws.syntax_request_counter, request_id, "Order-only change must exercise original in-flight callback");
-        assert_eq!(ws.current_ordered_candidates, vec![keys[1].clone(), keys[0].clone()]);
-        let spans: Arc<[_]> = parse_code_spans(&keys[0].payload, Some("rust")).into();
-        let bytes = SyntaxCache::entry_heap_bytes(&keys[0], &spans);
-        let overhead = zmark_core::syntax::heap_usable_size(2 * std::mem::size_of::<zmark_core::syntax::CacheEntry>());
-        ws.syntax_cache.lock().unwrap().max_bytes = overhead + bytes + 32;
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            ws.syntax_cache.lock().unwrap().clear();
+            ws.syntax_attempts.clear();
+            ws.last_visible_syntax_keys.clear();
+            ws.current_ordered_candidates.clear();
+            ws.syntax_active_task = None;
+            ws.syntax_pending_request = None;
+            ws.editor_content_bounds = Some(gpui::Bounds::new(
+                gpui::point(px(0.), px(0.)),
+                gpui::size(px(300.), px(70.)),
+            ));
+            let mut regions = ws.rendered_regions.lock().unwrap();
+            regions.retain(|r| r.fence_open_line == Some(4));
+            let r = regions
+                .first_mut()
+                .expect("Second preview occurrence rendered");
+            r.bounds =
+                gpui::Bounds::new(gpui::point(px(400.), px(0.)), gpui::size(px(300.), px(70.)));
+            drop(regions);
+            ws.preview_content_bounds = Some(gpui::Bounds::new(
+                gpui::point(px(400.), px(0.)),
+                gpui::size(px(300.), px(70.)),
+            ));
+            ws.current_reading_pane = Some(PaneKind::Source);
+            ws.process_visible_syntax_defer(cx);
+            assert_eq!(ws.current_ordered_candidates, keys);
+            // Switch focus while the first request is in flight, without starting
+            // another request: completion must use this current order.
+            let request_id = ws.syntax_request_counter;
+            for key in &keys {
+                ws.syntax_attempts.insert(key.clone(), (1, 2));
+            }
+            ws.current_reading_pane = Some(PaneKind::Preview);
+            ws.process_visible_syntax_defer(cx);
+            assert_eq!(
+                ws.syntax_request_counter, request_id,
+                "Order-only change must exercise original in-flight callback"
+            );
+            assert_eq!(
+                ws.current_ordered_candidates,
+                vec![keys[1].clone(), keys[0].clone()]
+            );
+            let spans: Arc<[_]> = parse_code_spans(&keys[0].payload, Some("rust")).into();
+            let bytes = SyntaxCache::entry_heap_bytes(&keys[0], &spans);
+            let overhead = zmark_core::syntax::heap_usable_size(
+                2 * std::mem::size_of::<zmark_core::syntax::CacheEntry>(),
+            );
+            ws.syntax_cache.lock().unwrap().max_bytes = overhead + bytes + 32;
+        })
+    });
     cx.run_until_parked();
     cx.update(|_, cx| {
         let ws = view.read(cx);
         let mut cache = ws.syntax_cache.lock().unwrap();
-        assert!(cache.get(&keys[1]).is_some(), "Current reading pane wins late completion");
-        assert!(cache.get(&keys[0]).is_none(), "Old first candidate cannot evict current first candidate");
-        assert_eq!(ws.syntax_block_states.get(&keys[0]), Some(&SyntaxBlockState::ResourceConstrained));
+        assert!(
+            cache.get(&keys[1]).is_some(),
+            "Current reading pane wins late completion"
+        );
+        assert!(
+            cache.get(&keys[0]).is_none(),
+            "Old first candidate cannot evict current first candidate"
+        );
+        assert_eq!(
+            ws.syntax_block_states.get(&keys[0]),
+            Some(&SyntaxBlockState::ResourceConstrained)
+        );
     });
-    cx.update(|_, cx| view.update(cx, |ws, cx| {
-        let row = zmark_app::views::editor::calculate_line_row_height(ws.state.preferences.font_size, ws.state.preferences.line_height);
-        ws.editor_content_bounds.as_mut().unwrap().size.height = px(row * 10.);
-        ws.current_reading_pane = Some(PaneKind::Source);
-        ws.process_visible_syntax_defer(cx);
-        assert_eq!(ws.current_ordered_candidates, vec![keys[1].clone(), keys[0].clone()], "Source center distance precedes document order");
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            let row = zmark_app::views::editor::calculate_line_row_height(
+                ws.state.preferences.font_size,
+                ws.state.preferences.line_height,
+            );
+            ws.editor_content_bounds.as_mut().unwrap().size.height = px(row * 10.);
+            ws.current_reading_pane = Some(PaneKind::Source);
+            ws.process_visible_syntax_defer(cx);
+            assert_eq!(
+                ws.current_ordered_candidates,
+                vec![keys[1].clone(), keys[0].clone()],
+                "Source center distance precedes document order"
+            );
+        })
+    });
 }
 
 #[gpui::test]
@@ -1591,14 +1884,18 @@ async fn test_phase_i_preview_mapping_invalid_occurrence(cx: &mut TestAppContext
     let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
     let (view, cx) = cx.add_window_view(|_, cx| {
         let mut doc = Document::new_scratch();
-        doc.update_buffer("```rust\n  fn a() {}\n```\n\n- y\n\n  ```rust\n\tfn a() {}\n  ```\n".into());
+        doc.update_buffer(
+            "```rust\n  fn a() {}\n```\n\n- y\n\n  ```rust\n\tfn a() {}\n  ```\n".into(),
+        );
         let mut state = AppState::new_isolated(doc);
         state.set_view_mode(ViewMode::Split);
         WorkspaceView::new(state, cx)
     });
     for _ in 0..4 {
         cx.run_until_parked();
-        cx.update(|w, cx| { let _ = w.draw(cx); });
+        cx.update(|w, cx| {
+            let _ = w.draw(cx);
+        });
     }
     cx.update(|_, cx| {
         let ws = view.read(cx);
@@ -1607,32 +1904,70 @@ async fn test_phase_i_preview_mapping_invalid_occurrence(cx: &mut TestAppContext
         assert_eq!(blocks[0].key, blocks[1].key);
         assert!(blocks[0].is_valid);
         assert!(!blocks[1].is_valid);
-        assert!(ws.syntax_cache.lock().unwrap().get(&blocks[0].key).is_some());
+        assert!(ws
+            .syntax_cache
+            .lock()
+            .unwrap()
+            .get(&blocks[0].key)
+            .is_some());
         let failures = ws.collect_visible_preview_failures();
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].source_line, 7);
         assert_eq!(failures[0].reason, ws.state.strings.syntax_mapping_invalid);
         assert_eq!(ws.collect_visible_editor_failures().len(), 1);
         let highlights = obs::last_code_highlights().expect("Invalid occurrence rendered");
-        assert!(highlights.iter().all(|(_, style)| style.color == Some(ws.state.theme.syntax_code)), "Invalid occurrence must render Plain despite shared cached spans");
+        assert!(
+            highlights
+                .iter()
+                .all(|(_, style)| style.color == Some(ws.state.theme.syntax_code)),
+            "Invalid occurrence must render Plain despite shared cached spans"
+        );
     });
-    assert!(cx.debug_bounds("preview_syntax_failure_badge").is_some(), "Preview badge must actually render");
+    assert!(
+        cx.debug_bounds("preview_syntax_failure_badge").is_some(),
+        "Preview badge must actually render"
+    );
     let badge = cx.debug_bounds("preview_syntax_failure_badge").unwrap();
-    cx.simulate_mouse_down(badge.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_down(
+        badge.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
     cx.run_until_parked();
-    let anchor = cx.update(|_, cx| view.read(cx).preview_selection.expect("Badge starts selection").anchor);
-    assert_eq!(anchor.block_ix, 1, "Badge must hit nearest block instead of first document block");
+    let anchor = cx.update(|_, cx| {
+        view.read(cx)
+            .preview_selection
+            .expect("Badge starts selection")
+            .anchor
+    });
+    assert_eq!(
+        anchor.block_ix, 1,
+        "Badge must hit nearest block instead of first document block"
+    );
     let text_start = cx.update(|_, cx| {
         let ws = view.read(cx);
         let regions = ws.rendered_regions.lock().unwrap();
-        let region = regions.iter().find(|r| r.fence_open_line == Some(6)).unwrap();
-        gpui::point(region.bounds.origin.x + px(region.padding_left + 1.), region.bounds.origin.y + px(region.padding_top + 1.))
+        let region = regions
+            .iter()
+            .find(|r| r.fence_open_line == Some(6))
+            .unwrap();
+        gpui::point(
+            region.bounds.origin.x + px(region.padding_left + 1.),
+            region.bounds.origin.y + px(region.padding_top + 1.),
+        )
     });
     cx.simulate_mouse_move(text_start, gpui::MouseButton::Left, gpui::Modifiers::none());
     cx.run_until_parked();
     let dragged = cx.update(|_, cx| view.read(cx).preview_selection.unwrap());
-    assert_ne!(dragged.anchor, dragged.head, "Dragging across badge must extend selection");
-    cx.simulate_mouse_up(badge.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+    assert_ne!(
+        dragged.anchor, dragged.head,
+        "Dragging across badge must extend selection"
+    );
+    cx.simulate_mouse_up(
+        badge.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
     cx.run_until_parked();
     assert!(!cx.update(|_, cx| view.read(cx).is_preview_selecting));
 }
@@ -1645,18 +1980,32 @@ async fn test_phase_i_late_completion_after_viewport_empties(cx: &mut TestAppCon
     });
     cx.run_until_parked();
     let key = CodeKey::from_raw(Some("rust"), Arc::from("fn no_longer_visible() {}\n"));
-    cx.update(|_, cx| view.update(cx, |ws, cx| {
-        ws.current_ordered_candidates = vec![key.clone()];
-        ws.run_syntax_batch(SyntaxBatchRequest {
-            request_id: ws.syntax_request_counter,
-            doc_key: ws.state.active_key().cloned(),
-            revision: ws.state.editor.revision,
-            blocks: vec![key.clone()],
-            ordered_candidates: vec![key.clone()],
-            reading_pane: ws.current_reading_pane,
-        }, cx);
-        ws.current_ordered_candidates.clear();
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            ws.current_ordered_candidates = vec![key.clone()];
+            ws.run_syntax_batch(
+                SyntaxBatchRequest {
+                    request_id: ws.syntax_request_counter,
+                    doc_key: ws.state.active_key().cloned(),
+                    revision: ws.state.editor.revision,
+                    blocks: vec![key.clone()],
+                    ordered_candidates: vec![key.clone()],
+                    reading_pane: ws.current_reading_pane,
+                },
+                cx,
+            );
+            ws.current_ordered_candidates.clear();
+        })
+    });
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| view.read(cx).syntax_cache.lock().unwrap().get(&key).is_none()), "Exited viewport cannot be readmitted by a late callback");
+    assert!(
+        cx.update(|_, cx| view
+            .read(cx)
+            .syntax_cache
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_none()),
+        "Exited viewport cannot be readmitted by a late callback"
+    );
 }

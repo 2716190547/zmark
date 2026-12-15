@@ -1,12 +1,13 @@
+use gpui::FontWeight;
+use std::hash::{Hash, Hasher};
 use zmark_app::theme::ThemeColors;
 use zmark_app::views::preview::{
     apply_selection_to_highlights, char_range_to_byte_range, detect_edge_autoscroll,
-    serialize_preview_selection, PreviewCharPosition, PreviewSelection,
-    PreviewSelectionRange,
+    serialize_preview_selection, PreviewCharPosition, PreviewSelection, PreviewSelectionRange,
 };
-use zmark_core::ast::{parse_markdown, BlockElement, InlineGroup, InlineItem, ListItem, ParsedDocument};
-use gpui::FontWeight;
-use std::hash::{Hash, Hasher};
+use zmark_core::ast::{
+    parse_markdown, BlockElement, InlineGroup, InlineItem, ListItem, ParsedDocument,
+};
 
 // =========================================================================
 // 1. Plain text serialization tests (Headings, Paragraphs, Code, Lists, Tables, Quotes, Links, Images)
@@ -38,7 +39,10 @@ fn test_plain_text_fenced_code_preserves_indent_and_newlines() {
 #[test]
 fn test_plain_text_lists_ordered_unordered_and_tasklists() {
     let unord_doc = parse_markdown("- Apple\n- Banana\n- Cherry");
-    assert_eq!(unord_doc.blocks[0].to_plain_text(), "- Apple\n- Banana\n- Cherry");
+    assert_eq!(
+        unord_doc.blocks[0].to_plain_text(),
+        "- Apple\n- Banana\n- Cherry"
+    );
 
     let ord_doc = parse_markdown("1. First step\n2. Second step\n3. Third step");
     assert_eq!(
@@ -55,7 +59,8 @@ fn test_plain_text_lists_ordered_unordered_and_tasklists() {
 
 #[test]
 fn test_plain_text_nested_list() {
-    let nested_doc = parse_markdown("- Parent item 1\n  - Child item 1A\n  - Child item 1B\n- Parent item 2");
+    let nested_doc =
+        parse_markdown("- Parent item 1\n  - Child item 1A\n  - Child item 1B\n- Parent item 2");
     let serialized = nested_doc.blocks[0].to_plain_text();
     let expected = "- Parent item 1\n  - Child item 1A\n  - Child item 1B\n- Parent item 2";
     assert_eq!(serialized, expected);
@@ -75,8 +80,12 @@ fn test_plain_text_table_tab_separated() {
 #[test]
 fn test_plain_text_blockquote() {
     let bq = BlockElement::BlockQuote(vec![
-        BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("First line in quote".into())])),
-        BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("Second line in quote".into())])),
+        BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text(
+            "First line in quote".into(),
+        )])),
+        BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text(
+            "Second line in quote".into(),
+        )])),
     ]);
 
     let serialized = bq.to_plain_text();
@@ -131,14 +140,18 @@ fn test_multi_block_selection_forward_and_reverse() {
 #[test]
 fn test_multi_block_selection_skips_rules_and_compacts_consecutive_lists() {
     let mut blocks = Vec::new();
-    blocks.push(BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("Intro".into())])));
+    blocks.push(BlockElement::Paragraph(InlineGroup(vec![
+        InlineItem::Text("Intro".into()),
+    ])));
     blocks.push(BlockElement::Rule);
     blocks.push(BlockElement::List {
         ordered: false,
         items: vec![ListItem {
             marker: None,
             checked: None,
-            body: vec![BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("Item 1".into())]))],
+            body: vec![BlockElement::Paragraph(InlineGroup(vec![
+                InlineItem::Text("Item 1".into()),
+            ]))],
         }],
     });
     blocks.push(BlockElement::List {
@@ -146,7 +159,9 @@ fn test_multi_block_selection_skips_rules_and_compacts_consecutive_lists() {
         items: vec![ListItem {
             marker: None,
             checked: None,
-            body: vec![BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("Item 2".into())]))],
+            body: vec![BlockElement::Paragraph(InlineGroup(vec![
+                InlineItem::Text("Item 2".into()),
+            ]))],
         }],
     });
 
@@ -177,7 +192,10 @@ fn test_reproduce_previous_block_only_bug() {
 
     // Old block-level extraction: extracted everything
     let old_block_level = doc.extract_plain_text(0, 0);
-    assert_eq!(old_block_level, "The quick brown fox jumps over the lazy dog.");
+    assert_eq!(
+        old_block_level,
+        "The quick brown fox jumps over the lazy dog."
+    );
     assert_ne!(old_block_level, "quick brown");
 
     // NEW Character-level extraction: extracts precisely "quick brown" (chars 4..15)
@@ -213,7 +231,10 @@ fn test_character_level_single_block_partial_selection() {
     assert_eq!(doc.extract_plain_text_char_range(0, 0, 0, 6), "System");
 
     // "Architecture" -> chars 7..19
-    assert_eq!(doc.extract_plain_text_char_range(0, 7, 0, 19), "Architecture");
+    assert_eq!(
+        doc.extract_plain_text_char_range(0, 7, 0, 19),
+        "Architecture"
+    );
 
     // "Guide" -> chars 20..25
     assert_eq!(doc.extract_plain_text_char_range(0, 20, 0, 25), "Guide");
@@ -231,7 +252,10 @@ fn test_character_level_reverse_dragging() {
     );
     assert_eq!(
         sel_rev.normalized(),
-        (PreviewCharPosition::new(0, 4), PreviewCharPosition::new(0, 15))
+        (
+            PreviewCharPosition::new(0, 4),
+            PreviewCharPosition::new(0, 15)
+        )
     );
     assert_eq!(serialize_preview_selection(&doc, sel_rev), "quick brown");
 
@@ -344,12 +368,7 @@ fn test_highlight_styling_generation_with_selection_bg() {
     let text = "Hello brave new world";
 
     // 1. Plain text partial selection (chars 6..15: "brave new")
-    let highlights = apply_selection_to_highlights(
-        text,
-        &[],
-        6..15,
-        theme.selection_bg(),
-    );
+    let highlights = apply_selection_to_highlights(text, &[], 6..15, theme.selection_bg());
     assert_eq!(highlights.len(), 1);
     assert_eq!(highlights[0].0, 6..15);
     assert_eq!(highlights[0].1.background_color, Some(theme.selection_bg()));
@@ -364,12 +383,7 @@ fn test_highlight_styling_generation_with_selection_bg() {
     )];
 
     // Selection 9..15 covers part of bold ("ve") and plain text (" new")
-    let merged = apply_selection_to_highlights(
-        text,
-        &existing,
-        9..15,
-        theme.selection_bg(),
-    );
+    let merged = apply_selection_to_highlights(text, &existing, 9..15, theme.selection_bg());
 
     // Should produce 3 disjoint, sorted segments:
     // 1) 6..9: Bold only
@@ -388,7 +402,6 @@ fn test_highlight_styling_generation_with_selection_bg() {
     assert_eq!(merged[2].1.font_weight, None);
     assert_eq!(merged[2].1.background_color, Some(theme.selection_bg()));
 }
-
 
 #[test]
 fn test_char_range_to_byte_range_mapping_multibyte_utf8() {
@@ -496,7 +509,10 @@ fn test_preview_selection_range_methods() {
     assert_eq!(range_fwd.head, PreviewCharPosition::new(5, 10));
     assert_eq!(
         range_fwd.normalized(),
-        (PreviewCharPosition::new(2, 0), PreviewCharPosition::new(5, 10))
+        (
+            PreviewCharPosition::new(2, 0),
+            PreviewCharPosition::new(5, 10)
+        )
     );
     let (sf, ef) = range_fwd.normalized();
     assert!(!(sf.block_ix <= 1 && 1 <= ef.block_ix));
@@ -511,7 +527,10 @@ fn test_preview_selection_range_methods() {
     );
     assert_eq!(
         range_rev.normalized(),
-        (PreviewCharPosition::new(2, 0), PreviewCharPosition::new(5, 10))
+        (
+            PreviewCharPosition::new(2, 0),
+            PreviewCharPosition::new(5, 10)
+        )
     );
     let (s, e) = range_rev.normalized();
     assert!(!(s.block_ix <= 1 && 1 <= e.block_ix));
@@ -522,7 +541,10 @@ fn test_preview_selection_range_methods() {
     let default_range = PreviewSelectionRange::default();
     assert_eq!(
         default_range.normalized(),
-        (PreviewCharPosition::default(), PreviewCharPosition::default())
+        (
+            PreviewCharPosition::default(),
+            PreviewCharPosition::default()
+        )
     );
     let (ds, de) = default_range.normalized();
     assert!(ds.block_ix == 0 && de.block_ix == 0);

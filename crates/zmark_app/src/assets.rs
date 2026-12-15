@@ -6,42 +6,126 @@ pub struct AppAssets;
 const ASSETS: &[(&str, &[u8])] = &[
     ("icons/undo.svg", include_bytes!("../assets/icons/undo.svg")),
     ("icons/pin.svg", include_bytes!("../assets/icons/pin.svg")),
-    ("icons/arrow-up.svg", include_bytes!("../assets/icons/arrow-up.svg")),
-    ("icons/arrow-down.svg", include_bytes!("../assets/icons/arrow-down.svg")),
+    (
+        "icons/arrow-up.svg",
+        include_bytes!("../assets/icons/arrow-up.svg"),
+    ),
+    (
+        "icons/arrow-down.svg",
+        include_bytes!("../assets/icons/arrow-down.svg"),
+    ),
     ("brand/logo.png", include_bytes!("../assets/brand/logo.png")),
-    ("brand/about-watercolor-light.png", include_bytes!("../assets/brand/about-watercolor-light.png")),
-    ("brand/about-watercolor-dark.png", include_bytes!("../assets/brand/about-watercolor-dark.png")),
-    ("icons/panel-left.svg", include_bytes!("../assets/icons/panel-left.svg")),
-    ("icons/folder.svg", include_bytes!("../assets/icons/folder.svg")),
-    ("icons/folder-open.svg", include_bytes!("../assets/icons/folder-open.svg")),
-    ("icons/folder-plus.svg", include_bytes!("../assets/icons/folder-plus.svg")),
-    ("icons/columns-2.svg", include_bytes!("../assets/icons/columns-2.svg")),
-    ("icons/book-open.svg", include_bytes!("../assets/icons/book-open.svg")),
+    (
+        "brand/about-watercolor-light.png",
+        include_bytes!("../assets/brand/about-watercolor-light.png"),
+    ),
+    (
+        "brand/about-watercolor-dark.png",
+        include_bytes!("../assets/brand/about-watercolor-dark.png"),
+    ),
+    (
+        "icons/panel-left.svg",
+        include_bytes!("../assets/icons/panel-left.svg"),
+    ),
+    (
+        "icons/folder.svg",
+        include_bytes!("../assets/icons/folder.svg"),
+    ),
+    (
+        "icons/folder-open.svg",
+        include_bytes!("../assets/icons/folder-open.svg"),
+    ),
+    (
+        "icons/folder-plus.svg",
+        include_bytes!("../assets/icons/folder-plus.svg"),
+    ),
+    (
+        "icons/columns-2.svg",
+        include_bytes!("../assets/icons/columns-2.svg"),
+    ),
+    (
+        "icons/book-open.svg",
+        include_bytes!("../assets/icons/book-open.svg"),
+    ),
     ("icons/code.svg", include_bytes!("../assets/icons/code.svg")),
-    ("icons/download.svg", include_bytes!("../assets/icons/download.svg")),
+    (
+        "icons/download.svg",
+        include_bytes!("../assets/icons/download.svg"),
+    ),
     ("icons/save.svg", include_bytes!("../assets/icons/save.svg")),
-    ("icons/settings.svg", include_bytes!("../assets/icons/settings.svg")),
+    (
+        "icons/settings.svg",
+        include_bytes!("../assets/icons/settings.svg"),
+    ),
     ("icons/copy.svg", include_bytes!("../assets/icons/copy.svg")),
-    ("icons/check.svg", include_bytes!("../assets/icons/check.svg")),
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
     ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
-    ("icons/files.svg", include_bytes!("../assets/icons/files.svg")),
+    (
+        "icons/files.svg",
+        include_bytes!("../assets/icons/files.svg"),
+    ),
     ("icons/list.svg", include_bytes!("../assets/icons/list.svg")),
-    ("icons/palette.svg", include_bytes!("../assets/icons/palette.svg")),
-    ("icons/languages.svg", include_bytes!("../assets/icons/languages.svg")),
+    (
+        "icons/palette.svg",
+        include_bytes!("../assets/icons/palette.svg"),
+    ),
+    (
+        "icons/languages.svg",
+        include_bytes!("../assets/icons/languages.svg"),
+    ),
     ("icons/info.svg", include_bytes!("../assets/icons/info.svg")),
-    ("icons/keyboard.svg", include_bytes!("../assets/icons/keyboard.svg")),
-    ("icons/pencil.svg", include_bytes!("../assets/icons/pencil.svg")),
-    ("icons/refresh.svg", include_bytes!("../assets/icons/refresh.svg")),
-    ("icons/minus.svg", include_bytes!("../assets/icons/minus.svg")),
-    ("icons/restore.svg", include_bytes!("../assets/icons/restore.svg")),
-    ("icons/square.svg", include_bytes!("../assets/icons/square.svg")),
-    ("icons/trash.svg", include_bytes!("../assets/icons/trash.svg")),
+    (
+        "icons/keyboard.svg",
+        include_bytes!("../assets/icons/keyboard.svg"),
+    ),
+    (
+        "icons/pencil.svg",
+        include_bytes!("../assets/icons/pencil.svg"),
+    ),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    (
+        "icons/minus.svg",
+        include_bytes!("../assets/icons/minus.svg"),
+    ),
+    (
+        "icons/restore.svg",
+        include_bytes!("../assets/icons/restore.svg"),
+    ),
+    (
+        "icons/square.svg",
+        include_bytes!("../assets/icons/square.svg"),
+    ),
+    (
+        "icons/trash.svg",
+        include_bytes!("../assets/icons/trash.svg"),
+    ),
     ("icons/x.svg", include_bytes!("../assets/icons/x.svg")),
-    ("icons/maximize.svg", include_bytes!("../assets/icons/maximize.svg")),
-    ("icons/search.svg", include_bytes!("../assets/icons/search.svg")),
-    ("icons/image.svg", include_bytes!("../assets/icons/image.svg")),
-    ("welcome/hero.svg", include_bytes!("../assets/welcome/hero.svg")),
-    ("welcome/lightbox-badge.svg", include_bytes!("../assets/welcome/lightbox-badge.svg")),
+    (
+        "icons/maximize.svg",
+        include_bytes!("../assets/icons/maximize.svg"),
+    ),
+    (
+        "icons/search.svg",
+        include_bytes!("../assets/icons/search.svg"),
+    ),
+    (
+        "icons/image.svg",
+        include_bytes!("../assets/icons/image.svg"),
+    ),
+    (
+        "welcome/hero.svg",
+        include_bytes!("../assets/welcome/hero.svg"),
+    ),
+    (
+        "welcome/lightbox-badge.svg",
+        include_bytes!("../assets/welcome/lightbox-badge.svg"),
+    ),
 ];
 
 impl AssetSource for AppAssets {
@@ -60,7 +144,12 @@ impl AssetSource for AppAssets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut paths = gpui_kit_assets::Assets.list(path)?;
-        paths.extend(ASSETS.iter().filter(|(p, _)| p.starts_with(path)).map(|(p, _)| SharedString::from(*p)));
+        paths.extend(
+            ASSETS
+                .iter()
+                .filter(|(p, _)| p.starts_with(path))
+                .map(|(p, _)| SharedString::from(*p)),
+        );
         paths.sort();
         paths.dedup();
         Ok(paths)
@@ -77,9 +166,16 @@ mod tests {
         let list = assets.list("").expect("should list assets");
         assert!(list.iter().any(|p| p.as_ref() == "icons/x.svg"));
         assert!(list.iter().any(|p| p.as_ref() == "icons/loader-circle.svg"));
-        assert_eq!(assets.load("icons/x.svg").unwrap().unwrap().as_ref(), include_bytes!("../assets/icons/x.svg"));
+        assert_eq!(
+            assets.load("icons/x.svg").unwrap().unwrap().as_ref(),
+            include_bytes!("../assets/icons/x.svg")
+        );
         assert!(assets.load("not-an-asset").unwrap().is_none());
-        assert!(assets.list("brand/").unwrap().iter().all(|path| path.starts_with("brand/")));
+        assert!(assets
+            .list("brand/")
+            .unwrap()
+            .iter()
+            .all(|path| path.starts_with("brand/")));
         let logo = assets.load("brand/logo.png").expect("logo should load");
         assert!(logo.is_some_and(|bytes| !bytes.is_empty()));
 

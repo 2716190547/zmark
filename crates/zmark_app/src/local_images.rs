@@ -91,14 +91,22 @@ pub struct LocalImage {
 
 impl LocalImage {
     pub fn path(&self) -> &Path {
-        self.snapshot.as_ref().map_or(self.source_path.as_path(), |snapshot| snapshot.path())
+        self.snapshot
+            .as_ref()
+            .map_or(self.source_path.as_path(), |snapshot| snapshot.path())
     }
     pub fn image_source(&self) -> gpui::ImageSource {
-        self.render.as_ref().map_or_else(|| self.path().to_path_buf().into(), |render| render.clone().into())
+        self.render.as_ref().map_or_else(
+            || self.path().to_path_buf().into(),
+            |render| render.clone().into(),
+        )
     }
     pub fn release(&self, window: &mut gpui::Window, cx: &mut gpui::App) {
-        if let Some(render) = &self.render { cx.drop_image(render.clone(), Some(window)); }
-        else { crate::views::lightbox::release_lightbox_image(self.path(), window, cx); }
+        if let Some(render) = &self.render {
+            cx.drop_image(render.clone(), Some(window));
+        } else {
+            crate::views::lightbox::release_lightbox_image(self.path(), window, cx);
+        }
     }
 }
 
@@ -208,8 +216,15 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
                     let (width, height) = pixels.dimensions();
                     let decoded_bytes = check_dimensions(width, height)?;
                     let render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
-                    return Ok(Arc::new(LocalImage { snapshot: None, render: Some(render), source_path: path,
-                        width, height, natural_size, decoded_bytes }));
+                    return Ok(Arc::new(LocalImage {
+                        snapshot: None,
+                        render: Some(render),
+                        source_path: path,
+                        width,
+                        height,
+                        natural_size,
+                        decoded_bytes,
+                    }));
                 }
             }
             let mut limits = Limits::default();
@@ -224,7 +239,9 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
             let (w, h) = decoder.dimensions();
             check_dimensions(w, h)?;
             // ImageDecoder reads the static first frame, never collects animation frames.
-            let orientation = decoder.orientation().map_err(|e| format!("图片方向读取失败：{e}"))?;
+            let orientation = decoder
+                .orientation()
+                .map_err(|e| format!("图片方向读取失败：{e}"))?;
             let mut decoded =
                 DynamicImage::from_decoder(decoder).map_err(|e| format!("图片解码失败：{e}"))?;
             decoded.apply_orientation(orientation);
@@ -240,10 +257,19 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
             let (out_w, out_h) = (decoded.width(), decoded.height());
             let used = check_dimensions(out_w, out_h)?;
             let mut pixels = decoded.into_rgba8();
-            for pixel in pixels.pixels_mut() { pixel.0.swap(0, 2); }
+            for pixel in pixels.pixels_mut() {
+                pixel.0.swap(0, 2);
+            }
             let render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
-            return Ok(Arc::new(LocalImage { snapshot: None, render: Some(render), source_path: path,
-                width: out_w, height: out_h, natural_size, decoded_bytes: used }));
+            return Ok(Arc::new(LocalImage {
+                snapshot: None,
+                render: Some(render),
+                source_path: path,
+                width: out_w,
+                height: out_h,
+                natural_size,
+                decoded_bytes: used,
+            }));
         }
         Ok(_) => return Err("不支持此图片格式".into()),
         Err(_) => load_svg_bytes(&bytes, path),
@@ -305,7 +331,9 @@ impl LocalImages {
 
     /// Size of `url` from an earlier decode in the current document, if any.
     pub fn known_size(&self, url: &str) -> Option<(u32, u32)> {
-        self.known_sizes.get(&(self.document.clone(), url.to_owned())).copied()
+        self.known_sizes
+            .get(&(self.document.clone(), url.to_owned()))
+            .copied()
             .filter(|&(w, h)| w > 0 && h > 0)
     }
 
@@ -353,8 +381,13 @@ impl LocalImages {
         }
         self.evict_hidden();
         if let Ok(image) = &result {
-            if self.known_sizes.len() >= MAX_KNOWN_SIZES { self.known_sizes.clear(); }
-            self.known_sizes.insert((self.document.clone(), url.clone()), (image.width, image.height));
+            if self.known_sizes.len() >= MAX_KNOWN_SIZES {
+                self.known_sizes.clear();
+            }
+            self.known_sizes.insert(
+                (self.document.clone(), url.clone()),
+                (image.width, image.height),
+            );
         }
         let state = match result {
             Ok(image) if self.decoded_bytes() + image.decoded_bytes <= MAX_CACHE_BYTES => {
@@ -390,49 +423,109 @@ pub fn is_windows_absolute_image(url: &str) -> bool {
 
 /// Search only the document directory and its direct, non-symlink assets folder.
 pub fn image_recovery_candidates(url: &str, document: Option<&Path>) -> Vec<RecoveryCandidate> {
-    if !is_windows_absolute_image(url) { return Vec::new(); }
+    if !is_windows_absolute_image(url) {
+        return Vec::new();
+    }
     let path = url.split('#').next().unwrap_or("");
-    if path.contains('?') { return Vec::new(); }
-    let Some(raw_name) = path.rsplit(['\\', '/']).next().filter(|n| !n.is_empty() && *n != "." && *n != "..") else { return Vec::new(); };
-    let Ok(name) = percent_encoding::percent_decode_str(raw_name).decode_utf8() else { return Vec::new(); };
+    if path.contains('?') {
+        return Vec::new();
+    }
+    let Some(raw_name) = path
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+    else {
+        return Vec::new();
+    };
+    let Ok(name) = percent_encoding::percent_decode_str(raw_name).decode_utf8() else {
+        return Vec::new();
+    };
     let name = name.as_ref();
-    if name.contains(['/', '\\', '\0']) || name == "." || name == ".." { return Vec::new(); }
-    let Some(base) = document.and_then(Path::parent).and_then(|p| p.canonicalize().ok()) else { return Vec::new(); };
+    if name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+        return Vec::new();
+    }
+    let Some(base) = document
+        .and_then(Path::parent)
+        .and_then(|p| p.canonicalize().ok())
+    else {
+        return Vec::new();
+    };
     let mut found = Vec::new();
     for rel_dir in [Path::new(""), Path::new("assets")] {
         let dir = base.join(rel_dir);
-        let Ok(dir_meta) = std::fs::symlink_metadata(&dir) else { continue; };
-        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() { continue; }
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue; };
+        let Ok(dir_meta) = std::fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
-            if entry.file_name() != std::ffi::OsStr::new(name) { continue; }
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue; };
-            if meta.file_type().is_symlink() || !meta.is_file() { continue; }
-            let Ok(canonical) = entry.path().canonicalize() else { continue; };
-            if canonical.parent() != Some(dir.as_path()) { continue; }
+            if entry.file_name() != std::ffi::OsStr::new(name) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                continue;
+            }
+            let Ok(canonical) = entry.path().canonicalize() else {
+                continue;
+            };
+            if canonical.parent() != Some(dir.as_path()) {
+                continue;
+            }
             #[cfg(unix)]
             use std::os::unix::fs::MetadataExt;
             found.push(RecoveryCandidate {
-                relative: rel_dir.join(name), canonical, size: meta.len(), modified: meta.modified().ok(),
-                #[cfg(unix)] device: meta.dev(),
-                #[cfg(unix)] inode: meta.ino(),
+                relative: rel_dir.join(name),
+                canonical,
+                size: meta.len(),
+                modified: meta.modified().ok(),
+                #[cfg(unix)]
+                device: meta.dev(),
+                #[cfg(unix)]
+                inode: meta.ino(),
             });
         }
     }
     found
 }
 
-pub fn validate_image_recovery(url: &str, document: Option<&Path>, expected: &RecoveryCandidate) -> bool {
-    image_recovery_candidates(url, document).iter().any(|candidate| candidate == expected)
+pub fn validate_image_recovery(
+    url: &str,
+    document: Option<&Path>,
+    expected: &RecoveryCandidate,
+) -> bool {
+    image_recovery_candidates(url, document)
+        .iter()
+        .any(|candidate| candidate == expected)
 }
 
 pub fn markdown_relative_image_path(path: &Path) -> Option<String> {
     use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
-    const ENCODE: &AsciiSet = &CONTROLS.add(b' ').add(b'#').add(b'?').add(b'%').add(b'&').add(b'(').add(b')').add(b'<').add(b'>').add(b'\\');
-    if path.is_absolute() { return None; }
+    const ENCODE: &AsciiSet = &CONTROLS
+        .add(b' ')
+        .add(b'#')
+        .add(b'?')
+        .add(b'%')
+        .add(b'&')
+        .add(b'(')
+        .add(b')')
+        .add(b'<')
+        .add(b'>')
+        .add(b'\\');
+    if path.is_absolute() {
+        return None;
+    }
     let mut parts = Vec::new();
     for component in path.components() {
-        let std::path::Component::Normal(part) = component else { return None; };
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
         parts.push(utf8_percent_encode(part.to_str()?, ENCODE).to_string());
     }
     (!parts.is_empty()).then(|| parts.join("/"))
@@ -441,7 +534,14 @@ pub fn markdown_relative_image_path(path: &Path) -> Option<String> {
 /// Preserve a URI fragment while escaping characters that Markdown may reinterpret.
 pub fn recovered_image_reference(path: &Path, original_url: &str) -> Option<String> {
     use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
-    const FRAGMENT_ENCODE: &AsciiSet = &CONTROLS.add(b' ').add(b'&').add(b'(').add(b')').add(b'<').add(b'>').add(b'\\');
+    const FRAGMENT_ENCODE: &AsciiSet = &CONTROLS
+        .add(b' ')
+        .add(b'&')
+        .add(b'(')
+        .add(b')')
+        .add(b'<')
+        .add(b'>')
+        .add(b'\\');
     let mut result = markdown_relative_image_path(path)?;
     if let Some((_, fragment)) = original_url.split_once('#') {
         result.push('#');

@@ -1,12 +1,12 @@
-use zmark_app::state::{AppState, ViewMode};
-use zmark_app::views::preview::PreviewScrollState;
-use zmark_app::views::workspace::WorkspaceView;
-use zmark_core::document::Document;
 use gpui::{
     px, Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource,
     TestAppContext, TouchPhase,
 };
 use gpui_component::scroll::ScrollbarHandle as _;
+use zmark_app::state::{AppState, ViewMode};
+use zmark_app::views::preview::PreviewScrollState;
+use zmark_app::views::workspace::WorkspaceView;
+use zmark_core::document::Document;
 
 fn reveal_preview_scrollbar(
     cx: &mut gpui::VisualTestContext,
@@ -35,7 +35,11 @@ fn reveal_preview_scrollbar(
     (track, logical_len, travel * ratio)
 }
 
-fn thumb_center_for(track: Bounds<Pixels>, logical_len: f32, offset_in_travel: f32) -> Point<Pixels> {
+fn thumb_center_for(
+    track: Bounds<Pixels>,
+    logical_len: f32,
+    offset_in_travel: f32,
+) -> Point<Pixels> {
     Point {
         x: track.right() - px(6.),
         y: track.origin.y + px(offset_in_travel + logical_len * 0.5),
@@ -405,7 +409,9 @@ async fn later_wheel_cancels_deferred_end_seek(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn thumb_follows_pointer_outside_window_and_releases(cx: &mut TestAppContext) {
-    let text = (0..100).map(|n| format!("## {n}\n\n{}\n\n", "long text ".repeat((n % 20) + 1))).collect::<String>();
+    let text = (0..100)
+        .map(|n| format!("## {n}\n\n{}\n\n", "long text ".repeat((n % 20) + 1)))
+        .collect::<String>();
     let (view, cx) = cx.add_window_view(|_, cx| {
         let mut doc = Document::new_scratch();
         doc.update_buffer(text);
@@ -413,13 +419,23 @@ async fn thumb_follows_pointer_outside_window_and_releases(cx: &mut TestAppConte
         state.set_view_mode(ViewMode::Preview);
         WorkspaceView::new(state, cx)
     });
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.parse_now_and_refresh(); cx.notify(); }); let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.parse_now_and_refresh();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
     cx.run_until_parked();
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let (track, logical_len, thumb_offset) = reveal_preview_scrollbar(cx, &view);
     let start = thumb_center_for(track, logical_len, thumb_offset);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let travel = (f32::from(track.size.height) - logical_len).max(1.0);
     let outside = Point {
         x: px(-30.),
@@ -427,14 +443,24 @@ async fn thumb_follows_pointer_outside_window_and_releases(cx: &mut TestAppConte
     };
     cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let ratio = cx.update(|_, cx| view.read(cx).preview_list.scroll_ratio());
-    assert!((ratio - 0.5).abs() <= 0.05, "expected ratio ~0.5 while dragging outside window, got {ratio}");
+    assert!(
+        (ratio - 0.5).abs() <= 0.05,
+        "expected ratio ~0.5 while dragging outside window, got {ratio}"
+    );
     cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
     cx.update(|_, cx| assert!(!view.read(cx).preview_list.is_scrollbar_dragging()));
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let released = cx.update(|_, cx| view.read(cx).preview_list.scroll_ratio());
-    assert!((released - 0.5).abs() <= 0.05, "release moved ratio to {released}");
+    assert!(
+        (released - 0.5).abs() <= 0.05,
+        "release moved ratio to {released}"
+    );
 }
 
 #[gpui::test]
@@ -447,78 +473,163 @@ async fn sample_wheel_does_not_jump_thumb_to_bottom(cx: &mut TestAppContext) {
         state.set_view_mode(ViewMode::Split);
         WorkspaceView::new(state, cx)
     });
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.parse_now_and_refresh(); cx.notify(); }); let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.parse_now_and_refresh();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
     cx.run_until_parked();
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let track = cx.debug_bounds("preview_scrollbar").unwrap();
-    let wheel_at = Point { x: track.center().x, y: track.center().y };
+    let wheel_at = Point {
+        x: track.center().x,
+        y: track.center().y,
+    };
     let mut previous = cx.update(|_, cx| view.read(cx).preview_list.scroll_ratio());
     for _ in 0..30 {
-        cx.simulate_event(ScrollEvent { position: wheel_at, delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-12.))), modifiers: Modifiers::none(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer });
-        cx.update(|window, cx| { let _ = window.draw(cx); });
+        cx.simulate_event(ScrollEvent {
+            position: wheel_at,
+            delta: ScrollDelta::Pixels(gpui::point(px(0.), px(-12.))),
+            modifiers: Modifiers::none(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
         cx.run_until_parked();
-        cx.update(|window, cx| { let _ = window.draw(cx); });
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
         let ratio = cx.update(|_, cx| view.read(cx).preview_list.scroll_ratio());
-        assert!(ratio >= previous - 0.01 && ratio - previous < 0.15, "scroll ratio jumped {previous} -> {ratio}");
+        assert!(
+            ratio >= previous - 0.01 && ratio - previous < 0.15,
+            "scroll ratio jumped {previous} -> {ratio}"
+        );
         previous = ratio;
     }
 }
 
 #[gpui::test]
 async fn unmeasured_end_drag_release_keeps_thumb_position(cx: &mut TestAppContext) {
-    let text = (0..500).map(|n| format!("## Heading {n}\n\nA paragraph.\n\n")).collect::<String>();
+    let text = (0..500)
+        .map(|n| format!("## Heading {n}\n\nA paragraph.\n\n"))
+        .collect::<String>();
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut doc = Document::new_scratch(); doc.update_buffer(text);
-        let mut state = AppState::new_isolated(doc); state.set_view_mode(ViewMode::Preview);
+        let mut doc = Document::new_scratch();
+        doc.update_buffer(text);
+        let mut state = AppState::new_isolated(doc);
+        state.set_view_mode(ViewMode::Preview);
         WorkspaceView::new(state, cx)
     });
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.parse_now_and_refresh(); cx.notify(); }); let _ = window.draw(cx); });
-    cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.parse_now_and_refresh();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let (track, logical_len, thumb_offset) = reveal_preview_scrollbar(cx, &view);
     let start = thumb_center_for(track, logical_len, thumb_offset);
     let travel = (f32::from(track.size.height) - logical_len).max(1.0);
     let target = thumb_center_for(track, logical_len, travel * 0.97);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     cx.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
     for _ in 0..3 {
-        cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
         let ratio = cx.update(|_, cx| view.read(cx).preview_list.scroll_ratio());
-        assert!((ratio - 0.97).abs() <= 0.04, "release moved ratio from 0.97 to {ratio}");
+        assert!(
+            (ratio - 0.97).abs() <= 0.04,
+            "release moved ratio from 0.97 to {ratio}"
+        );
     }
     cx.update(|_, cx| assert!(!view.read(cx).preview_list.is_scrollbar_dragging()));
 }
 
 #[gpui::test]
 async fn split_resize_cancels_drag_in_unmeasured_document(cx: &mut TestAppContext) {
-    let text = (0..500).map(|n| format!("## Heading {n}\n\nParagraph with some words.\n\n")).collect::<String>();
+    let text = (0..500)
+        .map(|n| format!("## Heading {n}\n\nParagraph with some words.\n\n"))
+        .collect::<String>();
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut doc = Document::new_scratch(); doc.update_buffer(text);
-        let mut state = AppState::new_isolated(doc); state.set_view_mode(ViewMode::Split);
+        let mut doc = Document::new_scratch();
+        doc.update_buffer(text);
+        let mut state = AppState::new_isolated(doc);
+        state.set_view_mode(ViewMode::Split);
         WorkspaceView::new(state, cx)
     });
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.parse_now_and_refresh(); cx.notify(); }); let _ = window.draw(cx); });
-    cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.parse_now_and_refresh();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let (track, logical_len, thumb_offset) = reveal_preview_scrollbar(cx, &view);
     let start = thumb_center_for(track, logical_len, thumb_offset);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
     cx.update(|_, cx| assert!(view.read(cx).preview_list.is_scrollbar_dragging()));
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.split_ratio = 0.7; cx.notify(); }); let _ = window.draw(cx); });
-    cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
-    cx.update(|_, cx| assert!(!view.read(cx).preview_list.is_scrollbar_dragging(), "viewport resize ends drag"));
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.split_ratio = 0.7;
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    cx.update(|_, cx| {
+        assert!(
+            !view.read(cx).preview_list.is_scrollbar_dragging(),
+            "viewport resize ends drag"
+        )
+    });
 }
 
 #[gpui::test]
 async fn repeated_arrow_keys_advance_without_intermediate_draw(cx: &mut TestAppContext) {
-    let text = (0..40).map(|n| format!("## Heading {n}\n\n{}\n\n", "Words ".repeat(20))).collect::<String>();
+    let text = (0..40)
+        .map(|n| format!("## Heading {n}\n\n{}\n\n", "Words ".repeat(20)))
+        .collect::<String>();
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut doc = Document::new_scratch(); doc.update_buffer(text);
-        let mut state = AppState::new_isolated(doc); state.set_view_mode(ViewMode::Preview);
+        let mut doc = Document::new_scratch();
+        doc.update_buffer(text);
+        let mut state = AppState::new_isolated(doc);
+        state.set_view_mode(ViewMode::Preview);
         WorkspaceView::new(state, cx)
     });
-    cx.update(|window, cx| { view.update(cx, |ws, cx| { ws.parse_now_and_refresh(); cx.notify(); }); let _ = window.draw(cx); });
-    cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.parse_now_and_refresh();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     cx.update(|window, cx| {
         view.update(cx, |ws, cx| {
             ws.preview_focused = true;
@@ -526,9 +637,19 @@ async fn repeated_arrow_keys_advance_without_intermediate_draw(cx: &mut TestAppC
         });
     });
     cx.simulate_keystrokes("down down down");
-    cx.run_until_parked(); cx.update(|window, cx| { let _ = window.draw(cx); });
-    let moved = cx.update(|_, cx| { let ws = view.read(cx); let top = ws.preview_list.logical_scroll_top(); (top.item_ix, f32::from(top.offset_in_item)) });
-    assert!(moved.0 > 0 || moved.1 > 70., "repeated keys should accumulate: {moved:?}");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let moved = cx.update(|_, cx| {
+        let ws = view.read(cx);
+        let top = ws.preview_list.logical_scroll_top();
+        (top.item_ix, f32::from(top.offset_in_item))
+    });
+    assert!(
+        moved.0 > 0 || moved.1 > 70.,
+        "repeated keys should accumulate: {moved:?}"
+    );
 }
 
 #[gpui::test]
@@ -557,17 +678,25 @@ async fn outline_jump_eases_and_manual_wheel_cancels_it(cx: &mut TestAppContext)
 
     let target = cx.update(|window, cx| {
         view.update(cx, |ws, cx| {
-            let target = ws.preview_list.offset_for_block(400, 0.0).min(ws.preview_list.max_scroll());
+            let target = ws
+                .preview_list
+                .offset_for_block(400, 0.0)
+                .min(ws.preview_list.max_scroll());
             ws.animate_preview_scroll_to(target, window, cx);
             target
         })
     });
-    assert!(target > 1000.0, "fixture must be long enough to need easing");
+    assert!(
+        target > 1000.0,
+        "fixture must be long enough to need easing"
+    );
     // Nothing has ticked yet: an eased jump must not land immediately.
-    let offset = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read(cx).preview_list.offset());
+    let offset =
+        |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read(cx).preview_list.offset());
     assert!(offset(cx) < target * 0.5);
 
-    cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
     let mid = offset(cx);
     assert!(mid > 0.0, "scroll must have started moving");
@@ -581,7 +710,8 @@ async fn outline_jump_eases_and_manual_wheel_cancels_it(cx: &mut TestAppContext)
         source: ScrollSource::Pointer,
     });
     let after_wheel = offset(cx);
-    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
     assert!(
         (offset(cx) - after_wheel).abs() < 1.0,
@@ -648,7 +778,8 @@ async fn split_scrollbars_share_virtual_content_height_and_sync_smoothly(cx: &mu
     });
     let first_step = cx.update(|_, cx| view.read(cx).preview_list.offset());
     assert!(first_step > 0.0, "first step should respond immediately");
-    cx.executor().advance_clock(std::time::Duration::from_millis(80));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(80));
     cx.run_until_parked();
     let settled = cx.update(|_, cx| view.read(cx).preview_list.offset());
     assert!(

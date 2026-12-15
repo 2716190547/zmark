@@ -1,13 +1,13 @@
 use gpui::prelude::*;
 use gpui::*;
-use gpui_component::{
-    Disableable as _, Icon, Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
-};
 use gpui_component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_component::select::{Select, SelectEvent, SelectState};
 use gpui_component::IndexPath;
+use gpui_component::{
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    Disableable as _, Icon, Sizable as _,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use zmark_core::config::{
@@ -21,8 +21,8 @@ use zmark_core::i18n::{
 use crate::state::SettingsTab;
 use crate::theme::{ThemeColors, ALL_PALETTES};
 use crate::updater::UpdateStatus;
-use crate::views::workspace::WorkspaceView;
 use crate::views::ui_rem;
+use crate::views::workspace::WorkspaceView;
 
 /// One entry of a font picker. An empty `family` is the platform default.
 #[derive(Clone)]
@@ -40,7 +40,9 @@ impl SearchableListItem for FontChoice {
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div()
-            .when(!self.family.is_empty(), |el| el.font_family(self.family.clone()))
+            .when(!self.family.is_empty(), |el| {
+                el.font_family(self.family.clone())
+            })
             .child(self.label.clone())
     }
 
@@ -142,7 +144,11 @@ pub struct SettingsWindowView {
     pub shortcut_notice: Option<(ShortcutActionId, &'static str)>,
     shortcut_interceptor: Option<Subscription>,
     /// Body and code font pickers, built on first use with the strings they show.
-    font_selects: Option<(Entity<FontSelectState>, Entity<FontSelectState>, &'static I18nStrings)>,
+    font_selects: Option<(
+        Entity<FontSelectState>,
+        Entity<FontSelectState>,
+        &'static I18nStrings,
+    )>,
     font_select_subs: Vec<Subscription>,
 }
 
@@ -232,7 +238,10 @@ impl SettingsWindowView {
                 .filter(|name| !name.starts_with('.'))
                 .map(|name| {
                     let name = SharedString::from(name);
-                    FontChoice { label: name.clone(), family: name }
+                    FontChoice {
+                        label: name.clone(),
+                        family: name,
+                    }
                 }),
         );
         self.font_select_subs.clear();
@@ -242,32 +251,38 @@ impl SettingsWindowView {
                 FontRole::Code => this.preferences.code_font_family.as_str(),
             };
             let current = if current == "system-ui" { "" } else { current };
-            let ix = choices.iter().position(|c| c.family.as_ref() == current).unwrap_or(0);
+            let ix = choices
+                .iter()
+                .position(|c| c.family.as_ref() == current)
+                .unwrap_or(0);
             let items = SearchableVec::new(choices.clone());
             let state = cx.new(|cx| {
                 SelectState::new(items, Some(IndexPath::new(ix)), window, cx).searchable(true)
             });
-            let sub = cx.subscribe(&state, move |this, _, event: &SelectEvent<SearchableVec<FontChoice>>, cx| {
-                let SelectEvent::Confirm(Some(family)) = event else {
-                    return;
-                };
-                let family = family.to_string();
-                match role {
-                    FontRole::Body => this.preferences.font_family = family.clone(),
-                    FontRole::Code => this.preferences.code_font_family = family.clone(),
-                }
-                if let Some(ws) = this.workspace.upgrade() {
-                    ws.update(cx, |ws, cx| {
-                        match role {
-                            FontRole::Body => ws.state.set_body_font(&family),
-                            FontRole::Code => ws.state.set_code_font(&family),
-                        }
-                        cx.notify();
-                    });
-                }
-                cx.refresh_windows();
-                cx.notify();
-            });
+            let sub = cx.subscribe(
+                &state,
+                move |this, _, event: &SelectEvent<SearchableVec<FontChoice>>, cx| {
+                    let SelectEvent::Confirm(Some(family)) = event else {
+                        return;
+                    };
+                    let family = family.to_string();
+                    match role {
+                        FontRole::Body => this.preferences.font_family = family.clone(),
+                        FontRole::Code => this.preferences.code_font_family = family.clone(),
+                    }
+                    if let Some(ws) = this.workspace.upgrade() {
+                        ws.update(cx, |ws, cx| {
+                            match role {
+                                FontRole::Body => ws.state.set_body_font(&family),
+                                FontRole::Code => ws.state.set_code_font(&family),
+                            }
+                            cx.notify();
+                        });
+                    }
+                    cx.refresh_windows();
+                    cx.notify();
+                },
+            );
             this.font_select_subs.push(sub);
             state
         };
@@ -448,8 +463,7 @@ impl SettingsWindowView {
         if self.custom_pickers.is_empty() {
             for &slot in &CustomColorSlot::ALL {
                 let initial = preview_theme.slot(slot);
-                let picker =
-                    cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial));
+                let picker = cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial));
                 let sub = cx.subscribe(&picker, move |this, _, event: &ColorPickerEvent, cx| {
                     let ColorPickerEvent::Change(Some(color)) = event else {
                         return;
@@ -458,11 +472,7 @@ impl SettingsWindowView {
                     let target_dark = this
                         .editing_custom_dark
                         .unwrap_or(this.resolved_effective_dark);
-                    if this
-                        .preferences
-                        .custom_theme
-                        .variant(target_dark)
-                        .get(slot)
+                    if this.preferences.custom_theme.variant(target_dark).get(slot)
                         != Some(hex.as_str())
                     {
                         this.preferences
@@ -493,10 +503,7 @@ impl SettingsWindowView {
             let needs_sync = {
                 let state = picker.read(cx);
                 !state.is_open()
-                    && state
-                        .value()
-                        .map(ThemeColors::hsla_to_hex)
-                        .as_deref()
+                    && state.value().map(ThemeColors::hsla_to_hex).as_deref()
                         != Some(expected_hex.as_str())
             };
             if needs_sync {
@@ -525,7 +532,8 @@ impl Render for SettingsWindowView {
             effective_dark
         };
         self.theme = ThemeColors::resolve_preferences(&self.preferences, display_dark);
-        self.theme.refresh_native_selection(window.is_window_active());
+        self.theme
+            .refresh_native_selection(window.is_window_active());
         crate::theme::sync_component_theme(&self.theme, self.preferences.ui_scale(), window, cx);
         if self.current_tab == SettingsTab::Appearance
             && self.preferences.palette == CUSTOM_PALETTE_ID
@@ -559,19 +567,22 @@ impl Render for SettingsWindowView {
         let update_reason = self.update_reason.clone();
 
         let view_tab = cx.entity().clone();
-        let on_set_tab = Arc::new(move |tab: SettingsTab, _window: &mut Window, cx: &mut App| {
-            view_tab.update(cx, |this, cx| {
-                if tab != SettingsTab::Shortcuts {
-                    this.stop_recording_shortcut();
-                    this.shortcut_conflict = None;
-                    this.shortcut_notice = None;
-                }
-                this.current_tab = tab;
-                cx.notify();
-            });
-        });
+        let on_set_tab = Arc::new(
+            move |tab: SettingsTab, _window: &mut Window, cx: &mut App| {
+                view_tab.update(cx, |this, cx| {
+                    if tab != SettingsTab::Shortcuts {
+                        this.stop_recording_shortcut();
+                        this.shortcut_conflict = None;
+                        this.shortcut_notice = None;
+                    }
+                    this.current_tab = tab;
+                    cx.notify();
+                });
+            },
+        );
 
-        let on_pref = |local: fn(&mut Preferences, bool), remote: fn(&mut crate::state::AppState, bool)| {
+        let on_pref = |local: fn(&mut Preferences, bool),
+                       remote: fn(&mut crate::state::AppState, bool)| {
             let view = cx.entity().clone();
             Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
@@ -597,22 +608,28 @@ impl Render for SettingsWindowView {
         let zoom_controls = render_setting_row(
             strings.ui_zoom,
             None,
-            render_control_track(&theme)
-                .children([
+            render_control_track(&theme).children(
+                [
                     (
                         "zoom_out",
                         Some("icons/minus.svg"),
                         strings.lightbox_zoom_out,
                         ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP),
                     ),
-                    ("zoom_reset", None, strings.lightbox_reset, Preferences::UI_ZOOM_DEFAULT),
+                    (
+                        "zoom_reset",
+                        None,
+                        strings.lightbox_reset,
+                        Preferences::UI_ZOOM_DEFAULT,
+                    ),
                     (
                         "zoom_in",
                         Some("icons/plus.svg"),
                         strings.lightbox_zoom_in,
                         ui_zoom + Preferences::UI_ZOOM_STEP,
                     ),
-                ].map(|(id, icon, tooltip, value)| {
+                ]
+                .map(|(id, icon, tooltip, value)| {
                     let settings = settings.clone();
                     let disabled = Preferences::sanitize_ui_zoom(value) == ui_zoom;
                     let tooltip_colors = theme.tooltip_colors();
@@ -650,7 +667,8 @@ impl Render for SettingsWindowView {
                                 .into()
                         })
                         .child(button)
-                })),
+                }),
+            ),
             &theme,
         );
 
@@ -675,27 +693,41 @@ impl Render for SettingsWindowView {
                 this.set_ui_zoom(this.preferences.ui_zoom + Preferences::UI_ZOOM_STEP, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::actions::ZoomOut, _, cx| {
-                this.set_ui_zoom(this.preferences.ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP), cx);
+                this.set_ui_zoom(
+                    this.preferences
+                        .ui_zoom
+                        .saturating_sub(Preferences::UI_ZOOM_STEP),
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &crate::actions::ResetZoom, _, cx| {
                 this.set_ui_zoom(Preferences::UI_ZOOM_DEFAULT, cx);
             }))
-            .on_action(cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
-                window.minimize_window();
-            }))
-            .on_action(cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
-                window.zoom_window();
-            }))
-            .on_action(cx.listener(|_this, _: &crate::actions::CloseActiveDoc, window, _cx| {
-                window.remove_window();
-            }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _window, cx| {
-                if this.recording_shortcut.is_some() {
-                    this.stop_recording_shortcut();
-                    this.shortcut_notice = None;
-                    cx.notify();
-                }
-            }))
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
+                    window.minimize_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
+                    window.zoom_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::CloseActiveDoc, window, _cx| {
+                    window.remove_window();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _window, cx| {
+                    if this.recording_shortcut.is_some() {
+                        this.stop_recording_shortcut();
+                        this.shortcut_notice = None;
+                        cx.notify();
+                    }
+                }),
+            )
             // Left Sidebar Navigation (Edge-to-Edge full height with traffic-lights safe insets)
             .child(
                 div()
@@ -710,80 +742,92 @@ impl Render for SettingsWindowView {
                     .pb_2()
                     .flex()
                     .flex_col()
-                    .child(div().relative().flex().flex_col().gap_1()
-                    .child(crate::views::slide_thumb::SlideThumb::new(
-                        "settings_nav_thumb",
-                        match current_tab {
-                            SettingsTab::Appearance => 0,
-                            SettingsTab::Display => 1,
-                            SettingsTab::EditorSave => 2,
-                            SettingsTab::Language => 3,
-                            SettingsTab::Shortcuts => 4,
-                            SettingsTab::About => 5,
-                        },
-                        crate::views::slide_thumb::SlotLayout::Column { height: 32.0 },
-                        div().size_full().rounded(ui_rem(tk::RADIUS)).bg(theme.control_selection_bg()),
-                    ).gap(4.0))
-                    .child(render_nav_item(
-                        strings.appearance,
-                        "icons/palette.svg",
-                        current_tab == SettingsTab::Appearance,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::Appearance, window, cx)
-                        },
-                    ))
-                    .child(render_nav_item(
-                        strings.display_and_fonts,
-                        "icons/book-open.svg",
-                        current_tab == SettingsTab::Display,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::Display, window, cx)
-                        },
-                    ))
-                    .child(render_nav_item(
-                        strings.editor_and_save,
-                        "icons/save.svg",
-                        current_tab == SettingsTab::EditorSave,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::EditorSave, window, cx)
-                        },
-                    ))
-                    .child(render_nav_item(
-                        strings.language,
-                        "icons/languages.svg",
-                        current_tab == SettingsTab::Language,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::Language, window, cx)
-                        },
-                    ))
-                    .child(render_nav_item(
-                        strings.shortcuts_label,
-                        "icons/keyboard.svg",
-                        current_tab == SettingsTab::Shortcuts,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::Shortcuts, window, cx)
-                        },
-                    ))
-                    .child(render_nav_item(
-                        strings.about,
-                        "icons/info.svg",
-                        current_tab == SettingsTab::About,
-                        &theme,
-                        {
-                            let t = on_set_tab.clone();
-                            move |_, window, cx| t(SettingsTab::About, window, cx)
-                        },
-                    ))),
+                    .child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                crate::views::slide_thumb::SlideThumb::new(
+                                    "settings_nav_thumb",
+                                    match current_tab {
+                                        SettingsTab::Appearance => 0,
+                                        SettingsTab::Display => 1,
+                                        SettingsTab::EditorSave => 2,
+                                        SettingsTab::Language => 3,
+                                        SettingsTab::Shortcuts => 4,
+                                        SettingsTab::About => 5,
+                                    },
+                                    crate::views::slide_thumb::SlotLayout::Column { height: 32.0 },
+                                    div()
+                                        .size_full()
+                                        .rounded(ui_rem(tk::RADIUS))
+                                        .bg(theme.control_selection_bg()),
+                                )
+                                .gap(4.0),
+                            )
+                            .child(render_nav_item(
+                                strings.appearance,
+                                "icons/palette.svg",
+                                current_tab == SettingsTab::Appearance,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::Appearance, window, cx)
+                                },
+                            ))
+                            .child(render_nav_item(
+                                strings.display_and_fonts,
+                                "icons/book-open.svg",
+                                current_tab == SettingsTab::Display,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::Display, window, cx)
+                                },
+                            ))
+                            .child(render_nav_item(
+                                strings.editor_and_save,
+                                "icons/save.svg",
+                                current_tab == SettingsTab::EditorSave,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::EditorSave, window, cx)
+                                },
+                            ))
+                            .child(render_nav_item(
+                                strings.language,
+                                "icons/languages.svg",
+                                current_tab == SettingsTab::Language,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::Language, window, cx)
+                                },
+                            ))
+                            .child(render_nav_item(
+                                strings.shortcuts_label,
+                                "icons/keyboard.svg",
+                                current_tab == SettingsTab::Shortcuts,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::Shortcuts, window, cx)
+                                },
+                            ))
+                            .child(render_nav_item(
+                                strings.about,
+                                "icons/info.svg",
+                                current_tab == SettingsTab::About,
+                                &theme,
+                                {
+                                    let t = on_set_tab.clone();
+                                    move |_, window, cx| t(SettingsTab::About, window, cx)
+                                },
+                            )),
+                    ),
             )
             // Right Content Panel
             .child(
@@ -792,12 +836,12 @@ impl Render for SettingsWindowView {
                     .flex_1()
                     .h_full()
                     .when(current_tab != SettingsTab::About, |el| {
-                        el.p_6()
-                            .when(show_client_controls, |el| el.pt(px(36.)))
+                        el.p_6().when(show_client_controls, |el| el.pt(px(36.)))
                     })
-                    .when(current_tab == SettingsTab::About && show_client_controls, |el| {
-                        el.pt(px(32.))
-                    })
+                    .when(
+                        current_tab == SettingsTab::About && show_client_controls,
+                        |el| el.pt(px(32.)),
+                    )
                     .bg(theme.reading_surface())
                     .overflow_y_scroll()
                     // About uses its watercolor product hero as its heading, so it skips
@@ -822,98 +866,120 @@ impl Render for SettingsWindowView {
                     .child(match current_tab {
                         SettingsTab::Appearance => {
                             let view_mode = cx.entity().clone();
-                            let on_set_mode = Arc::new(move |mode: ThemeMode, _window: &mut Window, cx: &mut App| {
-                                view_mode.update(cx, |this, cx| {
-                                    this.preferences.theme = mode;
-                                    this.editing_custom_dark = None;
-                                    let dark = match mode {
-                                        ThemeMode::Dark => true,
-                                        ThemeMode::Light => false,
-                                        ThemeMode::Auto => is_sys_dark,
-                                    };
-                                    this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_theme_mode(mode);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            let view_pal = cx.entity().clone();
-                            let on_set_palette = Arc::new(move |palette: &'static str, _window: &mut Window, cx: &mut App| {
-                                view_pal.update(cx, |this, cx| {
-                                    this.preferences.palette = palette.to_string();
-                                    if palette != CUSTOM_PALETTE_ID {
+                            let on_set_mode = Arc::new(
+                                move |mode: ThemeMode, _window: &mut Window, cx: &mut App| {
+                                    view_mode.update(cx, |this, cx| {
+                                        this.preferences.theme = mode;
                                         this.editing_custom_dark = None;
-                                        this.custom_preset_open = false;
-                                    }
-                                    let dark = match this.preferences.theme {
-                                        ThemeMode::Dark => true,
-                                        ThemeMode::Light => false,
-                                        ThemeMode::Auto => is_sys_dark,
-                                    };
-                                    this.theme = ThemeColors::resolve_preferences(&this.preferences, dark);
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_palette(palette);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
-                                });
-                            });
+                                        let dark = match mode {
+                                            ThemeMode::Dark => true,
+                                            ThemeMode::Light => false,
+                                            ThemeMode::Auto => is_sys_dark,
+                                        };
+                                        this.theme = ThemeColors::resolve_preferences(
+                                            &this.preferences,
+                                            dark,
+                                        );
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_theme_mode(mode);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
+                            let view_pal = cx.entity().clone();
+                            let on_set_palette = Arc::new(
+                                move |palette: &'static str, _window: &mut Window, cx: &mut App| {
+                                    view_pal.update(cx, |this, cx| {
+                                        this.preferences.palette = palette.to_string();
+                                        if palette != CUSTOM_PALETTE_ID {
+                                            this.editing_custom_dark = None;
+                                            this.custom_preset_open = false;
+                                        }
+                                        let dark = match this.preferences.theme {
+                                            ThemeMode::Dark => true,
+                                            ThemeMode::Light => false,
+                                            ThemeMode::Auto => is_sys_dark,
+                                        };
+                                        this.theme = ThemeColors::resolve_preferences(
+                                            &this.preferences,
+                                            dark,
+                                        );
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_palette(palette);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
                             let view_edit_dark = cx.entity().clone();
-                            let on_set_editing_dark = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
-                                view_edit_dark.update(cx, |this, cx| {
-                                    this.editing_custom_dark = Some(dark);
-                                    cx.notify();
+                            let on_set_editing_dark =
+                                Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
+                                    view_edit_dark.update(cx, |this, cx| {
+                                        this.editing_custom_dark = Some(dark);
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let view_toggle_syntax = cx.entity().clone();
-                            let on_toggle_custom_syntax = Arc::new(move |_window: &mut Window, cx: &mut App| {
-                                view_toggle_syntax.update(cx, |this, cx| {
-                                    this.custom_syntax_expanded = !this.custom_syntax_expanded;
-                                    cx.notify();
+                            let on_toggle_custom_syntax =
+                                Arc::new(move |_window: &mut Window, cx: &mut App| {
+                                    view_toggle_syntax.update(cx, |this, cx| {
+                                        this.custom_syntax_expanded = !this.custom_syntax_expanded;
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let view_toggle_preset = cx.entity().clone();
-                            let on_toggle_custom_preset = Arc::new(move |_window: &mut Window, cx: &mut App| {
-                                view_toggle_preset.update(cx, |this, cx| {
-                                    this.custom_preset_open = !this.custom_preset_open;
-                                    cx.notify();
+                            let on_toggle_custom_preset =
+                                Arc::new(move |_window: &mut Window, cx: &mut App| {
+                                    view_toggle_preset.update(cx, |this, cx| {
+                                        this.custom_preset_open = !this.custom_preset_open;
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let view_import = cx.entity().clone();
-                            let on_import_preset = Arc::new(move |dark: bool, preset_id: &'static str, _window: &mut Window, cx: &mut App| {
-                                view_import.update(cx, |this, cx| {
-                                    let imported = ThemeColors::resolve(preset_id, dark).to_custom_palette();
-                                    *this.preferences.custom_theme.variant_mut(dark) = imported;
-                                    this.preferences.palette = CUSTOM_PALETTE_ID.to_string();
-                                    this.custom_preset_open = false;
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.import_palette_into_custom(dark, preset_id);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
-                                });
-                            });
+                            let on_import_preset = Arc::new(
+                                move |dark: bool,
+                                      preset_id: &'static str,
+                                      _window: &mut Window,
+                                      cx: &mut App| {
+                                    view_import.update(cx, |this, cx| {
+                                        let imported = ThemeColors::resolve(preset_id, dark)
+                                            .to_custom_palette();
+                                        *this.preferences.custom_theme.variant_mut(dark) = imported;
+                                        this.preferences.palette = CUSTOM_PALETTE_ID.to_string();
+                                        this.custom_preset_open = false;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state
+                                                    .import_palette_into_custom(dark, preset_id);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
                             let view_reset = cx.entity().clone();
-                            let on_reset_custom = Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
-                                view_reset.update(cx, |this, cx| {
-                                    *this.preferences.custom_theme.variant_mut(dark) = Default::default();
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.reset_custom_theme(dark);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
+                            let on_reset_custom =
+                                Arc::new(move |dark: bool, _window: &mut Window, cx: &mut App| {
+                                    view_reset.update(cx, |this, cx| {
+                                        *this.preferences.custom_theme.variant_mut(dark) =
+                                            Default::default();
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.reset_custom_theme(dark);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let on_toggle_mermaid_colors = on_pref(
                                 |p, v| p.mermaid_default_colors = v,
                                 |s, v| {
@@ -923,8 +989,10 @@ impl Render for SettingsWindowView {
                                 },
                             );
                             let settings_sel = cx.entity().clone();
-                            let on_set_text_selection_color =
-                                Arc::new(move |mode: TextSelectionColor, _window: &mut Window, cx: &mut App| {
+                            let on_set_text_selection_color = Arc::new(
+                                move |mode: TextSelectionColor,
+                                      _window: &mut Window,
+                                      cx: &mut App| {
                                     settings_sel.update(cx, |this, cx| {
                                         this.preferences.text_selection_color = mode;
                                         if let Some(ws) = this.workspace.upgrade() {
@@ -935,7 +1003,8 @@ impl Render for SettingsWindowView {
                                         }
                                         cx.notify();
                                     });
-                                });
+                                },
+                            );
                             render_appearance_tab(
                                 current_mode,
                                 &current_palette,
@@ -965,8 +1034,10 @@ impl Render for SettingsWindowView {
                         }
                         SettingsTab::Display => {
                             let view_rm_mode = cx.entity().clone();
-                            let on_set_reading_mode =
-                                Arc::new(move |mode: zmark_core::config::ReadingMode, _window: &mut Window, cx: &mut App| {
+                            let on_set_reading_mode = Arc::new(
+                                move |mode: zmark_core::config::ReadingMode,
+                                      _window: &mut Window,
+                                      cx: &mut App| {
                                     view_rm_mode.update(cx, |this, cx| {
                                         this.preferences.reading_mode = mode;
                                         if let Some(ws) = this.workspace.upgrade() {
@@ -977,7 +1048,8 @@ impl Render for SettingsWindowView {
                                         }
                                         cx.notify();
                                     });
-                                });
+                                },
+                            );
                             let on_toggle_reduce_motion = on_pref(
                                 |p, v| p.reduce_motion = v,
                                 crate::state::AppState::set_reduce_motion,
@@ -995,42 +1067,55 @@ impl Render for SettingsWindowView {
                             .into_any_element()
                         }
                         SettingsTab::EditorSave => {
-                            let on_toggle_auto_save = on_pref(|p, v| p.auto_save = v, crate::state::AppState::set_auto_save);
-                            let on_toggle_auto_save_on_blur = on_pref(|p, v| p.auto_save_on_blur = v, crate::state::AppState::set_auto_save_on_blur);
-                            let on_toggle_line_numbers = on_pref(|p, v| p.show_line_numbers = v, crate::state::AppState::set_show_line_numbers);
+                            let on_toggle_auto_save = on_pref(
+                                |p, v| p.auto_save = v,
+                                crate::state::AppState::set_auto_save,
+                            );
+                            let on_toggle_auto_save_on_blur = on_pref(
+                                |p, v| p.auto_save_on_blur = v,
+                                crate::state::AppState::set_auto_save_on_blur,
+                            );
+                            let on_toggle_line_numbers = on_pref(
+                                |p, v| p.show_line_numbers = v,
+                                crate::state::AppState::set_show_line_numbers,
+                            );
                             let view_tb = cx.entity().clone();
-                            let on_toggle_tab_bar = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-                                view_tb.update(cx, |this, cx| {
-                                    this.preferences.show_tab_bar = enabled;
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_show_tab_bar(enabled);
-                                            ws.reveal_active_tab();
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
-                                });
-                            });
+                            let on_toggle_tab_bar = Arc::new(
+                                move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                    view_tb.update(cx, |this, cx| {
+                                        this.preferences.show_tab_bar = enabled;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_show_tab_bar(enabled);
+                                                ws.reveal_active_tab();
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
                             let view_ie = cx.entity().clone();
-                            let on_toggle_inline_edit = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-                                view_ie.update(cx, |this, cx| {
-                                    this.preferences.preview_inline_edit = enabled;
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_preview_inline_edit(enabled);
-                                            if !enabled {
-                                                ws.exit_block_edit(cx);
-                                            }
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
-                                });
-                            });
+                            let on_toggle_inline_edit = Arc::new(
+                                move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                    view_ie.update(cx, |this, cx| {
+                                        this.preferences.preview_inline_edit = enabled;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_preview_inline_edit(enabled);
+                                                if !enabled {
+                                                    ws.exit_block_edit(cx);
+                                                }
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
                             let view_pw = cx.entity().clone();
-                            let on_toggle_preview_width_resizable =
-                                Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                            let on_toggle_preview_width_resizable = Arc::new(
+                                move |enabled: bool, _window: &mut Window, cx: &mut App| {
                                     view_pw.update(cx, |this, cx| {
                                         this.preferences.preview_width_resizable = enabled;
                                         if let Some(ws) = this.workspace.upgrade() {
@@ -1044,37 +1129,40 @@ impl Render for SettingsWindowView {
                                         }
                                         cx.notify();
                                     });
-                                });
+                                },
+                            );
                             let view_ts = cx.entity().clone();
-                            let on_set_tab_size = Arc::new(move |size: usize, _window: &mut Window, cx: &mut App| {
-                                view_ts.update(cx, |this, cx| {
-                                    this.preferences.tab_size = size;
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_tab_size(size);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
+                            let on_set_tab_size =
+                                Arc::new(move |size: usize, _window: &mut Window, cx: &mut App| {
+                                    view_ts.update(cx, |this, cx| {
+                                        this.preferences.tab_size = size;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_tab_size(size);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let view_lh = cx.entity().clone();
-                            let on_set_line_height = Arc::new(move |lh: f32, _window: &mut Window, cx: &mut App| {
-                                view_lh.update(cx, |this, cx| {
-                                    let clamped = Preferences::sanitize_line_height(lh);
-                                    this.preferences.line_height = clamped;
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_line_height(clamped);
-                                            cx.notify();
-                                        });
-                                    }
-                                    cx.notify();
+                            let on_set_line_height =
+                                Arc::new(move |lh: f32, _window: &mut Window, cx: &mut App| {
+                                    view_lh.update(cx, |this, cx| {
+                                        let clamped = Preferences::sanitize_line_height(lh);
+                                        this.preferences.line_height = clamped;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_line_height(clamped);
+                                                cx.notify();
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
                                 });
-                            });
                             let view_cw = cx.entity().clone();
-                            let on_set_column_width =
-                                Arc::new(move |width: Option<f32>, _window: &mut Window, cx: &mut App| {
+                            let on_set_column_width = Arc::new(
+                                move |width: Option<f32>, _window: &mut Window, cx: &mut App| {
                                     view_cw.update(cx, |this, cx| {
                                         match width {
                                             Some(w) => {
@@ -1083,7 +1171,8 @@ impl Render for SettingsWindowView {
                                                 this.preferences.max_column_width = clamped;
                                                 if let Some(ws) = this.workspace.upgrade() {
                                                     ws.update(cx, |ws, cx| {
-                                                        ws.state.preferences.preview_full_width = false;
+                                                        ws.state.preferences.preview_full_width =
+                                                            false;
                                                         ws.state.set_column_width(clamped);
                                                         ws.state.save_preferences();
                                                         cx.notify();
@@ -1103,7 +1192,8 @@ impl Render for SettingsWindowView {
                                         }
                                         cx.notify();
                                     });
-                                });
+                                },
+                            );
                             render_editor_save_tab(
                                 auto_save,
                                 auto_save_on_blur,
@@ -1131,27 +1221,26 @@ impl Render for SettingsWindowView {
                         }
                         SettingsTab::Language => {
                             let view_loc = cx.entity().clone();
-                            let on_set_locale = Arc::new(move |locale: SupportedLocale, _window: &mut Window, cx: &mut App| {
-                                view_loc.update(cx, |this, cx| {
-                                    this.preferences.locale = locale;
-                                    this.strings = zmark_core::i18n::get_strings(locale);
-                                    if let Some(ws) = this.workspace.upgrade() {
-                                        ws.update(cx, |ws, cx| {
-                                            ws.state.set_locale(locale);
-                                            cx.notify();
-                                        });
-                                    }
-                                    crate::actions::sync_app_menus(locale, cx);
-                                    cx.notify();
-                                });
-                            });
-                            render_language_tab(
-                                current_locale,
-                                &theme,
-                                strings,
-                                on_set_locale,
-                            )
-                            .into_any_element()
+                            let on_set_locale = Arc::new(
+                                move |locale: SupportedLocale,
+                                      _window: &mut Window,
+                                      cx: &mut App| {
+                                    view_loc.update(cx, |this, cx| {
+                                        this.preferences.locale = locale;
+                                        this.strings = zmark_core::i18n::get_strings(locale);
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.state.set_locale(locale);
+                                                cx.notify();
+                                            });
+                                        }
+                                        crate::actions::sync_app_menus(locale, cx);
+                                        cx.notify();
+                                    });
+                                },
+                            );
+                            render_language_tab(current_locale, &theme, strings, on_set_locale)
+                                .into_any_element()
                         }
                         SettingsTab::Shortcuts => {
                             let view_rec = cx.entity().clone();
@@ -1172,7 +1261,13 @@ impl Render for SettingsWindowView {
                             });
                             let view_rep = cx.entity().clone();
                             let on_replace_conflict: Arc<
-                                dyn Fn(ShortcutActionId, String, ShortcutActionId, &mut Window, &mut App),
+                                dyn Fn(
+                                    ShortcutActionId,
+                                    String,
+                                    ShortcutActionId,
+                                    &mut Window,
+                                    &mut App,
+                                ),
                             > = Arc::new(move |action, spec, conflict, _window, cx| {
                                 view_rep.update(cx, |this, cx| {
                                     this.replace_shortcut_conflict(action, spec, conflict, cx);
@@ -1214,35 +1309,42 @@ impl Render for SettingsWindowView {
                         }
                         SettingsTab::About => {
                             let workspace_for_update = self.workspace.clone();
-                            let on_check_update = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                                if let Some(ws) = workspace_for_update.upgrade() {
-                                    ws.update(cx, |ws, cx| {
-                                        if matches!(ws.update_status, UpdateStatus::Downloaded(_)) {
-                                            ws.restart_for_update(Some(window), cx);
-                                        } else {
-                                            ws.check_for_updates(cx, true);
-                                        }
-                                    });
-                                }
-                            };
-                            let workspace_for_welcome = self.workspace.clone();
-                            let on_restore_welcome = move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-                                if let Some(ws) = workspace_for_welcome.upgrade() {
-                                    ws.update(cx, |ws, cx| ws.restore_welcome_guide(cx));
-                                }
-                            };
-                            let view_beta = cx.entity().clone();
-                            let on_toggle_include_beta = Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
-                                view_beta.update(cx, |this, cx| {
-                                    this.preferences.include_beta_updates = enabled;
-                                    if let Some(ws) = this.workspace.upgrade() {
+                            let on_check_update =
+                                move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                                    if let Some(ws) = workspace_for_update.upgrade() {
                                         ws.update(cx, |ws, cx| {
-                                            ws.set_include_beta_updates(enabled, cx);
+                                            if matches!(
+                                                ws.update_status,
+                                                UpdateStatus::Downloaded(_)
+                                            ) {
+                                                ws.restart_for_update(Some(window), cx);
+                                            } else {
+                                                ws.check_for_updates(cx, true);
+                                            }
                                         });
                                     }
-                                    cx.notify();
-                                });
-                            });
+                                };
+                            let workspace_for_welcome = self.workspace.clone();
+                            let on_restore_welcome =
+                                move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+                                    if let Some(ws) = workspace_for_welcome.upgrade() {
+                                        ws.update(cx, |ws, cx| ws.restore_welcome_guide(cx));
+                                    }
+                                };
+                            let view_beta = cx.entity().clone();
+                            let on_toggle_include_beta = Arc::new(
+                                move |enabled: bool, _window: &mut Window, cx: &mut App| {
+                                    view_beta.update(cx, |this, cx| {
+                                        this.preferences.include_beta_updates = enabled;
+                                        if let Some(ws) = this.workspace.upgrade() {
+                                            ws.update(cx, |ws, cx| {
+                                                ws.set_include_beta_updates(enabled, cx);
+                                            });
+                                        }
+                                        cx.notify();
+                                    });
+                                },
+                            );
                             render_about_tab(
                                 &theme,
                                 strings,
@@ -1322,19 +1424,34 @@ where
     } else {
         theme.text_muted
     };
-    let icon = svg().path(icon_path).size(ui_rem(16.)).text_color(icon_color);
+    let icon = svg()
+        .path(icon_path)
+        .size(ui_rem(16.))
+        .text_color(icon_color);
 
     if active {
         // The fill is the sliding `SlideThumb` behind the list.
         base.font_weight(FontWeight::MEDIUM)
             .text_color(theme.selection_text())
             .child(div().flex_shrink_0().child(icon))
-            .child(div().flex_1().min_w(ui_rem(0.)).whitespace_normal().child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(ui_rem(0.))
+                    .whitespace_normal()
+                    .child(title),
+            )
     } else {
         base.text_color(theme.text_muted)
             .hover(|s| s.bg(theme.hover_bg()).text_color(theme.text_primary))
             .child(div().flex_shrink_0().child(icon))
-            .child(div().flex_1().min_w(ui_rem(0.)).whitespace_normal().child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(ui_rem(0.))
+                    .whitespace_normal()
+                    .child(title),
+            )
     }
 }
 
@@ -1409,7 +1526,9 @@ fn render_section(
         .flex()
         .flex_col()
         .gap(ui_rem(tk::TITLE_GAP))
-        .when_some(title, |el, title| el.child(render_section_title(title, theme)))
+        .when_some(title, |el, title| {
+            el.child(render_section_title(title, theme))
+        })
         .child(body)
 }
 
@@ -1430,7 +1549,9 @@ fn render_setting_group(
             .bg(theme.card_bg())
             .children(rows.into_iter().enumerate().map(|(i, row)| {
                 div()
-                    .when(i + 1 < count, |el| el.border_b_1().border_color(theme.hairline()))
+                    .when(i + 1 < count, |el| {
+                        el.border_b_1().border_color(theme.hairline())
+                    })
                     .child(row)
             })),
         theme,
@@ -1503,7 +1624,12 @@ fn render_control_track(theme: &ThemeColors) -> Div {
 /// Segmented control track. Children are [`render_segment`]s; `active` is the index of
 /// the selected one among `count` equal options (none when the value matches no option).
 /// The selected thumb is a `SlideThumb` that eases between options.
-fn render_segmented(id: &'static str, active: Option<usize>, count: usize, theme: &ThemeColors) -> Div {
+fn render_segmented(
+    id: &'static str,
+    active: Option<usize>,
+    count: usize,
+    theme: &ThemeColors,
+) -> Div {
     render_control_track(theme)
         .w_full()
         .relative()
@@ -1593,7 +1719,11 @@ where
                 id,
                 usize::from(active),
                 crate::views::slide_thumb::SlotLayout::Row { width: 16.0 },
-                div().size_full().rounded_full().bg(rgb(0xffffff)).shadow_sm(),
+                div()
+                    .size_full()
+                    .rounded_full()
+                    .bg(rgb(0xffffff))
+                    .shadow_sm(),
             )
             .inset(2.0),
         )
@@ -1874,35 +2004,64 @@ fn render_appearance_tab(
         custom.custom_theme.variant(custom.editing_dark),
         custom.editing_dark,
     );
-    let cards = ALL_PALETTES.iter()
+    let cards = ALL_PALETTES
+        .iter()
         .map(|palette| (palette.id, ThemeColors::resolve(palette.id, effective_dark)))
         .chain([(CUSTOM_PALETTE_ID, resolved_custom)])
         .map(|(id, colors)| {
             let on_select = on_set_palette.clone();
-            let swatches = div().flex().items_center().gap_1()
+            let swatches = div()
+                .flex()
+                .items_center()
+                .gap_1()
                 .when(id == CUSTOM_PALETTE_ID, |row| {
-                    row.children([colors.surface, colors.syntax_heading, colors.syntax_keyword].map(|color| {
-                        div().size(ui_rem(8.)).rounded_full().bg(color)
-                    }))
+                    row.children(
+                        [colors.surface, colors.syntax_heading, colors.syntax_keyword]
+                            .map(|color| div().size(ui_rem(8.)).rounded_full().bg(color)),
+                    )
                 })
-                .child(div().w(ui_rem(24.)).h(ui_rem(4.)).rounded_sm().bg(colors.accent));
+                .child(
+                    div()
+                        .w(ui_rem(24.))
+                        .h(ui_rem(4.))
+                        .rounded_sm()
+                        .bg(colors.accent),
+                );
             div()
                 .id(id)
                 .min_w(ui_rem(0.))
                 .p_3()
                 .rounded(ui_rem(tk::RADIUS_CARD))
                 .border_2()
-                .border_color(if current_palette == id { theme.accent } else { theme.hairline() })
+                .border_color(if current_palette == id {
+                    theme.accent
+                } else {
+                    theme.hairline()
+                })
                 .bg(colors.bg)
                 .text_color(colors.text_primary)
                 .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_select(id, window, cx))
-                .flex().flex_col().justify_between().gap_3()
-                .child(div().flex().items_center().justify_between()
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child("Aa"))
-                    .child(swatches))
-                .child(div().text_size(ui_rem(tk::TEXT_BODY)).font_weight(FontWeight::MEDIUM)
-                    .child(zmark_core::i18n::localize_palette_name(id, strings)))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    on_select(id, window, cx)
+                })
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).child("Aa"))
+                        .child(swatches),
+                )
+                .child(
+                    div()
+                        .text_size(ui_rem(tk::TEXT_BODY))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(zmark_core::i18n::localize_palette_name(id, strings)),
+                )
         });
 
     div()
@@ -1916,18 +2075,30 @@ fn render_appearance_tab(
                 .flex_wrap()
                 .gap_3()
                 .child(render_mode_preview(
-                    "mode_auto", strings.theme_auto, ModePreview::Auto, current_palette,
-                    current_mode == ThemeMode::Auto, theme,
+                    "mode_auto",
+                    strings.theme_auto,
+                    ModePreview::Auto,
+                    current_palette,
+                    current_mode == ThemeMode::Auto,
+                    theme,
                     move |_, window, cx| m1(ThemeMode::Auto, window, cx),
                 ))
                 .child(render_mode_preview(
-                    "mode_light", strings.theme_light, ModePreview::Light, current_palette,
-                    current_mode == ThemeMode::Light, theme,
+                    "mode_light",
+                    strings.theme_light,
+                    ModePreview::Light,
+                    current_palette,
+                    current_mode == ThemeMode::Light,
+                    theme,
                     move |_, window, cx| m2(ThemeMode::Light, window, cx),
                 ))
                 .child(render_mode_preview(
-                    "mode_dark", strings.theme_dark, ModePreview::Dark, current_palette,
-                    current_mode == ThemeMode::Dark, theme,
+                    "mode_dark",
+                    strings.theme_dark,
+                    ModePreview::Dark,
+                    current_palette,
+                    current_mode == ThemeMode::Dark,
+                    theme,
                     move |_, window, cx| m3(ThemeMode::Dark, window, cx),
                 )),
             theme,
@@ -1938,9 +2109,14 @@ fn render_appearance_tab(
                 render_setting_row(
                     strings.mermaid_default_colors,
                     None,
-                    render_ios_toggle("toggle_mermaid_colors", mermaid_default_colors, theme, move |_, window, cx| {
-                        on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_mermaid_colors",
+                        mermaid_default_colors,
+                        theme,
+                        move |_, window, cx| {
+                            on_toggle_mermaid_colors(!mermaid_default_colors, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
@@ -1949,7 +2125,9 @@ fn render_appearance_tab(
                     Some(strings.text_selection_color_desc.into()),
                     render_segmented(
                         "seg_text_selection_color",
-                        Some(usize::from(text_selection_color == TextSelectionColor::Theme)),
+                        Some(usize::from(
+                            text_selection_color == TextSelectionColor::Theme,
+                        )),
                         2,
                         theme,
                     )
@@ -2000,12 +2178,26 @@ fn render_display_tab(
 ) -> impl IntoElement {
     use zmark_core::config::ReadingMode;
     let reading_modes = [
-        (ReadingMode::Standard, "standard", strings.reading_mode_standard),
-        (ReadingMode::Newsprint, "newsprint", strings.reading_mode_newsprint),
+        (
+            ReadingMode::Standard,
+            "standard",
+            strings.reading_mode_standard,
+        ),
+        (
+            ReadingMode::Newsprint,
+            "newsprint",
+            strings.reading_mode_newsprint,
+        ),
         (ReadingMode::Book, "book", strings.reading_mode_book),
-        (ReadingMode::Compact, "compact", strings.reading_mode_compact),
+        (
+            ReadingMode::Compact,
+            "compact",
+            strings.reading_mode_compact,
+        ),
     ];
-    let reading_mode_active = reading_modes.iter().position(|(m, _, _)| *m == reading_mode);
+    let reading_mode_active = reading_modes
+        .iter()
+        .position(|(m, _, _)| *m == reading_mode);
 
     div()
         .flex()
@@ -2036,9 +2228,14 @@ fn render_display_tab(
                 render_setting_row(
                     strings.reduce_motion_label,
                     Some(strings.reduce_motion_desc.into()),
-                    render_ios_toggle("toggle_reduce_motion", reduce_motion, theme, move |_, window, cx| {
-                        on_toggle_reduce_motion(!reduce_motion, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_reduce_motion",
+                        reduce_motion,
+                        theme,
+                        move |_, window, cx| {
+                            on_toggle_reduce_motion(!reduce_motion, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
@@ -2087,7 +2284,9 @@ fn render_editor_save_tab(
     let col_active = if preview_full_width {
         Some(4)
     } else {
-        col_presets.iter().position(|v| (column_width - v).abs() < 0.5)
+        col_presets
+            .iter()
+            .position(|v| (column_width - v).abs() < 0.5)
     };
     let on_set_full = on_set_column_width.clone();
 
@@ -2095,40 +2294,52 @@ fn render_editor_save_tab(
         render_setting_row(
             strings.tab_size_label,
             None,
-            render_segmented("seg_tab_size", [2usize, 4].iter().position(|v| *v == tab_size), 2, theme)
-                .w(ui_rem(168.))
-                .child(render_segment(
-                    "tab_size_2".into(),
-                    "2",
-                    tab_size == 2,
-                    theme,
-                    move |_, window, cx| t_ts2(2, window, cx),
-                ))
-                .child(render_segment(
-                    "tab_size_4".into(),
-                    "4",
-                    tab_size == 4,
-                    theme,
-                    move |_, window, cx| t_ts4(4, window, cx),
-                )),
+            render_segmented(
+                "seg_tab_size",
+                [2usize, 4].iter().position(|v| *v == tab_size),
+                2,
+                theme,
+            )
+            .w(ui_rem(168.))
+            .child(render_segment(
+                "tab_size_2".into(),
+                "2",
+                tab_size == 2,
+                theme,
+                move |_, window, cx| t_ts2(2, window, cx),
+            ))
+            .child(render_segment(
+                "tab_size_4".into(),
+                "4",
+                tab_size == 4,
+                theme,
+                move |_, window, cx| t_ts4(4, window, cx),
+            )),
             theme,
         )
         .into_any_element(),
         render_setting_row(
             strings.line_height_label,
             None,
-            render_segmented("seg_line_height", [1.3f32, 1.4, 1.5, 1.6, 1.7].iter().position(|v| (line_height - v).abs() < 0.05), 5, theme)
-                .w(ui_rem(272.))
-                .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
-                    let on_set = on_set_line_height.clone();
-                    render_segment(
-                        format!("line_height_{lh_opt:.1}").into(),
-                        format!("{lh_opt:.1}"),
-                        (line_height - lh_opt).abs() < 0.05,
-                        theme,
-                        move |_, window, cx| on_set(lh_opt, window, cx),
-                    )
-                })),
+            render_segmented(
+                "seg_line_height",
+                [1.3f32, 1.4, 1.5, 1.6, 1.7]
+                    .iter()
+                    .position(|v| (line_height - v).abs() < 0.05),
+                5,
+                theme,
+            )
+            .w(ui_rem(272.))
+            .children([1.3f32, 1.4, 1.5, 1.6, 1.7].into_iter().map(|lh_opt| {
+                let on_set = on_set_line_height.clone();
+                render_segment(
+                    format!("line_height_{lh_opt:.1}").into(),
+                    format!("{lh_opt:.1}"),
+                    (line_height - lh_opt).abs() < 0.05,
+                    theme,
+                    move |_, window, cx| on_set(lh_opt, window, cx),
+                )
+            })),
             theme,
         )
         .into_any_element(),
@@ -2187,45 +2398,70 @@ fn render_editor_save_tab(
                 render_setting_row(
                     strings.auto_save_label,
                     Some(strings.auto_save_desc.into()),
-                    render_ios_toggle("toggle_auto_save", auto_save, theme, move |_, window, cx| {
-                        t_as(!auto_save, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_auto_save",
+                        auto_save,
+                        theme,
+                        move |_, window, cx| {
+                            t_as(!auto_save, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
                 render_setting_row(
                     strings.auto_save_on_blur_label,
                     None,
-                    render_ios_toggle("toggle_auto_save_on_blur", auto_save_on_blur, theme, move |_, window, cx| {
-                        t_asb(!auto_save_on_blur, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_auto_save_on_blur",
+                        auto_save_on_blur,
+                        theme,
+                        move |_, window, cx| {
+                            t_asb(!auto_save_on_blur, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
                 render_setting_row(
                     strings.show_line_numbers_label,
                     Some(strings.show_line_numbers_desc.into()),
-                    render_ios_toggle("toggle_line_numbers", show_line_numbers, theme, move |_, window, cx| {
-                        t_ln(!show_line_numbers, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_line_numbers",
+                        show_line_numbers,
+                        theme,
+                        move |_, window, cx| {
+                            t_ln(!show_line_numbers, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
                 render_setting_row(
                     strings.show_tab_bar_label,
                     Some(strings.show_tab_bar_desc.into()),
-                    render_ios_toggle("toggle_tab_bar", show_tab_bar, theme, move |_, window, cx| {
-                        t_tb(!show_tab_bar, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_tab_bar",
+                        show_tab_bar,
+                        theme,
+                        move |_, window, cx| {
+                            t_tb(!show_tab_bar, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
                 render_setting_row(
                     strings.preview_inline_edit_label,
                     Some(strings.preview_inline_edit_desc.into()),
-                    render_ios_toggle("toggle_inline_edit", preview_inline_edit, theme, move |_, window, cx| {
-                        t_ie(!preview_inline_edit, window, cx);
-                    }),
+                    render_ios_toggle(
+                        "toggle_inline_edit",
+                        preview_inline_edit,
+                        theme,
+                        move |_, window, cx| {
+                            t_ie(!preview_inline_edit, window, cx);
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),
@@ -2261,8 +2497,12 @@ fn render_language_tab(
                 .items_center()
                 .justify_between()
                 .cursor_pointer()
-                .when(i + 1 < count, |el| el.border_b_1().border_color(theme.hairline()))
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| on_set(loc, window, cx))
+                .when(i + 1 < count, |el| {
+                    el.border_b_1().border_color(theme.hairline())
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    on_set(loc, window, cx)
+                })
                 .child(
                     div()
                         .text_size(ui_rem(tk::TEXT_LABEL))
@@ -2285,7 +2525,8 @@ fn render_language_tab(
 struct ShortcutsTabHandlers {
     on_start_record: Arc<dyn Fn(ShortcutActionId, &mut Window, &mut App)>,
     on_reset_shortcut: Arc<dyn Fn(ShortcutActionId, &mut Window, &mut App)>,
-    on_replace_conflict: Arc<dyn Fn(ShortcutActionId, String, ShortcutActionId, &mut Window, &mut App)>,
+    on_replace_conflict:
+        Arc<dyn Fn(ShortcutActionId, String, ShortcutActionId, &mut Window, &mut App)>,
     on_cancel_conflict: Arc<dyn Fn(&mut Window, &mut App)>,
     on_reset_all: Arc<dyn Fn(&mut Window, &mut App)>,
 }
@@ -2592,14 +2833,15 @@ fn render_about_tab(
         UpdateStatus::Error(error) => format!("{}: {error}", strings.update_failed),
         UpdateStatus::Downloaded(version) => format!("{} v{version}", strings.update_ready),
         UpdateStatus::Idle if update_enabled => String::new(),
-        UpdateStatus::Idle => update_reason
-            .unwrap_or(strings.update_disabled)
-            .to_string(),
+        UpdateStatus::Idle => update_reason.unwrap_or(strings.update_disabled).to_string(),
     };
 
     let (badge_bg, badge_border, badge_shadows) = if theme.is_dark {
         (
-            theme.reading_surface().blend(white().opacity(0.08)).opacity(0.84),
+            theme
+                .reading_surface()
+                .blend(white().opacity(0.08))
+                .opacity(0.84),
             theme.text_primary.opacity(0.14),
             vec![
                 BoxShadow::new(px(0.), px(6.), black().opacity(0.32)).blur_radius(px(16.)),
@@ -2608,7 +2850,10 @@ fn render_about_tab(
         )
     } else {
         (
-            theme.reading_surface().blend(white().opacity(0.60)).opacity(0.88),
+            theme
+                .reading_surface()
+                .blend(white().opacity(0.60))
+                .opacity(0.88),
             theme.paper_ink(0.11, 0.08),
             vec![
                 BoxShadow::new(px(0.), px(4.), theme.paper_ink(0.08, 0.06)).blur_radius(px(12.)),
@@ -2695,84 +2940,94 @@ fn render_about_tab(
                 .flex()
                 .flex_col()
                 .gap(ui_rem(tk::SECTION_GAP))
-        .child(render_setting_group(
-            Some(strings.software_updates.into()),
-            vec![
-                render_setting_row(
-                    format!("{} {}", strings.version_label, crate::APP_VERSION),
-                    Some(update_text).filter(|text| !text.is_empty()).map(Into::into),
-                    render_secondary_button(
-                        "btn_check_updates",
-                        check_label,
-                        theme,
-                        on_check_update,
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-                render_setting_row(
-                    strings.beta_updates_label,
-                    Some(strings.beta_updates_desc.into()),
-                    render_ios_toggle(
-                        "toggle_include_beta_updates",
-                        include_beta_updates,
-                        theme,
-                        move |_, window, cx| {
-                            on_toggle_include_beta(!include_beta_updates, window, cx);
-                        },
-                    ),
-                    theme,
-                )
-                .into_any_element(),
-            ],
-            theme,
-        ))
-        .child(render_setting_group(
-            Some(strings.help_section_label.into()),
-            vec![render_setting_row(
-                strings.welcome_guide_label,
-                Some(strings.welcome_guide_desc.into()),
-                render_secondary_button(
-                    "btn_restore_welcome",
-                    strings.welcome_guide_restore,
-                    theme,
-                    on_restore_welcome,
-                ),
-                theme,
-            )
-            .into_any_element()],
-            theme,
-        ))
-        .child(render_setting_group(
-            Some(strings.open_source_label.into()),
-            {
-                let mut rows = vec![render_setting_row(
-                    strings.source_code_label,
-                    Some(format!("github.com/2716190547/zmark · {}", strings.footer_credit).into()),
-                    render_secondary_button("btn_open_github", "GitHub", theme, on_open_github),
-                    theme,
-                )
-                .into_any_element()];
-                if let Some(on_open_licenses) = on_open_licenses {
-                    rows.push(
+                .child(render_setting_group(
+                    Some(strings.software_updates.into()),
+                    vec![
                         render_setting_row(
-                            strings.licenses_label,
-                            Some(strings.licenses_desc.into()),
+                            format!("{} {}", strings.version_label, crate::APP_VERSION),
+                            Some(update_text)
+                                .filter(|text| !text.is_empty())
+                                .map(Into::into),
                             render_secondary_button(
-                                "btn_open_licenses",
-                                strings.licenses_open,
+                                "btn_check_updates",
+                                check_label,
                                 theme,
-                                on_open_licenses,
+                                on_check_update,
                             ),
                             theme,
                         )
                         .into_any_element(),
-                    );
-                }
-                rows
-            },
-            theme,
-        )),
+                        render_setting_row(
+                            strings.beta_updates_label,
+                            Some(strings.beta_updates_desc.into()),
+                            render_ios_toggle(
+                                "toggle_include_beta_updates",
+                                include_beta_updates,
+                                theme,
+                                move |_, window, cx| {
+                                    on_toggle_include_beta(!include_beta_updates, window, cx);
+                                },
+                            ),
+                            theme,
+                        )
+                        .into_any_element(),
+                    ],
+                    theme,
+                ))
+                .child(render_setting_group(
+                    Some(strings.help_section_label.into()),
+                    vec![render_setting_row(
+                        strings.welcome_guide_label,
+                        Some(strings.welcome_guide_desc.into()),
+                        render_secondary_button(
+                            "btn_restore_welcome",
+                            strings.welcome_guide_restore,
+                            theme,
+                            on_restore_welcome,
+                        ),
+                        theme,
+                    )
+                    .into_any_element()],
+                    theme,
+                ))
+                .child(render_setting_group(
+                    Some(strings.open_source_label.into()),
+                    {
+                        let mut rows = vec![render_setting_row(
+                            strings.source_code_label,
+                            Some(
+                                format!("github.com/2716190547/zmark · {}", strings.footer_credit)
+                                    .into(),
+                            ),
+                            render_secondary_button(
+                                "btn_open_github",
+                                "GitHub",
+                                theme,
+                                on_open_github,
+                            ),
+                            theme,
+                        )
+                        .into_any_element()];
+                        if let Some(on_open_licenses) = on_open_licenses {
+                            rows.push(
+                                render_setting_row(
+                                    strings.licenses_label,
+                                    Some(strings.licenses_desc.into()),
+                                    render_secondary_button(
+                                        "btn_open_licenses",
+                                        strings.licenses_open,
+                                        theme,
+                                        on_open_licenses,
+                                    ),
+                                    theme,
+                                )
+                                .into_any_element(),
+                            );
+                        }
+                        rows
+                    },
+                    theme,
+                )),
         )
 }
 
@@ -2880,27 +3135,31 @@ where
                 .p(ui_rem(2.))
                 .rounded(ui_rem(tk::RADIUS_CARD + 2.0))
                 .border_2()
-                .border_color(if active { theme.accent } else { gpui::transparent_black() })
+                .border_color(if active {
+                    theme.accent
+                } else {
+                    gpui::transparent_black()
+                })
                 .child(
                     // Outline drawn on top so light and dark sketches both get an edge.
-                    div()
-                        .size_full()
-                        .relative()
-                        .child(picture)
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(ui_rem(r))
-                                .border_1()
-                                .border_color(theme.text_primary.opacity(0.14)),
-                        ),
+                    div().size_full().relative().child(picture).child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(ui_rem(r))
+                            .border_1()
+                            .border_color(theme.text_primary.opacity(0.14)),
+                    ),
                 ),
         )
         .child(
             div()
                 .text_size(ui_rem(tk::TEXT_BODY))
-                .text_color(if active { theme.text_primary } else { theme.text_muted })
+                .text_color(if active {
+                    theme.text_primary
+                } else {
+                    theme.text_muted
+                })
                 .when(active, |el| el.font_weight(FontWeight::MEDIUM))
                 .child(label),
         )

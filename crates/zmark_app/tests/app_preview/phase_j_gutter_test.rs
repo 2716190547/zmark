@@ -1,8 +1,8 @@
+use gpui::{px, TestAppContext};
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::editor::editor_gutter_width;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{px, TestAppContext};
 
 #[gpui::test]
 async fn gutter_fits_large_numbers_and_title_aligns_in_open_drawer(cx: &mut TestAppContext) {

@@ -108,8 +108,16 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
         KeyBinding::new("down", FindNext, Some("FileFind > Input")),
         KeyBinding::new("enter", FindNext, Some("FileFind > Input")),
         KeyBinding::new("shift-enter", FindPrevious, Some("FileFind > Input")),
-        KeyBinding::new("tab", SourceIndent, Some("Workspace && !Input && !InlineRename")),
-        KeyBinding::new("shift-tab", SourceOutdent, Some("Workspace && !Input && !InlineRename")),
+        KeyBinding::new(
+            "tab",
+            SourceIndent,
+            Some("Workspace && !Input && !InlineRename"),
+        ),
+        KeyBinding::new(
+            "shift-tab",
+            SourceOutdent,
+            Some("Workspace && !Input && !InlineRename"),
+        ),
     ]);
 
     let workspace_ctx = parse_ctx("Workspace && !InlineRename");
@@ -141,13 +149,20 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
 
     // Fixed document-cycling keys. `Cmd+1…3` (Ctrl on Windows/Linux) belong to the
     // view modes, so position jumps use Ctrl on macOS and Alt elsewhere.
-    let jump_modifier = if os == OperatingSystem::Mac { "ctrl" } else { "alt" };
+    let jump_modifier = if os == OperatingSystem::Mac {
+        "ctrl"
+    } else {
+        "alt"
+    };
     let mut document_keys: Vec<(String, Box<dyn Action>)> = vec![
         ("ctrl-tab".into(), Box::new(NextDocument)),
         ("ctrl-shift-tab".into(), Box::new(PreviousDocument)),
     ];
     for slot in 0..9 {
-        document_keys.push((format!("{jump_modifier}-{}", slot + 1), Box::new(ActivateDocument(slot))));
+        document_keys.push((
+            format!("{jump_modifier}-{}", slot + 1),
+            Box::new(ActivateDocument(slot)),
+        ));
     }
     let document_keys: Vec<KeyBinding> = document_keys
         .into_iter()
@@ -217,7 +232,11 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
         Menu::new("ZMark").items([
             MenuItem::action(if zh { "关于 ZMark" } else { "About ZMark" }, OpenAbout),
             MenuItem::action(
-                if zh { "检查更新…" } else { "Check for Updates…" },
+                if zh {
+                    "检查更新…"
+                } else {
+                    "Check for Updates…"
+                },
                 CheckForUpdates,
             ),
             MenuItem::separator(),
@@ -229,10 +248,7 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
             ),
             MenuItem::separator(),
             MenuItem::action(if zh { "隐藏 ZMark" } else { "Hide ZMark" }, HideApp),
-            MenuItem::action(
-                if zh { "隐藏其他" } else { "Hide Others" },
-                HideOtherApps,
-            ),
+            MenuItem::action(if zh { "隐藏其他" } else { "Hide Others" }, HideOtherApps),
             MenuItem::action(if zh { "全部显示" } else { "Show All" }, UnhideAllApps),
             MenuItem::separator(),
             MenuItem::action(if zh { "退出 ZMark" } else { "Quit ZMark" }, QuitApp),
@@ -240,32 +256,36 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
         Menu::new(if zh { "文件" } else { "File" }).items([
             MenuItem::action(if zh { "新建草稿" } else { "New Draft" }, NewDraft),
             MenuItem::action(
-                if zh { "打开文件…" } else { "Open File…" },
+                if zh {
+                    "打开文件…"
+                } else {
+                    "Open File…"
+                },
                 OpenFileDialog,
             ),
             MenuItem::separator(),
             MenuItem::action(if zh { "保存" } else { "Save" }, SaveFile),
             MenuItem::action(
-                if zh { "导出为 HTML…" } else { "Export HTML…" },
+                if zh {
+                    "导出为 HTML…"
+                } else {
+                    "Export HTML…"
+                },
                 ExportHtml,
             ),
             MenuItem::separator(),
             MenuItem::action(
-                if zh { "关闭当前文档" } else { "Close Document" },
+                if zh {
+                    "关闭当前文档"
+                } else {
+                    "Close Document"
+                },
                 CloseActiveDoc,
             ),
         ]),
         Menu::new(if zh { "编辑" } else { "Edit" }).items([
-            MenuItem::os_action(
-                if zh { "撤销" } else { "Undo" },
-                SourceUndo,
-                OsAction::Undo,
-            ),
-            MenuItem::os_action(
-                if zh { "重做" } else { "Redo" },
-                SourceRedo,
-                OsAction::Redo,
-            ),
+            MenuItem::os_action(if zh { "撤销" } else { "Undo" }, SourceUndo, OsAction::Undo),
+            MenuItem::os_action(if zh { "重做" } else { "Redo" }, SourceRedo, OsAction::Redo),
             MenuItem::separator(),
             MenuItem::os_action(if zh { "剪切" } else { "Cut" }, SourceCut, OsAction::Cut),
             MenuItem::os_action(if zh { "复制" } else { "Copy" }, MenuCopy, OsAction::Copy),
@@ -289,19 +309,30 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
             MenuItem::action(if zh { "查找…" } else { "Find…" }, FindInFile),
             MenuItem::action(if zh { "查找下一个" } else { "Find Next" }, FindNext),
             MenuItem::action(
-                if zh { "查找上一个" } else { "Find Previous" },
+                if zh {
+                    "查找上一个"
+                } else {
+                    "Find Previous"
+                },
                 FindPrevious,
             ),
         ]),
         Menu::new(if zh { "视图" } else { "View" }).items([
-            MenuItem::action(if zh { "源码模式" } else { "Source Mode" }, ToggleSourceMode),
+            MenuItem::action(
+                if zh { "源码模式" } else { "Source Mode" },
+                ToggleSourceMode,
+            ),
             MenuItem::action(if zh { "分栏模式" } else { "Split Mode" }, ToggleSplitMode),
             MenuItem::action(
                 if zh { "预览模式" } else { "Preview Mode" },
                 TogglePreviewMode,
             ),
             MenuItem::action(
-                if zh { "预览中点击编辑" } else { "Edit in Preview" },
+                if zh {
+                    "预览中点击编辑"
+                } else {
+                    "Edit in Preview"
+                },
                 TogglePreviewInlineEdit,
             ),
             MenuItem::separator(),
@@ -316,11 +347,19 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
             ),
             MenuItem::separator(),
             MenuItem::action(
-                if zh { "上一个文档" } else { "Previous Document" },
+                if zh {
+                    "上一个文档"
+                } else {
+                    "Previous Document"
+                },
                 PreviousDocument,
             ),
             MenuItem::action(
-                if zh { "下一个文档" } else { "Next Document" },
+                if zh {
+                    "下一个文档"
+                } else {
+                    "Next Document"
+                },
                 NextDocument,
             ),
             MenuItem::separator(),
@@ -329,7 +368,11 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
             MenuItem::action(if zh { "实际大小" } else { "Actual Size" }, ResetZoom),
             MenuItem::separator(),
             MenuItem::action(
-                if zh { "切换全屏" } else { "Toggle Full Screen" },
+                if zh {
+                    "切换全屏"
+                } else {
+                    "Toggle Full Screen"
+                },
                 ToggleFullScreen,
             ),
         ]),

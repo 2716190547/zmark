@@ -171,7 +171,10 @@ fn parse_semver(version: &str) -> Option<semver::Version> {
 /// Prerelease/build suffixes are rejected.
 pub fn parse_version(version: &str) -> Option<[u64; 3]> {
     let parsed = parse_semver(version)?;
-    parsed.pre.is_empty().then_some([parsed.major, parsed.minor, parsed.patch])
+    parsed
+        .pre
+        .is_empty()
+        .then_some([parsed.major, parsed.minor, parsed.patch])
 }
 
 /// Only a strictly newer, well-formed stable version is installable on the stable channel.
@@ -503,10 +506,7 @@ pub(crate) fn pick_best_candidate(
         .filter(|(manifest, _)| {
             is_newer_for_channel(current_version, &manifest.version, include_beta)
         })
-        .max_by(|(a, _), (b, _)| {
-            parse_semver(&a.version)
-                .cmp(&parse_semver(&b.version))
-        })
+        .max_by(|(a, _), (b, _)| parse_semver(&a.version).cmp(&parse_semver(&b.version)))
 }
 
 fn fetch_verified_feed(
@@ -856,7 +856,9 @@ mod tests {
         assert!(gitee_latest_feed(r#"{"tag_name":"v../../evil"}"#, false).is_err());
         let (mut manifest, _) = signed_manifest();
         manifest.version = version;
-        manifest.url = "https://github.com/2716190547/zmark/releases/download/v0.2.5/ZMark-0.2.5-setup.exe".into();
+        manifest.url =
+            "https://github.com/2716190547/zmark/releases/download/v0.2.5/ZMark-0.2.5-setup.exe"
+                .into();
         assert_eq!(gitee_asset_url(&manifest, true).as_deref(), Some("https://gitee.com/zeng_sc/zmark-releases/releases/download/v0.2.5/ZMark-0.2.5-setup.exe"));
         assert!(gitee_asset_url(&manifest, false).is_none());
         manifest.url.push_str("?redirect=evil");
@@ -868,14 +870,11 @@ mod tests {
         let (mut manifest, _) = signed_manifest();
         manifest.version = "0.2.2".into();
         manifest.url =
-            "https://github.com/2716190547/zmark/releases/download/v0.2.2/ZMark-0.2.2.zip"
-                .into();
+            "https://github.com/2716190547/zmark/releases/download/v0.2.2/ZMark-0.2.2.zip".into();
         let metadata = serde_json::json!({"assets": [{"id": 726074161u64, "name": "ZMark-0.2.2.zip", "browser_download_url": manifest.url, "state": "uploaded"}]});
         assert_eq!(
             github_asset_api_url(&manifest, &metadata).as_deref(),
-            Some(
-                "https://api.github.com/repos/2716190547/zmark/releases/assets/726074161"
-            )
+            Some("https://api.github.com/repos/2716190547/zmark/releases/assets/726074161")
         );
         manifest.url.push_str("?unexpected=1");
         assert!(github_asset_api_url(&manifest, &metadata).is_none());
@@ -918,7 +917,11 @@ mod tests {
     fn beta_updates_are_opt_in_and_stable_supersedes_beta() {
         assert!(!is_newer_for_channel("0.2.16", "0.2.17-beta.1", false));
         assert!(is_newer_for_channel("0.2.16", "0.2.17-beta.1", true));
-        assert!(is_newer_for_channel("0.2.17-beta.2", "0.2.17-beta.10", true));
+        assert!(is_newer_for_channel(
+            "0.2.17-beta.2",
+            "0.2.17-beta.10",
+            true
+        ));
         assert!(is_newer_for_channel("0.2.17-beta.1", "0.2.17", false));
         assert!(!is_newer_for_channel("0.2.17", "0.2.17-beta.10", true));
         assert!(!is_newer_for_channel("0.2.16", "0.2.17-beta.01", true));

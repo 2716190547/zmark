@@ -136,7 +136,8 @@ pub struct DrawerSearchParams {
     pub switch_tab_shortcut_hint: Option<String>,
     pub new_draft_shortcut_hint: Option<String>,
     pub collapsed_outline: std::collections::HashSet<OutlineNodeKey>,
-    pub outline_motions: std::collections::HashMap<OutlineNodeKey, crate::views::motion::SpringSample>,
+    pub outline_motions:
+        std::collections::HashMap<OutlineNodeKey, crate::views::motion::SpringSample>,
     pub on_toggle_outline: Option<Arc<dyn Fn(&OutlineNodeKey, &mut Window, &mut App)>>,
 }
 
@@ -171,7 +172,11 @@ pub fn render_drawer_with_search(
     let tooltip_colors = theme.tooltip_colors();
 
     let is_macos = cfg!(target_os = "macos");
-    let drawer_header_pl = px(crate::views::workspace::adaptive_header_padding(is_macos, is_fullscreen, false));
+    let drawer_header_pl = px(crate::views::workspace::adaptive_header_padding(
+        is_macos,
+        is_fullscreen,
+        false,
+    ));
 
     let is_searching = !search.search_query.is_empty();
     let q_lower = search.search_query.to_lowercase();
@@ -196,11 +201,12 @@ pub fn render_drawer_with_search(
 
     if let Some(ref on_focus) = search.on_focus_search {
         let on_focus_cb = on_focus.clone();
-        search_row = search_row
-            .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                on_focus_cb(window, cx);
-            });
+        search_row =
+            search_row
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
+                    on_focus_cb(window, cx);
+                });
     }
 
     let search_left = div()
@@ -260,7 +266,10 @@ pub fn render_drawer_with_search(
             .cursor_pointer()
             .text_size(ui_rem(12.))
             .text_color(theme.text_muted)
-            .hover(|s| s.bg(theme.text_primary.opacity(0.08)).text_color(theme.text_primary))
+            .hover(|s| {
+                s.bg(theme.text_primary.opacity(0.08))
+                    .text_color(theme.text_primary)
+            })
             .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
                 cx.stop_propagation();
                 if let Some(ref cb) = on_clear {
@@ -347,35 +356,47 @@ pub fn render_drawer_with_search(
                     theme,
                     move |_, window, cx| t_toggle(window, cx),
                 ))
-                .child(div().relative().flex().items_center().gap_1()
-                .child(crate::views::slide_thumb::SlideThumb::new(
-                    "drawer_tab_thumb",
-                    usize::from(active_tab == DrawerTab::Outline),
-                    crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
-                    div().size_full().rounded(ui_rem(6.)).bg(theme.control_selection_bg()),
-                ).gap(4.0))
-                .child(render_icon_btn(
-                    "drawer_tab_files",
-                    &match &search.switch_tab_shortcut_hint {
-                        Some(hint) => format!("{} ({hint})", strings.tab_files),
-                        None => strings.tab_files.to_string(),
-                    },
-                    "icons/folder.svg",
-                    active_tab == DrawerTab::Files,
-                    theme,
-                    move |_, window, cx| t1(DrawerTab::Files, window, cx),
-                ))
-                .child(render_icon_btn(
-                    "drawer_tab_outline",
-                    &match &search.switch_tab_shortcut_hint {
-                        Some(hint) => format!("{} ({hint})", strings.tab_outline),
-                        None => strings.tab_outline.to_string(),
-                    },
-                    "icons/list.svg",
-                    active_tab == DrawerTab::Outline,
-                    theme,
-                    move |_, window, cx| t2(DrawerTab::Outline, window, cx),
-                )))
+                .child(
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            crate::views::slide_thumb::SlideThumb::new(
+                                "drawer_tab_thumb",
+                                usize::from(active_tab == DrawerTab::Outline),
+                                crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
+                                div()
+                                    .size_full()
+                                    .rounded(ui_rem(6.))
+                                    .bg(theme.control_selection_bg()),
+                            )
+                            .gap(4.0),
+                        )
+                        .child(render_icon_btn(
+                            "drawer_tab_files",
+                            &match &search.switch_tab_shortcut_hint {
+                                Some(hint) => format!("{} ({hint})", strings.tab_files),
+                                None => strings.tab_files.to_string(),
+                            },
+                            "icons/folder.svg",
+                            active_tab == DrawerTab::Files,
+                            theme,
+                            move |_, window, cx| t1(DrawerTab::Files, window, cx),
+                        ))
+                        .child(render_icon_btn(
+                            "drawer_tab_outline",
+                            &match &search.switch_tab_shortcut_hint {
+                                Some(hint) => format!("{} ({hint})", strings.tab_outline),
+                                None => strings.tab_outline.to_string(),
+                            },
+                            "icons/list.svg",
+                            active_tab == DrawerTab::Outline,
+                            theme,
+                            move |_, window, cx| t2(DrawerTab::Outline, window, cx),
+                        )),
+                )
                 .child(render_icon_btn(
                     "drawer_add_folder_btn",
                     strings.open_file_or_folder,
@@ -412,24 +433,31 @@ pub fn render_drawer_with_search(
                         sel.rows.clear();
                         sel.row_clips.clear();
                     }
-                    let mut content = div().relative().flex().flex_col().gap_1()
-                        .child(crate::views::sidebar_selection::selection_layer(search.selection.clone(), theme.control_selection_bg(), search.reduce_motion));
+                    let mut content = div().relative().flex().flex_col().gap_1().child(
+                        crate::views::sidebar_selection::selection_layer(
+                            search.selection.clone(),
+                            theme.control_selection_bg(),
+                            search.reduce_motion,
+                        ),
+                    );
 
                     // ==========================================
                     // 1. Draft Item (decentralized: rendered only when an active/open scratch doc exists)
                     // ==========================================
                     if let Some(draft_doc) = open_docs.iter().find(|d| d.key.is_scratch()) {
-                        let draft_title = draft_doc.doc.display_name_with_fallback(strings.untitled_file);
-                        let show_draft = !is_searching
-                            || draft_title.to_lowercase().contains(&q_lower);
+                        let draft_title = draft_doc
+                            .doc
+                            .display_name_with_fallback(strings.untitled_file);
+                        let show_draft =
+                            !is_searching || draft_title.to_lowercase().contains(&q_lower);
                         if show_draft {
-                                let is_draft_active = active_key == Some(&draft_doc.key);
-                                let d_key = draft_doc.key.clone();
-                                let t_switch_draft = on_select_doc.clone();
-                                let t_close_draft = on_close_doc.clone();
+                            let is_draft_active = active_key == Some(&draft_doc.key);
+                            let d_key = draft_doc.key.clone();
+                            let t_switch_draft = on_select_doc.clone();
+                            let t_close_draft = on_close_doc.clone();
 
-                                let close_key = d_key.clone();
-                                let on_close = t_close_draft.clone();
+                            let close_key = d_key.clone();
+                            let on_close = t_close_draft.clone();
                             let hover_bg = theme.hover_bg();
                             let btn_hover_bg = theme.text_primary.opacity(0.10);
                             let draft_close_btn = div()
@@ -455,8 +483,12 @@ pub fn render_drawer_with_search(
                             };
                             let sel_key = d_key.clone();
                             let row_handler = search.on_row.clone();
-                            let mut draft_item = div().relative()
-                                .child(crate::views::sidebar_selection::row_anchor(search.selection.clone(), d_key.clone()))
+                            let mut draft_item = div()
+                                .relative()
+                                .child(crate::views::sidebar_selection::row_anchor(
+                                    search.selection.clone(),
+                                    d_key.clone(),
+                                ))
                                 .id("drawer_draft_item")
                                 .debug_selector(|| "drawer_draft_item".to_string())
                                 .group("drawer_draft_row")
@@ -475,19 +507,31 @@ pub fn render_drawer_with_search(
                                     let t = draft_tooltip_text.clone();
                                     cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
                                 })
-                                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                                    if event.click_count == 2 { cx.stop_propagation(); }
-                                    if let Some(handler) = &row_handler { handler(&sel_key, event, true, window, cx); }
-                                    else { t_switch_draft(&sel_key, event.click_count == 2, window, cx); }
-                                });
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |event: &MouseDownEvent, window, cx| {
+                                        if event.click_count == 2 {
+                                            cx.stop_propagation();
+                                        }
+                                        if let Some(handler) = &row_handler {
+                                            handler(&sel_key, event, true, window, cx);
+                                        } else {
+                                            t_switch_draft(
+                                                &sel_key,
+                                                event.click_count == 2,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                );
 
                             if is_draft_active {
                                 draft_item = draft_item
                                     .text_color(theme.selection_text())
                                     .font_weight(FontWeight::NORMAL);
                             } else {
-                                draft_item = draft_item
-                                    .text_color(theme.text_primary);
+                                draft_item = draft_item.text_color(theme.text_primary);
                             }
 
                             let is_renaming_draft = search.rename_target.as_ref() == Some(&d_key);
@@ -503,17 +547,25 @@ pub fn render_drawer_with_search(
                                         .child(
                                             svg()
                                                 .path("icons/file.svg")
-                                                .size(ui_rem(14.)).flex_shrink_0()
+                                                .size(ui_rem(14.))
+                                                .flex_shrink_0()
                                                 .text_color(if is_draft_active {
                                                     theme.selection_text()
                                                 } else {
                                                     theme.text_muted.opacity(0.72)
                                                 }),
                                         )
-                                        .child(
-                                            inline_rename(&d_key, search).unwrap_or_else(|| div()
-                                                .flex_1().w_full().min_w(ui_rem(0.)).truncate().child(draft_title).into_any_element()),
-                                        ),
+                                        .child(inline_rename(&d_key, search).unwrap_or_else(
+                                            || {
+                                                div()
+                                                    .flex_1()
+                                                    .w_full()
+                                                    .min_w(ui_rem(0.))
+                                                    .truncate()
+                                                    .child(draft_title)
+                                                    .into_any_element()
+                                            },
+                                        )),
                                 )
                                 .when(!is_renaming_draft, |el| {
                                     el.child(hover_actions_overlay(
@@ -526,419 +578,542 @@ pub fn render_drawer_with_search(
                                 });
 
                             content = content.child(draft_item);
-                            }
                         }
+                    }
 
-                        // ==========================================
-                        // 2. Section 2: Workspace Roots Group (工作区多根组)
-                        // ==========================================
-                        let mut roots_section = div()
-                            .id("drawer_roots_section").debug_selector(|| "drawer_roots_section".into())
-                            .flex()
-                            .flex_col()
-                            .gap_1();
+                    // ==========================================
+                    // 2. Section 2: Workspace Roots Group (工作区多根组)
+                    // ==========================================
+                    let mut roots_section = div()
+                        .id("drawer_roots_section")
+                        .debug_selector(|| "drawer_roots_section".into())
+                        .flex()
+                        .flex_col()
+                        .gap_1();
 
-                        if workspace_roots.is_empty() {
-                            roots_section = roots_section.child(
-                                div()
-                                    .px_2()
-                                    .py_2()
-                                    .flex()
-                                    .items_center()
-                                    .text_size(ui_rem(12.))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_color(theme.text_muted)
-                                    .child(strings.workspace_empty),
+                    if workspace_roots.is_empty() {
+                        roots_section = roots_section.child(
+                            div()
+                                .px_2()
+                                .py_2()
+                                .flex()
+                                .items_center()
+                                .text_size(ui_rem(12.))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(theme.text_muted)
+                                .child(strings.workspace_empty),
+                        );
+                    } else {
+                        let mut root_order: Vec<_> = workspace_roots.iter().enumerate().collect();
+                        root_order
+                            .sort_by_key(|(_, root)| pin_rank(&search.pinned_paths, &root.path));
+                        for (root_idx, root) in root_order {
+                            if search.hidden_paths.iter().any(|p| root.path.starts_with(p)) {
+                                continue;
+                            }
+                            let root_name = root_label(workspace_roots, root_idx);
+                            let is_missing = root.is_missing;
+                            let is_deferred = root.deferred;
+                            let is_expanded = root.is_expanded;
+                            let sample = search.folder_motions.get(&root.path).copied().unwrap_or(
+                                crate::views::motion::SpringSample {
+                                    value: if is_expanded { 1.0 } else { 0.0 },
+                                    velocity: 0.0,
+                                    running: false,
+                                },
                             );
-                        } else {
-                            let mut root_order: Vec<_> = workspace_roots.iter().enumerate().collect();
-                            root_order.sort_by_key(|(_, root)| pin_rank(&search.pinned_paths, &root.path));
-                            for (root_idx, root) in root_order {
-                                if search.hidden_paths.iter().any(|p| root.path.starts_with(p)) { continue; }
-                                let root_name = root_label(workspace_roots, root_idx);
-                                let is_missing = root.is_missing;
-                                let is_deferred = root.deferred;
-                                let is_expanded = root.is_expanded;
-                                let sample = search
-                                    .folder_motions
-                                    .get(&root.path)
-                                    .copied()
-                                    .unwrap_or(crate::views::motion::SpringSample {
-                                        value: if is_expanded { 1.0 } else { 0.0 },
-                                        velocity: 0.0,
-                                        running: false,
-                                    });
-                                let is_truncated = root.truncated;
-                                let on_toggle_r = on_toggle_root.clone();
-                                let on_refresh_r = on_refresh_root.clone();
-                                let root_header = render_folder_row(
-                                    FolderRowSpec {
-                                        path: &root.path,
-                                        name: root_name,
-                                        tooltip_title: root.path.to_string_lossy().to_string(),
-                                        mtime: root.mtime.as_deref(),
-                                        is_expanded,
-                                        sample,
-                                        dimmed: is_missing,
-                                        font_weight: FontWeight::MEDIUM,
-                                        padding_left: 8.0,
-                                        row_id: SharedString::from(format!("drawer_root_header_{}", root_idx)),
-                                        group: "drawer_root_row",
-                                        toggle_id: SharedString::from(format!("drawer_root_toggle_{root_idx}")),
-                                        toggle_selector: format!("drawer_root_toggle_{root_idx}"),
-                                        name_id: SharedString::from(format!("drawer_root_name_{root_idx}")),
-                                        name_selector: format!("drawer_root_name_{root_idx}"),
-                                        new_file_btn_id: SharedString::from(format!("btn_new_file_root_{}", root_idx)),
-                                        is_missing,
-                                        is_deferred,
-                                        on_toggle: Arc::new(move |window, cx| {
-                                            if !is_missing {
-                                                on_toggle_r(root_idx, window, cx);
-                                            }
-                                        }),
-                                    },
-                                    search,
-                                    theme,
-                                    strings,
-                                );
-                                let mut root_group = div().flex().flex_col();
-                                root_group = root_group.child(root_header);
-
-                                let mut extra_hidden: Option<PathBuf> = None;
-                                if !is_expanded && !is_missing {
-                                    if let Some(file) = retained_file(&root.tree, &root.path, search) {
-                                        let mut retained = Vec::new();
-                                        render_file_tree_nodes(std::slice::from_ref(&file), 0, root_idx, open_docs, active_key,
-                                            theme, strings, &q_lower, search, None, &on_toggle_folder,
-                                            &on_select_file, &on_rename_file, &on_close_doc, &mut retained);
-                                        if !retained.is_empty() {
-                                            root_group = root_group.child(div().pt_1().flex().flex_col().gap_1().children(retained));
+                            let is_truncated = root.truncated;
+                            let on_toggle_r = on_toggle_root.clone();
+                            let on_refresh_r = on_refresh_root.clone();
+                            let root_header = render_folder_row(
+                                FolderRowSpec {
+                                    path: &root.path,
+                                    name: root_name,
+                                    tooltip_title: root.path.to_string_lossy().to_string(),
+                                    mtime: root.mtime.as_deref(),
+                                    is_expanded,
+                                    sample,
+                                    dimmed: is_missing,
+                                    font_weight: FontWeight::MEDIUM,
+                                    padding_left: 8.0,
+                                    row_id: SharedString::from(format!(
+                                        "drawer_root_header_{}",
+                                        root_idx
+                                    )),
+                                    group: "drawer_root_row",
+                                    toggle_id: SharedString::from(format!(
+                                        "drawer_root_toggle_{root_idx}"
+                                    )),
+                                    toggle_selector: format!("drawer_root_toggle_{root_idx}"),
+                                    name_id: SharedString::from(format!(
+                                        "drawer_root_name_{root_idx}"
+                                    )),
+                                    name_selector: format!("drawer_root_name_{root_idx}"),
+                                    new_file_btn_id: SharedString::from(format!(
+                                        "btn_new_file_root_{}",
+                                        root_idx
+                                    )),
+                                    is_missing,
+                                    is_deferred,
+                                    on_toggle: Arc::new(move |window, cx| {
+                                        if !is_missing {
+                                            on_toggle_r(root_idx, window, cx);
                                         }
-                                        extra_hidden = Some(file.path);
-                                    }
-                                }
-                                if (is_expanded || sample.running || sample.value > 0.0) && !is_missing {
-                                    let mut root_children_container = div().flex().flex_col().gap_1();
+                                    }),
+                                },
+                                search,
+                                theme,
+                                strings,
+                            );
+                            let mut root_group = div().flex().flex_col();
+                            root_group = root_group.child(root_header);
 
-                                    if root.tree.is_empty() && !is_deferred {
-                                        root_children_container = root_children_container.child(
+                            let mut extra_hidden: Option<PathBuf> = None;
+                            if !is_expanded && !is_missing {
+                                if let Some(file) = retained_file(&root.tree, &root.path, search) {
+                                    let mut retained = Vec::new();
+                                    render_file_tree_nodes(
+                                        std::slice::from_ref(&file),
+                                        0,
+                                        root_idx,
+                                        open_docs,
+                                        active_key,
+                                        theme,
+                                        strings,
+                                        &q_lower,
+                                        search,
+                                        None,
+                                        &on_toggle_folder,
+                                        &on_select_file,
+                                        &on_rename_file,
+                                        &on_close_doc,
+                                        &mut retained,
+                                    );
+                                    if !retained.is_empty() {
+                                        root_group = root_group.child(
                                             div()
-                                                .pl(ui_rem(24.))
-                                                .py_1()
-                                                .text_size(ui_rem(11.))
-                                                .text_color(theme.text_muted)
-                                                .child(strings.no_markdown_files),
-                                        );
-                                    } else {
-                                        let mut tree_elements = Vec::new();
-                                        render_file_tree_nodes(
-                                            &root.tree,
-                                            0,
-                                            root_idx,
-                                            open_docs,
-                                            active_key,
-                                            theme,
-                                            strings,
-                                            &q_lower,
-                                            search,
-                                            extra_hidden.as_deref(),
-                                            &on_toggle_folder,
-                                            &on_select_file,
-                                            &on_rename_file,
-                                            &on_close_doc,
-                                            &mut tree_elements,
-                                        );
-                                        root_children_container = root_children_container.children(tree_elements);
-                                    }
-
-                                    if is_truncated {
-                                        let on_refresh = on_refresh_r.clone();
-                                        root_children_container = root_children_container.child(
-                                            div()
-                                                .id(SharedString::from(format!("btn_retry_truncated_{}", root_idx)))
-                                                .pl(ui_rem(24.))
-                                                .pr_2()
-                                                .py_1()
-                                                .rounded(ui_rem(4.))
-                                                .cursor_pointer()
+                                                .pt_1()
                                                 .flex()
-                                                .items_center()
-                                                .gap_1p5()
+                                                .flex_col()
+                                                .gap_1()
+                                                .children(retained),
+                                        );
+                                    }
+                                    extra_hidden = Some(file.path);
+                                }
+                            }
+                            if (is_expanded || sample.running || sample.value > 0.0) && !is_missing
+                            {
+                                let mut root_children_container = div().flex().flex_col().gap_1();
 
-                                                .tooltip(move |_window, cx| {
-                                                    let t = strings.retry_scan.to_string();
-                                                    cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
-                                                })
-                                                .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
+                                if root.tree.is_empty() && !is_deferred {
+                                    root_children_container = root_children_container.child(
+                                        div()
+                                            .pl(ui_rem(24.))
+                                            .py_1()
+                                            .text_size(ui_rem(11.))
+                                            .text_color(theme.text_muted)
+                                            .child(strings.no_markdown_files),
+                                    );
+                                } else {
+                                    let mut tree_elements = Vec::new();
+                                    render_file_tree_nodes(
+                                        &root.tree,
+                                        0,
+                                        root_idx,
+                                        open_docs,
+                                        active_key,
+                                        theme,
+                                        strings,
+                                        &q_lower,
+                                        search,
+                                        extra_hidden.as_deref(),
+                                        &on_toggle_folder,
+                                        &on_select_file,
+                                        &on_rename_file,
+                                        &on_close_doc,
+                                        &mut tree_elements,
+                                    );
+                                    root_children_container =
+                                        root_children_container.children(tree_elements);
+                                }
+
+                                if is_truncated {
+                                    let on_refresh = on_refresh_r.clone();
+                                    root_children_container = root_children_container.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "btn_retry_truncated_{}",
+                                                root_idx
+                                            )))
+                                            .pl(ui_rem(24.))
+                                            .pr_2()
+                                            .py_1()
+                                            .rounded(ui_rem(4.))
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .tooltip(move |_window, cx| {
+                                                let t = strings.retry_scan.to_string();
+                                                cx.new(|_| TooltipView::new(t, tooltip_colors))
+                                                    .into()
+                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_e, window, cx| {
                                                     cx.stop_propagation();
                                                     on_refresh(root_idx, window, cx);
-                                                })
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_rem(11.))
-                                                        .text_color(theme.text_muted)
-                                                        .child(format!("({})", strings.truncated_hint)),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .text_size(ui_rem(11.))
-                                                        .font_weight(FontWeight::NORMAL)
-                                                        .text_color(theme.accent)
-                                                        .child(format!("· {}", strings.retry_scan)),
-                                                ),
-                                        );
-                                    }
-
-                                    root_group = root_group.child(fading_reveal(
-                                        root_children_container,
-                                        false,
-                                        is_expanded,
-                                        sample,
-                                        SharedString::from(format!("folder-reveal:{}", root.path.display())),
-                                        search.drawer_width,
-                                        search.max_reveal_height,
-                                    ));
+                                                },
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_rem(11.))
+                                                    .text_color(theme.text_muted)
+                                                    .child(format!("({})", strings.truncated_hint)),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(ui_rem(11.))
+                                                    .font_weight(FontWeight::NORMAL)
+                                                    .text_color(theme.accent)
+                                                    .child(format!("· {}", strings.retry_scan)),
+                                            ),
+                                    );
                                 }
-                                roots_section = roots_section.child(root_group);
+
+                                root_group = root_group.child(fading_reveal(
+                                    root_children_container,
+                                    false,
+                                    is_expanded,
+                                    sample,
+                                    SharedString::from(format!(
+                                        "folder-reveal:{}",
+                                        root.path.display()
+                                    )),
+                                    search.drawer_width,
+                                    search.max_reveal_height,
+                                ));
                             }
+                            roots_section = roots_section.child(root_group);
                         }
+                    }
 
-                        content = content.child(roots_section);
+                    content = content.child(roots_section);
 
-                        // ==========================================
-                        // 3. Section 3: Loose Files Group (外部文件组)
-                        // ==========================================
-                        let loose_file_paths: Vec<&PathBuf> = loose_docs
-                            .iter()
-                            .filter_map(|k| match k {
-                                DocKey::Path(p) => {
-                                    if search.hidden_paths.iter().any(|hidden| p.starts_with(hidden)) { return None; }
-                                    if is_searching {
-                                        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                                        if !name.to_lowercase().contains(&q_lower) {
-                                            return None;
-                                        }
-                                    }
-                                    Some(p)
+                    // ==========================================
+                    // 3. Section 3: Loose Files Group (外部文件组)
+                    // ==========================================
+                    let loose_file_paths: Vec<&PathBuf> = loose_docs
+                        .iter()
+                        .filter_map(|k| match k {
+                            DocKey::Path(p) => {
+                                if search
+                                    .hidden_paths
+                                    .iter()
+                                    .any(|hidden| p.starts_with(hidden))
+                                {
+                                    return None;
                                 }
-                                DocKey::Scratch(_) => None,
-                            })
-                            .collect();
-                        let mut loose_file_paths = loose_file_paths;
-                        loose_file_paths.sort_by_key(|p| pin_rank(&search.pinned_paths, p));
+                                if is_searching {
+                                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                    if !name.to_lowercase().contains(&q_lower) {
+                                        return None;
+                                    }
+                                }
+                                Some(p)
+                            }
+                            DocKey::Scratch(_) => None,
+                        })
+                        .collect();
+                    let mut loose_file_paths = loose_file_paths;
+                    loose_file_paths.sort_by_key(|p| pin_rank(&search.pinned_paths, p));
 
-                        if !loose_file_paths.is_empty() {
-                            let mut loose_section = div()
+                    if !loose_file_paths.is_empty() {
+                        let mut loose_section = div().flex().flex_col().gap_0p5().child(
+                            div()
+                                .px_2()
+                                .pt_3()
+                                .pb_0p5()
+                                .text_size(ui_rem(11.))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(theme.text_muted)
+                                .child(strings.loose_files),
+                        );
+
+                        for (idx, p) in loose_file_paths.iter().enumerate() {
+                            let target_key = DocKey::Path((*p).clone());
+                            let is_active = active_key == Some(&target_key);
+                            let file_name = p
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or(strings.untitled_file)
+                                .to_string();
+                            let tooltip_path = p.to_string_lossy().to_string();
+                            let on_select = on_select_doc.clone();
+                            let on_close = on_close_doc.clone();
+                            let sel_key = target_key.clone();
+                            let close_key = target_key.clone();
+
+                            let row_handler = search.on_row.clone();
+                            let hover_bg = theme.hover_bg();
+                            let btn_hover_bg = theme.text_primary.opacity(0.10);
+                            let mut item = div()
+                                .relative()
+                                .child(crate::views::sidebar_selection::row_anchor(
+                                    search.selection.clone(),
+                                    target_key.clone(),
+                                ))
+                                .id(SharedString::from(format!("drawer_loose_file_{}", idx)))
+                                .group("drawer_loose_file_row")
+                                .w_full()
+                                .h(ui_rem(34.))
+                                .px_2()
+                                .rounded(ui_rem(6.))
+                                .cursor_pointer()
                                 .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .child(
-                                    div()
-                                        .px_2()
-                                        .pt_3()
-                                        .pb_0p5()
-                                        .text_size(ui_rem(11.))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(theme.text_muted)
-                                        .child(strings.loose_files),
+                                .items_center()
+                                .justify_between()
+                                .text_size(ui_rem(13.))
+                                .font_weight(FontWeight::NORMAL)
+                                .when(!is_active, |el| el.hover(move |s| s.bg(hover_bg)))
+                                .tooltip(move |_window, cx| {
+                                    let t = tooltip_path.clone();
+                                    cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
+                                })
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    move |event: &MouseDownEvent, window, cx| {
+                                        if event.click_count == 2 {
+                                            cx.stop_propagation();
+                                        }
+                                        if let Some(handler) = &row_handler {
+                                            handler(&sel_key, event, true, window, cx);
+                                        } else {
+                                            on_select(&sel_key, event.click_count == 2, window, cx);
+                                        }
+                                    },
                                 );
 
-                            for (idx, p) in loose_file_paths.iter().enumerate() {
-                                let target_key = DocKey::Path((*p).clone());
-                                let is_active = active_key == Some(&target_key);
-                                let file_name = p
-                                    .file_name()
-                                    .and_then(|n| n.to_str())
-                                    .unwrap_or(strings.untitled_file)
-                                    .to_string();
-                                let tooltip_path = p.to_string_lossy().to_string();
-                                let on_select = on_select_doc.clone();
-                                let on_close = on_close_doc.clone();
-                                let sel_key = target_key.clone();
-                                let close_key = target_key.clone();
-
-                                let row_handler = search.on_row.clone();
-                                let hover_bg = theme.hover_bg();
-                                let btn_hover_bg = theme.text_primary.opacity(0.10);
-                                let mut item = div().relative()
-                                    .child(crate::views::sidebar_selection::row_anchor(search.selection.clone(), target_key.clone()))
-                                    .id(SharedString::from(format!("drawer_loose_file_{}", idx)))
-                                    .group("drawer_loose_file_row")
-                                    .w_full()
-                                    .h(ui_rem(34.))
-                                    .px_2()
-                                    .rounded(ui_rem(6.))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(ui_rem(13.))
-                                    .font_weight(FontWeight::NORMAL)
-                                    .when(!is_active, |el| el.hover(move |s| s.bg(hover_bg)))
-                                    .tooltip(move |_window, cx| {
-                                        let t = tooltip_path.clone();
-                                        cx.new(|_| TooltipView::new(t, tooltip_colors)).into()
-                                    })
-                                    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                                        if event.click_count == 2 { cx.stop_propagation(); }
-                                        if let Some(handler) = &row_handler { handler(&sel_key, event, true, window, cx); }
-                                        else { on_select(&sel_key, event.click_count == 2, window, cx); }
-                                    });
-
-                                if is_active {
-                                    item = item
-                                        .text_color(theme.selection_text())
-                                        .font_weight(FontWeight::NORMAL);
-                                } else {
-                                    item = item
-                                        .text_color(theme.text_primary);
-                                }
-
-                                let left_part = div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .min_w(ui_rem(0.))
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .child(
-                                        svg()
-                                            .path("icons/file.svg")
-                                            .size(ui_rem(14.)).flex_shrink_0()
-                                            .text_color(if is_active {
-                                                theme.selection_text()
-                                            } else {
-                                                theme.text_muted.opacity(0.72)
-                                            }),
-                                    )
-                                    .child(
-                                        inline_rename(&target_key, search).unwrap_or_else(|| div()
-                                            .flex_1().w_full().min_w(ui_rem(0.)).truncate().child(file_name).into_any_element()),
-                                    );
-
-                                let close_btn = div()
-                                    .id(SharedString::from(format!("btn_close_loose_file_{}", idx)))
-                                    .w(ui_rem(16.))
-                                    .h(ui_rem(16.))
-                                    .rounded(ui_rem(3.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(ui_rem(12.))
-                                    .text_color(theme.text_muted)
-                                    .tooltip(move |_, cx| cx.new(|_| TooltipView::new(strings.trash_file.to_string(), tooltip_colors)).into())
-                                    .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
-                                    .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
-                                        cx.stop_propagation();
-                                        on_close(&close_key, window, cx);
-                                    })
-                                    .child("×");
-
-                                let is_pinned = search.pinned_paths.contains(*p);
-                                let is_renaming = search.rename_target.as_ref() == Some(&target_key);
-                                let hover_actions = if search.on_trash_directory.is_some() {
-                                    path_actions((*p).clone(), search, theme, strings)
-                                } else {
-                                    div().flex().items_center().gap_1().child(close_btn)
-                                };
-                                let row_el = item
-                                    .child(left_part)
-                                    .when(is_pinned, |el| {
-                                        el.child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .flex_shrink_0()
-                                                .child(pin_badge(p, search, theme, strings)),
-                                        )
-                                    })
-                                    .when(!is_renaming, |el| {
-                                        el.child(hover_actions_overlay(
-                                            "drawer_loose_file_row",
-                                            hover_actions,
-                                            is_pinned,
-                                            is_active,
-                                            theme,
-                                        ))
-                                    });
-                                loose_section = loose_section.child(path_context_menu(row_el, (*p).clone(), false, search, theme, strings));
+                            if is_active {
+                                item = item
+                                    .text_color(theme.selection_text())
+                                    .font_weight(FontWeight::NORMAL);
+                            } else {
+                                item = item.text_color(theme.text_primary);
                             }
 
-                            content = content.child(loose_section);
-                        }
+                            let left_part = div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .min_w(ui_rem(0.))
+                                .flex_1()
+                                .overflow_hidden()
+                                .child(
+                                    svg()
+                                        .path("icons/file.svg")
+                                        .size(ui_rem(14.))
+                                        .flex_shrink_0()
+                                        .text_color(if is_active {
+                                            theme.selection_text()
+                                        } else {
+                                            theme.text_muted.opacity(0.72)
+                                        }),
+                                )
+                                .child(inline_rename(&target_key, search).unwrap_or_else(|| {
+                                    div()
+                                        .flex_1()
+                                        .w_full()
+                                        .min_w(ui_rem(0.))
+                                        .truncate()
+                                        .child(file_name)
+                                        .into_any_element()
+                                }));
 
-                        if search.undo_available {
-                            if let Some(undo) = &search.on_undo {
-                                let undo = undo.clone();
-                                content = content.child(div().id("sidebar_undo").h(ui_rem(28.)).px_2().flex().items_center()
-                                    .text_size(ui_rem(13.)).text_color(theme.text_primary).cursor_pointer()
-                                    .on_mouse_down(MouseButton::Left, move |_,window,cx| undo(window,cx))
-                                    .gap_1p5()
-                                    .child(svg().path("icons/undo.svg").size(ui_rem(14.)).text_color(theme.text_muted))
-                                    .child(strings.undo_sidebar_remove)
-                                    .child(div().text_size(ui_rem(11.)).text_color(theme.text_muted).child(if cfg!(target_os = "macos") { "⌘⌥Z / Ctrl+Alt+Z" } else { "Ctrl+Alt+Z" })));
-                            }
-                        }
-                        content.into_any_element()
-                    }
-                    DrawerTab::Outline => {
-                        if headings.is_empty() {
-                            div()
-                                .p_4()
+                            let close_btn = div()
+                                .id(SharedString::from(format!("btn_close_loose_file_{}", idx)))
+                                .w(ui_rem(16.))
+                                .h(ui_rem(16.))
+                                .rounded(ui_rem(3.))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_xs()
+                                .text_size(ui_rem(12.))
                                 .text_color(theme.text_muted)
-                                .child(strings.outline_empty)
-                                .into_any_element()
-                        } else {
-                            let outline_tree = build_outline_tree(headings);
-                            let min_level = headings.iter().map(|h| h.level).min().unwrap_or(1);
-                            let mut outline_elements = Vec::new();
-                            render_outline_nodes(
-                                &outline_tree,
-                                min_level,
-                                theme,
-                                tooltip_colors,
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| {
+                                        TooltipView::new(
+                                            strings.trash_file.to_string(),
+                                            tooltip_colors,
+                                        )
+                                    })
+                                    .into()
+                                })
+                                .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
+                                .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
+                                    cx.stop_propagation();
+                                    on_close(&close_key, window, cx);
+                                })
+                                .child("×");
+
+                            let is_pinned = search.pinned_paths.contains(*p);
+                            let is_renaming = search.rename_target.as_ref() == Some(&target_key);
+                            let hover_actions = if search.on_trash_directory.is_some() {
+                                path_actions((*p).clone(), search, theme, strings)
+                            } else {
+                                div().flex().items_center().gap_1().child(close_btn)
+                            };
+                            let row_el = item
+                                .child(left_part)
+                                .when(is_pinned, |el| {
+                                    el.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .flex_shrink_0()
+                                            .child(pin_badge(p, search, theme, strings)),
+                                    )
+                                })
+                                .when(!is_renaming, |el| {
+                                    el.child(hover_actions_overlay(
+                                        "drawer_loose_file_row",
+                                        hover_actions,
+                                        is_pinned,
+                                        is_active,
+                                        theme,
+                                    ))
+                                });
+                            loose_section = loose_section.child(path_context_menu(
+                                row_el,
+                                (*p).clone(),
+                                false,
                                 search,
-                                &on_select_heading,
-                                &mut outline_elements,
+                                theme,
+                                strings,
+                            ));
+                        }
+
+                        content = content.child(loose_section);
+                    }
+
+                    if search.undo_available {
+                        if let Some(undo) = &search.on_undo {
+                            let undo = undo.clone();
+                            content = content.child(
+                                div()
+                                    .id("sidebar_undo")
+                                    .h(ui_rem(28.))
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .text_size(ui_rem(13.))
+                                    .text_color(theme.text_primary)
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                        undo(window, cx)
+                                    })
+                                    .gap_1p5()
+                                    .child(
+                                        svg()
+                                            .path("icons/undo.svg")
+                                            .size(ui_rem(14.))
+                                            .text_color(theme.text_muted),
+                                    )
+                                    .child(strings.undo_sidebar_remove)
+                                    .child(
+                                        div()
+                                            .text_size(ui_rem(11.))
+                                            .text_color(theme.text_muted)
+                                            .child(if cfg!(target_os = "macos") {
+                                                "⌘⌥Z / Ctrl+Alt+Z"
+                                            } else {
+                                                "Ctrl+Alt+Z"
+                                            }),
+                                    ),
                             );
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_0p5()
-                                .children(outline_elements)
-                                .into_any_element()
                         }
                     }
-                }),
-        )
+                    content.into_any_element()
+                }
+                DrawerTab::Outline => {
+                    if headings.is_empty() {
+                        div()
+                            .p_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(strings.outline_empty)
+                            .into_any_element()
+                    } else {
+                        let outline_tree = build_outline_tree(headings);
+                        let min_level = headings.iter().map(|h| h.level).min().unwrap_or(1);
+                        let mut outline_elements = Vec::new();
+                        render_outline_nodes(
+                            &outline_tree,
+                            min_level,
+                            theme,
+                            tooltip_colors,
+                            search,
+                            &on_select_heading,
+                            &mut outline_elements,
+                        );
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .children(outline_elements)
+                            .into_any_element()
+                    }
+                }
+            }),
+    )
 }
 
 pub fn render_input(input: &Entity<SearchInput>, title: bool) -> gpui_component::input::Input {
     // Input::h only configures multiline editors; single-line frames need Styled::h.
     Styled::h(gpui_component::input::Input::new(input), ui_rem(24.))
-        .appearance(false).bordered(false).focus_bordered(false)
-        .w_full().min_w(ui_rem(0.)).px_0().py_0()
+        .appearance(false)
+        .bordered(false)
+        .focus_bordered(false)
+        .w_full()
+        .min_w(ui_rem(0.))
+        .px_0()
+        .py_0()
         .line_height(ui_rem(if title { 24. } else { 20. }))
         .text_size(ui_rem(if title { 18. } else { 13. }))
         .font_family(crate::platform::ui_font())
-        .font_weight(if title { FontWeight::BOLD } else { FontWeight::NORMAL })
+        .font_weight(if title {
+            FontWeight::BOLD
+        } else {
+            FontWeight::NORMAL
+        })
 }
 
 fn inline_rename(key: &DocKey, params: &DrawerSearchParams) -> Option<AnyElement> {
-    if params.rename_target.as_ref() != Some(key) { return None; }
+    if params.rename_target.as_ref() != Some(key) {
+        return None;
+    }
     let input = params.rename_input.as_ref()?;
-    Some(div().id("sidebar_rename_box").debug_selector(|| "sidebar_rename_box".into())
-        .key_context("InlineRename")
-        .min_w(ui_rem(0.)).w_full().h(ui_rem(20.))
-        .text_size(ui_rem(13.)).font_weight(FontWeight::NORMAL).line_height(ui_rem(20.))
-        .child(Styled::h(render_input(input, false), ui_rem(20.)))
-        .when_some(params.on_cancel_rename.clone(), |el, cancel| {
-            el.on_mouse_down_out(move |_, window, cx| cancel(window, cx))
-        }).into_any_element())
+    Some(
+        div()
+            .id("sidebar_rename_box")
+            .debug_selector(|| "sidebar_rename_box".into())
+            .key_context("InlineRename")
+            .min_w(ui_rem(0.))
+            .w_full()
+            .h(ui_rem(20.))
+            .text_size(ui_rem(13.))
+            .font_weight(FontWeight::NORMAL)
+            .line_height(ui_rem(20.))
+            .child(Styled::h(render_input(input, false), ui_rem(20.)))
+            .when_some(params.on_cancel_rename.clone(), |el, cancel| {
+                el.on_mouse_down_out(move |_, window, cx| cancel(window, cx))
+            })
+            .into_any_element(),
+    )
 }
 
 const TREE_DIR_ROW_H: f32 = 48.0;
@@ -985,7 +1160,10 @@ fn fading_reveal(
     let width_hint = if width_hint > 0.0 { width_hint } else { 240.0 };
     let animated = wrapped
         .flex_shrink_0()
-        .opacity(crate::views::motion::folder_content_opacity(sample.value, expanded));
+        .opacity(crate::views::motion::folder_content_opacity(
+            sample.value,
+            expanded,
+        ));
     div()
         .relative()
         .w_full()
@@ -1086,10 +1264,18 @@ pub fn visible_folder_rows(
 
 /// A collapsed folder keeps only the singly selected file, with its real relative path.
 /// The projection is display-only: the tree, file identity and rename target stay intact.
-fn retained_file(nodes: &[FileTreeNode], parent: &std::path::Path, params: &DrawerSearchParams) -> Option<FileTreeNode> {
+fn retained_file(
+    nodes: &[FileTreeNode],
+    parent: &std::path::Path,
+    params: &DrawerSearchParams,
+) -> Option<FileTreeNode> {
     let mut node = find_retained_file(nodes, parent, &params.selection, &params.hidden_paths)?;
     let selected = node.path.clone();
-    node.name = selected.strip_prefix(parent).ok()?.to_string_lossy().into_owned();
+    node.name = selected
+        .strip_prefix(parent)
+        .ok()?
+        .to_string_lossy()
+        .into_owned();
     Some(node)
 }
 
@@ -1122,7 +1308,10 @@ fn render_folder_row(
     strings: &'static I18nStrings,
 ) -> AnyElement {
     let tooltip_colors = theme.tooltip_colors();
-    let short_date = spec.mtime.and_then(format_short_month_day).map(str::to_string);
+    let short_date = spec
+        .mtime
+        .and_then(format_short_month_day)
+        .map(str::to_string);
     let tooltip_mtime = spec.mtime.map(str::to_string);
     let tooltip_title = spec.tooltip_title;
     let key = DocKey::Path(spec.path.clone());
@@ -1155,11 +1344,8 @@ fn render_folder_row(
             theme.text_primary.opacity(0.78),
         )
     };
-    let icon_color = crate::views::motion::lerp_hsla(
-        closed_icon_color,
-        open_icon_color,
-        spec.sample.value,
-    );
+    let icon_color =
+        crate::views::motion::lerp_hsla(closed_icon_color, open_icon_color, spec.sample.value);
     let folder_svg = svg()
         .path(folder_icon)
         .size(ui_rem(14.))
@@ -1206,30 +1392,28 @@ fn render_folder_row(
                 })
                 .child(folder_svg),
         )
-        .child(
-            inline_rename(&key, params).unwrap_or_else(|| {
-                div()
-                    .id(spec.name_id)
-                    .debug_selector(move || name_selector.clone())
-                    .flex_1()
-                    .w_full()
-                    .min_w(ui_rem(0.))
-                    .truncate()
-                    .text_size(ui_rem(13.))
-                    .font_weight(spec.font_weight)
-                    .text_color(text_color)
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(handler) = &name_handler {
-                            handler(&DocKey::Path(select_path.clone()), event, true, window, cx);
-                        } else if let Some(select) = &select_directory {
-                            select(&select_path, event.click_count == 2, window, cx);
-                        }
-                    })
-                    .child(spec.name)
-                    .into_any_element()
-            }),
-        )
+        .child(inline_rename(&key, params).unwrap_or_else(|| {
+            div()
+                .id(spec.name_id)
+                .debug_selector(move || name_selector.clone())
+                .flex_1()
+                .w_full()
+                .min_w(ui_rem(0.))
+                .truncate()
+                .text_size(ui_rem(13.))
+                .font_weight(spec.font_weight)
+                .text_color(text_color)
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(handler) = &name_handler {
+                        handler(&DocKey::Path(select_path.clone()), event, true, window, cx);
+                    } else if let Some(select) = &select_directory {
+                        select(&select_path, event.click_count == 2, window, cx);
+                    }
+                })
+                .child(spec.name)
+                .into_any_element()
+        }))
         .when(spec.is_missing, |d| {
             d.child(
                 div()
@@ -1278,11 +1462,12 @@ fn render_folder_row(
     let dir_path = spec.path.clone();
     let is_pinned = params.pinned_paths.contains(spec.path);
     let is_renaming = params.rename_target.as_ref() == Some(&key);
-    let mut hover_actions = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .child(path_actions(spec.path.clone(), params, theme, strings));
+    let mut hover_actions = div().flex().items_center().gap_1().child(path_actions(
+        spec.path.clone(),
+        params,
+        theme,
+        strings,
+    ));
     if let Some(on_new_file) = on_new_file {
         hover_actions = hover_actions.child(
             div()
@@ -1334,7 +1519,8 @@ fn render_folder_row(
         .tooltip(move |_window, cx| {
             let t = tooltip_title.clone();
             let sub = tooltip_mtime.clone();
-            cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors)).into()
+            cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors))
+                .into()
         })
         .child(left_part)
         .when(is_pinned, |el| {
@@ -1401,15 +1587,13 @@ fn render_file_tree_nodes(
             let p = node.path.clone();
             let on_toggle = on_toggle_folder.clone();
             let is_expanded = node.is_expanded;
-            let sample = params
-                .folder_motions
-                .get(&node.path)
-                .copied()
-                .unwrap_or(crate::views::motion::SpringSample {
+            let sample = params.folder_motions.get(&node.path).copied().unwrap_or(
+                crate::views::motion::SpringSample {
                     value: if is_expanded { 1.0 } else { 0.0 },
                     velocity: 0.0,
                     running: false,
-                });
+                },
+            );
             let is_dimmed = !node.has_notes;
             let dir_font_weight = if is_dimmed {
                 FontWeight::NORMAL
@@ -1428,13 +1612,22 @@ fn render_file_tree_nodes(
                     dimmed: is_dimmed,
                     font_weight: dir_font_weight,
                     padding_left: row_pl,
-                    row_id: SharedString::from(format!("drawer_tree_dir_{}_{}_{}", root_idx, depth, node_idx)),
+                    row_id: SharedString::from(format!(
+                        "drawer_tree_dir_{}_{}_{}",
+                        root_idx, depth, node_idx
+                    )),
                     group: "drawer_dir_row",
-                    toggle_id: SharedString::from(format!("drawer_dir_toggle:{}", node.path.display())),
+                    toggle_id: SharedString::from(format!(
+                        "drawer_dir_toggle:{}",
+                        node.path.display()
+                    )),
                     toggle_selector: format!("drawer_dir_toggle:{}", node.path.display()),
                     name_id: SharedString::from(format!("drawer_dir_name:{}", node.path.display())),
                     name_selector: format!("drawer_dir_name:{}", node.path.display()),
-                    new_file_btn_id: SharedString::from(format!("btn_new_file_dir_{}_{}_{}", root_idx, depth, node_idx)),
+                    new_file_btn_id: SharedString::from(format!(
+                        "btn_new_file_dir_{}_{}_{}",
+                        root_idx, depth, node_idx
+                    )),
                     is_missing: false,
                     is_deferred: false,
                     on_toggle: Arc::new(move |window, cx| on_toggle(root_idx, &p, window, cx)),
@@ -1448,11 +1641,26 @@ fn render_file_tree_nodes(
             if !is_expanded {
                 if let Some(file) = retained_file(&node.children, &node.path, params) {
                     let mut retained = Vec::new();
-                    render_file_tree_nodes(std::slice::from_ref(&file), depth + 1, root_idx, open_docs, active_key,
-                        theme, strings, q_lower, params, None, on_toggle_folder,
-                        on_select_file, on_rename_file, on_close_doc, &mut retained);
+                    render_file_tree_nodes(
+                        std::slice::from_ref(&file),
+                        depth + 1,
+                        root_idx,
+                        open_docs,
+                        active_key,
+                        theme,
+                        strings,
+                        q_lower,
+                        params,
+                        None,
+                        on_toggle_folder,
+                        on_select_file,
+                        on_rename_file,
+                        on_close_doc,
+                        &mut retained,
+                    );
                     if !retained.is_empty() {
-                        dir_group = dir_group.child(div().pt_1().flex().flex_col().gap_1().children(retained));
+                        dir_group = dir_group
+                            .child(div().pt_1().flex().flex_col().gap_1().children(retained));
                     }
                     child_extra_hidden = Some(file.path);
                 }
@@ -1500,7 +1708,11 @@ fn render_file_tree_nodes(
             let file_name = node.name.clone();
             let tooltip_name = file_name.clone();
             let tooltip_mtime = node.mtime.clone();
-            let short_date = node.mtime.as_deref().and_then(format_short_month_day).map(str::to_string);
+            let short_date = node
+                .mtime
+                .as_deref()
+                .and_then(format_short_month_day)
+                .map(str::to_string);
             let on_select = on_select_file.clone();
             let on_rename = on_rename_file.clone();
             let on_close = on_close_doc.clone();
@@ -1512,9 +1724,16 @@ fn render_file_tree_nodes(
             let row_key = target_key.clone();
             let hover_bg = theme.hover_bg();
             let btn_hover_bg = theme.text_primary.opacity(0.10);
-            let mut item = div().relative()
-                .child(crate::views::sidebar_selection::row_anchor(params.selection.clone(), target_key.clone()))
-                .id(SharedString::from(format!("drawer_tree_file:{}", p.display())))
+            let mut item = div()
+                .relative()
+                .child(crate::views::sidebar_selection::row_anchor(
+                    params.selection.clone(),
+                    target_key.clone(),
+                ))
+                .id(SharedString::from(format!(
+                    "drawer_tree_file:{}",
+                    p.display()
+                )))
                 .debug_selector(move || selector.clone())
                 .group("drawer_file_row")
                 .w_full()
@@ -1532,7 +1751,8 @@ fn render_file_tree_nodes(
                 .tooltip(move |_window, cx| {
                     let t = tooltip_name.clone();
                     let sub = tooltip_mtime.clone();
-                    cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors)).into()
+                    cx.new(|_| TooltipView::with_subtitle(t, sub, tooltip_colors))
+                        .into()
                 })
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     if let Some(handler) = &row_handler {
@@ -1550,12 +1770,19 @@ fn render_file_tree_nodes(
                     .text_color(theme.selection_text())
                     .font_weight(FontWeight::NORMAL);
             } else {
-                item = item
-                    .text_color(theme.text_primary);
+                item = item.text_color(theme.text_primary);
             }
 
-            let title_el = inline_rename(&target_key, params).unwrap_or_else(|| div()
-                .flex_1().w_full().min_w(ui_rem(0.)).truncate().text_size(ui_rem(13.)).child(file_name).into_any_element());
+            let title_el = inline_rename(&target_key, params).unwrap_or_else(|| {
+                div()
+                    .flex_1()
+                    .w_full()
+                    .min_w(ui_rem(0.))
+                    .truncate()
+                    .text_size(ui_rem(13.))
+                    .child(file_name)
+                    .into_any_element()
+            });
 
             let file_icon_color = if is_active {
                 theme.selection_text()
@@ -1576,8 +1803,21 @@ fn render_file_tree_nodes(
                 .h(ui_rem(20.))
                 .line_height(ui_rem(20.))
                 .overflow_hidden()
-                .child(div().size(ui_rem(16.)).flex_shrink_0().flex().items_center().justify_center()
-                    .child(svg().path("icons/file.svg").size(ui_rem(14.)).flex_shrink_0().text_color(file_icon_color)))
+                .child(
+                    div()
+                        .size(ui_rem(16.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .path("icons/file.svg")
+                                .size(ui_rem(14.))
+                                .flex_shrink_0()
+                                .text_color(file_icon_color),
+                        ),
+                )
                 .child(title_el);
             let mut file_content = div()
                 .flex()
@@ -1610,7 +1850,10 @@ fn render_file_tree_nodes(
             } else {
                 div().flex().items_center().gap_1().child(
                     div()
-                        .id(SharedString::from(format!("btn_close_file:{}", node.path.display())))
+                        .id(SharedString::from(format!(
+                            "btn_close_file:{}",
+                            node.path.display()
+                        )))
                         .w(ui_rem(16.))
                         .h(ui_rem(16.))
                         .rounded(ui_rem(3.))
@@ -1619,7 +1862,12 @@ fn render_file_tree_nodes(
                         .justify_center()
                         .text_size(ui_rem(12.))
                         .text_color(theme.text_muted)
-                        .tooltip(move |_, cx| cx.new(|_| TooltipView::new(strings.trash_file.to_string(), tooltip_colors)).into())
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| {
+                                TooltipView::new(strings.trash_file.to_string(), tooltip_colors)
+                            })
+                            .into()
+                        })
                         .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
                         .on_mouse_down(MouseButton::Left, move |_e, window, cx| {
                             cx.stop_propagation();
@@ -1649,7 +1897,10 @@ fn render_file_tree_nodes(
                         theme,
                     ))
                 });
-            out.push(path_context_menu(row_el, node.path.clone(), false, params, theme, strings).into_any_element());
+            out.push(
+                path_context_menu(row_el, node.path.clone(), false, params, theme, strings)
+                    .into_any_element(),
+            );
         }
     }
 }
@@ -1680,15 +1931,13 @@ fn render_outline_nodes(
 
         let has_children = !node.children.is_empty();
         let is_expanded = !params.collapsed_outline.contains(&node.key);
-        let sample = params
-            .outline_motions
-            .get(&node.key)
-            .copied()
-            .unwrap_or(crate::views::motion::SpringSample {
+        let sample = params.outline_motions.get(&node.key).copied().unwrap_or(
+            crate::views::motion::SpringSample {
                 value: if is_expanded { 1.0 } else { 0.0 },
                 velocity: 0.0,
                 running: false,
-            });
+            },
+        );
 
         let heading_text = node.text.clone();
         let tooltip_heading = heading_text.clone();
@@ -1857,7 +2106,11 @@ where
         .justify_center()
         .on_mouse_down(MouseButton::Left, handler);
 
-    let color = if active { theme.selection_text() } else { theme.text_muted };
+    let color = if active {
+        theme.selection_text()
+    } else {
+        theme.text_muted
+    };
     let icon_el = svg().path(icon_path).size(ui_rem(16.)).text_color(color);
 
     if active {
@@ -1865,9 +2118,7 @@ where
         // lone active button such as an action stays unfilled.
         base.rounded(ui_rem(6.)).child(icon_el)
     } else {
-        base.rounded(ui_rem(6.))
-
-            .child(icon_el)
+        base.rounded(ui_rem(6.)).child(icon_el)
     }
 }
 
@@ -1877,45 +2128,103 @@ fn pin_rank(pinned: &[PathBuf], path: &std::path::Path) -> usize {
 }
 
 /// Pinned marker; clicking it unpins without opening the row.
-fn pin_badge(path: &std::path::Path, params: &DrawerSearchParams, theme: &ThemeColors, strings: &'static I18nStrings) -> Stateful<Div> {
-    let icon = svg().path("icons/pin.svg").size(ui_rem(12.)).flex_shrink_0().text_color(theme.text_muted);
-    let mut badge = div().id(SharedString::from(format!("sidebar_unpin:{}", path.display())))
-        .size(ui_rem(16.)).flex().flex_shrink_0().items_center().justify_center().rounded(ui_rem(3.))
+fn pin_badge(
+    path: &std::path::Path,
+    params: &DrawerSearchParams,
+    theme: &ThemeColors,
+    strings: &'static I18nStrings,
+) -> Stateful<Div> {
+    let icon = svg()
+        .path("icons/pin.svg")
+        .size(ui_rem(12.))
+        .flex_shrink_0()
+        .text_color(theme.text_muted);
+    let mut badge = div()
+        .id(SharedString::from(format!(
+            "sidebar_unpin:{}",
+            path.display()
+        )))
+        .size(ui_rem(16.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(ui_rem(3.))
         .child(icon);
     if let Some(callback) = params.on_toggle_pin.clone() {
         let target = path.to_path_buf();
         let hover = theme.hover_bg();
         let tooltip_colors = theme.tooltip_colors();
-        badge = badge.cursor_pointer().hover(move |s| s.bg(hover))
-            .tooltip(move |_, cx| cx.new(|_| TooltipView::new(strings.unpin.to_string(), tooltip_colors)).into())
+        badge = badge
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(move |_, cx| {
+                cx.new(|_| TooltipView::new(strings.unpin.to_string(), tooltip_colors))
+                    .into()
+            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| { cx.stop_propagation(); callback(&target, window, cx); });
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                callback(&target, window, cx);
+            });
     }
     badge
 }
 
-fn path_actions(path: PathBuf, params: &DrawerSearchParams, theme: &ThemeColors, strings: &'static I18nStrings) -> Div {
+fn path_actions(
+    path: PathBuf,
+    params: &DrawerSearchParams,
+    theme: &ThemeColors,
+    strings: &'static I18nStrings,
+) -> Div {
     let mut actions = div().flex().items_center().gap_1().flex_shrink_0();
     let btn_hover_bg = theme.text_primary.opacity(0.10);
     let tooltip_colors = theme.tooltip_colors();
-    for (suffix, label, title, callback) in [
-        ("remove", "−", strings.remove_from_sidebar, params.on_remove_path.clone()),
-    ] {
+    for (suffix, label, title, callback) in [(
+        "remove",
+        "−",
+        strings.remove_from_sidebar,
+        params.on_remove_path.clone(),
+    )] {
         if let Some(callback) = callback {
             let target = path.clone();
-            actions = actions.child(div().id(SharedString::from(format!("sidebar_{suffix}:{}", path.display())))
-                .size(ui_rem(16.)).flex().items_center().justify_center().rounded(ui_rem(3.)).cursor_pointer().text_size(ui_rem(12.))
-                .text_color(theme.text_muted)
-                .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
-                .tooltip(move |_,cx| cx.new(|_| TooltipView::new(title.to_string(), tooltip_colors)).into())
-                .on_mouse_down(MouseButton::Left,move |_,window,cx| {cx.stop_propagation();callback(&target,window,cx);}).child(label));
+            actions = actions.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "sidebar_{suffix}:{}",
+                        path.display()
+                    )))
+                    .size(ui_rem(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(ui_rem(3.))
+                    .cursor_pointer()
+                    .text_size(ui_rem(12.))
+                    .text_color(theme.text_muted)
+                    .hover(move |s| s.bg(btn_hover_bg).text_color(theme.text_primary))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| TooltipView::new(title.to_string(), tooltip_colors))
+                            .into()
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        callback(&target, window, cx);
+                    })
+                    .child(label),
+            );
         }
     }
     actions
 }
 
 fn path_context_menu<E: InteractiveElement + ParentElement + Styled + IntoElement + 'static>(
-    element: E, path: PathBuf, is_dir: bool, params: &DrawerSearchParams, theme: &ThemeColors, strings: &'static I18nStrings,
+    element: E,
+    path: PathBuf,
+    is_dir: bool,
+    params: &DrawerSearchParams,
+    theme: &ThemeColors,
+    strings: &'static I18nStrings,
 ) -> impl IntoElement {
     let pin = params.on_toggle_pin.clone();
     let is_pinned = params.pinned_paths.contains(&path);
@@ -1926,37 +2235,60 @@ fn path_context_menu<E: InteractiveElement + ParentElement + Styled + IntoElemen
     let new_folder = params.on_new_folder.clone().filter(|_| is_dir);
     element.context_menu(move |mut menu, _, _| {
         if let Some(callback) = &new_file {
-            let callback = callback.clone(); let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(strings.new_file)
-                .on_click(move |_,window,cx| callback(&path,window,cx)));
+            let callback = callback.clone();
+            let path = path.clone();
+            menu = menu.item(
+                PopupMenuItem::new(strings.new_file)
+                    .on_click(move |_, window, cx| callback(&path, window, cx)),
+            );
         }
         if let Some(callback) = &new_folder {
-            let callback = callback.clone(); let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(strings.new_folder)
-                .on_click(move |_,window,cx| callback(&path,window,cx)));
+            let callback = callback.clone();
+            let path = path.clone();
+            menu = menu.item(
+                PopupMenuItem::new(strings.new_folder)
+                    .on_click(move |_, window, cx| callback(&path, window, cx)),
+            );
         }
         if new_file.is_some() || new_folder.is_some() {
             menu = menu.separator();
         }
         if let Some(callback) = &pin {
-            let callback = callback.clone(); let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(if is_pinned { strings.unpin } else { strings.pin_to_top })
-                .on_click(move |_,window,cx| callback(&path,window,cx)));
+            let callback = callback.clone();
+            let path = path.clone();
+            menu = menu.item(
+                PopupMenuItem::new(if is_pinned {
+                    strings.unpin
+                } else {
+                    strings.pin_to_top
+                })
+                .on_click(move |_, window, cx| callback(&path, window, cx)),
+            );
         }
         if let Some(callback) = &remove {
-            let callback = callback.clone(); let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(strings.remove_from_sidebar)
-                .on_click(move |_,window,cx| callback(&path,window,cx)));
+            let callback = callback.clone();
+            let path = path.clone();
+            menu = menu.item(
+                PopupMenuItem::new(strings.remove_from_sidebar)
+                    .on_click(move |_, window, cx| callback(&path, window, cx)),
+            );
         }
         {
             let path = path.clone();
-            menu = menu.item(PopupMenuItem::new(strings.reveal_in_folder)
-                .on_click(move |_, _, cx| crate::platform::reveal_in_folder(&path, cx)));
+            menu = menu.item(
+                PopupMenuItem::new(strings.reveal_in_folder)
+                    .on_click(move |_, _, cx| crate::platform::reveal_in_folder(&path, cx)),
+            );
         }
         if let Some(callback) = &trash {
-            let callback = callback.clone(); let path = path.clone();
-            menu = menu.item(PopupMenuItem::element(move |_,_| div().text_color(danger).child(strings.trash_file))
-                .on_click(move |_,window,cx| callback(&path,window,cx)));
+            let callback = callback.clone();
+            let path = path.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    div().text_color(danger).child(strings.trash_file)
+                })
+                .on_click(move |_, window, cx| callback(&path, window, cx)),
+            );
         }
         menu
     })
@@ -1969,26 +2301,45 @@ mod collapsed_selection_tests {
     #[test]
     fn collapsed_projection_preserves_identity_and_respects_selection_and_hidden_paths() {
         let file = FileTreeNode {
-            path: PathBuf::from("root/nested/note.md"), name: "note.md".into(),
-            is_dir: false, is_expanded: false, children: vec![], mtime: Some("today".into()),
+            path: PathBuf::from("root/nested/note.md"),
+            name: "note.md".into(),
+            is_dir: false,
+            is_expanded: false,
+            children: vec![],
+            mtime: Some("today".into()),
             has_notes: false,
         };
         let tree = vec![FileTreeNode {
-            path: PathBuf::from("root/nested"), name: "nested".into(),
-            is_dir: true, is_expanded: false, children: vec![file.clone()], mtime: None,
+            path: PathBuf::from("root/nested"),
+            name: "nested".into(),
+            is_dir: true,
+            is_expanded: false,
+            children: vec![file.clone()],
+            mtime: None,
             has_notes: true,
         }];
         let mut params = DrawerSearchParams::default();
-        params.selection.lock().unwrap().click(DocKey::Path(file.path.clone()), false, false);
+        params
+            .selection
+            .lock()
+            .unwrap()
+            .click(DocKey::Path(file.path.clone()), false, false);
         let projected = retained_file(&tree, std::path::Path::new("root"), &params).unwrap();
-        assert_eq!(projected.name, PathBuf::from("nested").join("note.md").to_string_lossy());
+        assert_eq!(
+            projected.name,
+            PathBuf::from("nested").join("note.md").to_string_lossy()
+        );
         assert_eq!(projected.path, file.path);
         assert_eq!(projected.mtime, file.mtime);
         assert_eq!(tree[0].children[0], file);
         params.hidden_paths.push(PathBuf::from("root/nested"));
         assert!(retained_file(&tree, std::path::Path::new("root"), &params).is_none());
         params.hidden_paths.clear();
-        params.selection.lock().unwrap().click(DocKey::Path("other.md".into()), false, true);
+        params
+            .selection
+            .lock()
+            .unwrap()
+            .click(DocKey::Path("other.md".into()), false, true);
         assert!(retained_file(&tree, std::path::Path::new("root"), &params).is_none());
     }
 }
@@ -2001,12 +2352,36 @@ mod outline_tree_tests {
     #[test]
     fn outline_tree_nests_skipped_levels_and_tracks_duplicates() {
         let headings = vec![
-            HeadingItem { level: 3, text: "Intro".into(), block_index: 0 },
-            HeadingItem { level: 1, text: "Chapter".into(), block_index: 1 },
-            HeadingItem { level: 3, text: "Section".into(), block_index: 2 },
-            HeadingItem { level: 4, text: "Detail".into(), block_index: 3 },
-            HeadingItem { level: 2, text: "Section".into(), block_index: 4 },
-            HeadingItem { level: 3, text: "Section".into(), block_index: 5 },
+            HeadingItem {
+                level: 3,
+                text: "Intro".into(),
+                block_index: 0,
+            },
+            HeadingItem {
+                level: 1,
+                text: "Chapter".into(),
+                block_index: 1,
+            },
+            HeadingItem {
+                level: 3,
+                text: "Section".into(),
+                block_index: 2,
+            },
+            HeadingItem {
+                level: 4,
+                text: "Detail".into(),
+                block_index: 3,
+            },
+            HeadingItem {
+                level: 2,
+                text: "Section".into(),
+                block_index: 4,
+            },
+            HeadingItem {
+                level: 3,
+                text: "Section".into(),
+                block_index: 5,
+            },
         ];
         let tree = build_outline_tree(&headings);
         assert_eq!(tree.len(), 2);
@@ -2025,8 +2400,14 @@ mod outline_tree_tests {
 
     #[test]
     fn short_month_day_extracts_mm_dd_and_handles_fallbacks() {
-        assert_eq!(super::format_short_month_day("2026/12/09 15:49"), Some("12/09"));
-        assert_eq!(super::format_short_month_day("1970/01/01 00:00"), Some("01/01"));
+        assert_eq!(
+            super::format_short_month_day("2026/12/09 15:49"),
+            Some("12/09")
+        );
+        assert_eq!(
+            super::format_short_month_day("1970/01/01 00:00"),
+            Some("01/01")
+        );
         assert_eq!(super::format_short_month_day("today"), Some("today"));
         assert_eq!(super::format_short_month_day(""), None);
     }

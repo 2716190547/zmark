@@ -1,7 +1,7 @@
-use zmark_app::{assets::AppAssets, state::AppState, views::workspace::WorkspaceView};
-use zmark_core::{config::Preferences, document::Document};
 use gpui::*;
 use std::{path::PathBuf, time::Duration};
+use zmark_app::{assets::AppAssets, state::AppState, views::workspace::WorkspaceView};
+use zmark_core::{config::Preferences, document::Document};
 fn main() {
     let root = PathBuf::from(std::env::args().nth(1).expect("isolated fixture directory"));
     let document = Document::from_file(root.join("note.md")).expect("fixture document");

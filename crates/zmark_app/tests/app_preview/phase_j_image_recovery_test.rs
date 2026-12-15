@@ -89,10 +89,10 @@ fn candidates_are_bounded_and_stale_files_are_rejected() {
 async fn clicking_recovery_changes_only_selected_reference_and_can_undo(
     cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/pic.png"), b"fixture").unwrap();
@@ -139,10 +139,10 @@ async fn clicking_recovery_changes_only_selected_reference_and_can_undo(
 
 #[gpui::test]
 async fn entity_like_filename_round_trips_through_preview(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     let image_path = dir.path().join("assets/a&amp;b.png");
@@ -204,11 +204,11 @@ async fn entity_like_filename_round_trips_through_preview(cx: &mut gpui::TestApp
 
 #[gpui::test]
 async fn recovery_undo_redo_shortcuts_follow_autosave_to_disk(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
+    use std::time::Duration;
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
-    use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/pic.png"), b"fixture").unwrap();
@@ -249,11 +249,19 @@ async fn recovery_undo_redo_shortcuts_follow_autosave_to_disk(cx: &mut gpui::Tes
     );
     cx.simulate_keystrokes("secondary-z");
     cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(view.read(cx).state.editor.to_text(), "![x](assets/pic.png)", "Preview focus cannot undo hidden source"));
-    cx.update(|window, cx| view.update(cx, |ws, cx| {
-        ws.set_view_mode(ViewMode::Source, cx);
-        window.focus(&ws.focus_handle, cx);
-    }));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).state.editor.to_text(),
+            "![x](assets/pic.png)",
+            "Preview focus cannot undo hidden source"
+        )
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.set_view_mode(ViewMode::Source, cx);
+            window.focus(&ws.focus_handle, cx);
+        })
+    });
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.simulate_keystrokes("secondary-z");
@@ -276,11 +284,11 @@ async fn recovery_undo_redo_shortcuts_follow_autosave_to_disk(cx: &mut gpui::Tes
 async fn pending_autosaves_survive_switching_and_editing_another_document(
     cx: &mut gpui::TestAppContext,
 ) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
+    use std::time::Duration;
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
-    use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/pic.png"), b"fixture").unwrap();
@@ -341,11 +349,11 @@ async fn pending_autosaves_survive_switching_and_editing_another_document(
 
 #[gpui::test]
 async fn pending_autosave_follows_renamed_document_key(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
+    use std::time::Duration;
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
-    use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/pic.png"), b"fixture").unwrap();
@@ -397,10 +405,10 @@ async fn pending_autosave_follows_renamed_document_key(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 async fn background_tasks_do_not_retain_workspace(cx: &mut gpui::TestAppContext) {
+    use gpui::{point, px, size, Bounds};
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{point, px, size, Bounds};
     let mut state = AppState::new_isolated(Document::new_scratch());
     state.preferences.auto_save = true;
     state.preferences.auto_save_delay_ms = 60_000;
@@ -436,7 +444,8 @@ async fn switching_documents_warms_only_their_fenced_languages_without_edit(
 ) {
     use zmark_app::{
         state::{AppState, ViewMode},
-        syntax::WarmState, views::workspace::WorkspaceView,
+        syntax::WarmState,
+        views::workspace::WorkspaceView,
     };
     use zmark_core::document::Document;
     let dir = tempfile::tempdir().unwrap();
@@ -492,10 +501,10 @@ async fn switching_documents_warms_only_their_fenced_languages_without_edit(
 
 #[gpui::test]
 async fn recovery_respects_manual_save_preference(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext};
     use zmark_app::state::{AppState, ViewMode};
     use zmark_app::views::workspace::WorkspaceView;
     use zmark_core::document::Document;
-    use gpui::{Modifiers, MouseButton, VisualTestContext};
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     std::fs::write(dir.path().join("assets/pic.png"), b"fixture").unwrap();

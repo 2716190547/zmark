@@ -16,22 +16,34 @@ fn contrast_ratio(a: Hsla, b: Hsla) -> f64 {
 /// Keep the requested hue and change its tone only as far as the backgrounds require.
 fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> Hsla {
     let score = |c| {
-        backgrounds.iter().map(|&bg| contrast_ratio(c, bg)).fold(f64::INFINITY, f64::min)
+        backgrounds
+            .iter()
+            .map(|&bg| contrast_ratio(c, bg))
+            .fold(f64::INFINITY, f64::min)
     };
-    if score(fg) >= minimum { return fg; }
-    let end = if score(black()) > score(white()) { black() } else { white() };
-    (1..=10).map(|step| fg.blend(end.opacity(step as f32 / 10.0)))
-        .find(|&c| score(c) >= minimum).unwrap_or(end)
+    if score(fg) >= minimum {
+        return fg;
+    }
+    let end = if score(black()) > score(white()) {
+        black()
+    } else {
+        white()
+    };
+    (1..=10)
+        .map(|step| fg.blend(end.opacity(step as f32 / 10.0)))
+        .find(|&c| score(c) >= minimum)
+        .unwrap_or(end)
 }
 
 pub fn init_components(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
         gpui_component::init(cx);
-        gpui_component::Theme::set_scrollbar_mode(
-            gpui_component::scroll::ScrollbarMode::Hover,
-            cx,
-        );
-        cx.bind_keys([KeyBinding::new("escape", crate::actions::CancelRename, Some("InlineRename"))]);
+        gpui_component::Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Hover, cx);
+        cx.bind_keys([KeyBinding::new(
+            "escape",
+            crate::actions::CancelRename,
+            Some("InlineRename"),
+        )]);
     }
 }
 
@@ -67,8 +79,12 @@ fn sync_component_font(cx: &mut App) {
 }
 
 pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
-    use gpui_component::{Theme, ThemeMode, scroll::ScrollbarMode};
-    let mode = if theme.is_dark { ThemeMode::Dark } else { ThemeMode::Light };
+    use gpui_component::{scroll::ScrollbarMode, Theme, ThemeMode};
+    let mode = if theme.is_dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
     if Theme::global(cx).mode != mode {
         Theme::change(mode, None, cx);
     }
@@ -215,11 +231,23 @@ impl ThemeColors {
         // Every palette: nodes and labels sit lighter than the canvas (light themes mix in white,
         // dark themes mix in the text colour). Outlines carry the tint, edges stay neutral.
         let lift = |white_alpha: f32, ink_alpha: f32| {
-            if self.is_dark { canvas.blend(self.text_primary.opacity(ink_alpha)) } else { canvas.blend(white().opacity(white_alpha)) }
+            if self.is_dark {
+                canvas.blend(self.text_primary.opacity(ink_alpha))
+            } else {
+                canvas.blend(white().opacity(white_alpha))
+            }
         };
         let node = lift(0.75, 0.07).blend(tint.opacity(if self.is_dark { 0.16 } else { 0.08 }));
-        let edge = readable(canvas.blend(self.text_muted.opacity(0.9)), [canvas, group], 3.0);
-        let outline = readable(self.text_muted.blend(tint.opacity(0.75)), [canvas, group, node], 3.0);
+        let edge = readable(
+            canvas.blend(self.text_muted.opacity(0.9)),
+            [canvas, group],
+            3.0,
+        );
+        let outline = readable(
+            self.text_muted.blend(tint.opacity(0.75)),
+            [canvas, group, node],
+            3.0,
+        );
         let label = lift(0.6, 0.06);
         DiagramPalette {
             dark: self.is_dark,
@@ -252,14 +280,24 @@ impl ThemeColors {
         } else {
             (accent.s.clamp(0.24, 0.85), accent.l.clamp(0.45, 0.56), 0.35)
         };
-        let bg = Hsla { h: accent.h, s, l, a };
+        let bg = Hsla {
+            h: accent.h,
+            s,
+            l,
+            a,
+        };
         if self.is_dark {
             let mut best = bg;
             let blended = self.surface.blend(bg);
             if contrast_ratio(self.text_primary, blended) < 2.6 {
                 let dark_l = accent.l.clamp(0.38, 0.56);
                 for candidate_a in [0.30, 0.28, 0.24] {
-                    let candidate = Hsla { h: accent.h, s, l: dark_l, a: candidate_a };
+                    let candidate = Hsla {
+                        h: accent.h,
+                        s,
+                        l: dark_l,
+                        a: candidate_a,
+                    };
                     let over = self.surface.blend(candidate);
                     if contrast_ratio(over, self.surface) >= 1.45
                         && contrast_ratio(self.text_primary, over) >= 2.6
@@ -287,9 +325,19 @@ impl ThemeColors {
 
     pub fn inactive_selection_bg(&self) -> Hsla {
         if self.is_dark {
-            Hsla { h: 212.0 / 360.0, s: 0.10, l: 0.65, a: 0.20 }
+            Hsla {
+                h: 212.0 / 360.0,
+                s: 0.10,
+                l: 0.65,
+                a: 0.20,
+            }
         } else {
-            Hsla { h: 212.0 / 360.0, s: 0.08, l: 0.50, a: 0.20 }
+            Hsla {
+                h: 212.0 / 360.0,
+                s: 0.08,
+                l: 0.50,
+                a: 0.20,
+            }
         }
     }
 
@@ -312,7 +360,12 @@ impl ThemeColors {
                         native_bg.s.clamp(0.55, 0.88)
                     };
                     let a = if self.is_dark { 0.36 } else { 0.30 };
-                    return Hsla { h: native_bg.h, s, l: 0.56, a };
+                    return Hsla {
+                        h: native_bg.h,
+                        s,
+                        l: 0.56,
+                        a,
+                    };
                 }
                 return native_bg;
             }
@@ -322,7 +375,11 @@ impl ThemeColors {
 
     /// Shared control selection, independent of document text selection.
     pub fn destructive_text(&self) -> Hsla {
-        if self.is_dark { rgb(0xff8a80).into() } else { rgb(0xb42318).into() }
+        if self.is_dark {
+            rgb(0xff8a80).into()
+        } else {
+            rgb(0xb42318).into()
+        }
     }
 
     /// Readable warm warning text color against the sidebar and window background.
@@ -338,8 +395,14 @@ impl ThemeColors {
     pub fn control_selection_bg(&self) -> Hsla {
         // Only Default uses warm gray; other palettes retain their own accent tint.
         let (tint, weight) = if self.id == "default" {
-            (if self.is_dark { rgb(0xb5b2a5) } else { rgb(0xd4cfb7) },
-             if self.is_dark { 0.24 } else { 0.52 })
+            (
+                if self.is_dark {
+                    rgb(0xb5b2a5)
+                } else {
+                    rgb(0xd4cfb7)
+                },
+                if self.is_dark { 0.24 } else { 0.52 },
+            )
         } else {
             (self.accent.to_rgb(), if self.is_dark { 0.20 } else { 0.12 })
         };
@@ -376,7 +439,11 @@ impl ThemeColors {
 
     /// Reading blocks use warm fills and a sage quote rail on light paper.
     pub fn blockquote_border(&self) -> Hsla {
-        if self.uses_light_paper() { self.accent.opacity(0.76) } else { self.text_primary.opacity(0.15) }
+        if self.uses_light_paper() {
+            self.accent.opacity(0.76)
+        } else {
+            self.text_primary.opacity(0.15)
+        }
     }
 
     pub fn blockquote_bg(&self) -> Hsla {
@@ -384,7 +451,11 @@ impl ThemeColors {
     }
 
     pub fn table_header_bg(&self) -> Hsla {
-        if self.uses_light_paper() { self.code_bg } else { self.text_primary.opacity(0.02) }
+        if self.uses_light_paper() {
+            self.code_bg
+        } else {
+            self.text_primary.opacity(0.02)
+        }
     }
 
     pub fn diagram_surface(&self) -> Hsla {
@@ -393,7 +464,10 @@ impl ThemeColors {
 
     pub fn editor_gutter_colors(&self) -> (Hsla, Hsla) {
         let canvas = [self.reading_surface()];
-        (readable(self.text_muted, canvas, 4.5), readable(self.accent, canvas, 4.5))
+        (
+            readable(self.text_muted, canvas, 4.5),
+            readable(self.accent, canvas, 4.5),
+        )
     }
 
     pub fn code_gutter_color(&self) -> Hsla {
@@ -426,7 +500,10 @@ impl ThemeColors {
             self.native_selection = None;
             return;
         }
-        if self.native_selection.is_none_or(|(was_active, _, _)| was_active != active) {
+        if self
+            .native_selection
+            .is_none_or(|(was_active, _, _)| was_active != active)
+        {
             self.native_selection = crate::platform::text_selection_colors(self.is_dark, active)
                 .map(|(background, foreground)| (active, background, foreground));
         }
@@ -435,8 +512,14 @@ impl ThemeColors {
     /// Adaptive selection text color: primary foreground
     pub fn selection_text(&self) -> Hsla {
         if self.id == "solarized" {
-            if self.is_dark { rgb(0xeee8d5).into() } else { rgb(0x073642).into() }
-        } else { self.text_primary }
+            if self.is_dark {
+                rgb(0xeee8d5).into()
+            } else {
+                rgb(0x073642).into()
+            }
+        } else {
+            self.text_primary
+        }
     }
 
     /// Resolves semantic color for a syntax role in code blocks and editor.
@@ -626,12 +709,12 @@ impl ThemeColors {
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
-                bg: rgb(0x181716).into(),      // Warm deep espresso (#181716)
+                bg: rgb(0x181716).into(), // Warm deep espresso (#181716)
                 surface: rgb(0x21201e).into(), // Warm dark stone surface (#21201E)
-                border: rgb(0x32302d).into(),  // Warm dark hairline divider (#32302D)
+                border: rgb(0x32302d).into(), // Warm dark hairline divider (#32302D)
                 text_primary: rgb(0xf3f1ed).into(), // Warm light stone text (#F3F1ED)
-                text_muted: rgb(0x938e86).into(),   // Warm muted secondary text (#938E86)
-                accent: rgb(0x82a186).into(),  // Muted sage gray-green highlight (#82A186)
+                text_muted: rgb(0x938e86).into(), // Warm muted secondary text (#938E86)
+                accent: rgb(0x82a186).into(), // Muted sage gray-green highlight (#82A186)
                 code_bg: rgb(0x282623).into(),
                 conflict_bg: rgb(0x382218).into(),
                 conflict_border: rgb(0x5e3322).into(),
@@ -655,12 +738,12 @@ impl ThemeColors {
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
-                bg: rgb(0xf5f4f0).into(),      // Warm stone paper for window & sidebar (#F5F4F0)
+                bg: rgb(0xf5f4f0).into(), // Warm stone paper for window & sidebar (#F5F4F0)
                 surface: rgb(0xffffff).into(), // Pure crisp white paper canvas (#FFFFFF)
-                border: rgb(0xe6e4de).into(),  // Delicate warm stone hairline divider (#E6E4DE)
+                border: rgb(0xe6e4de).into(), // Delicate warm stone hairline divider (#E6E4DE)
                 text_primary: rgb(0x2c2c2c).into(), // Neutral carbon text (#2C2C2C)
-                text_muted: rgb(0x605e59).into(),   // Secondary text on paper, cards and control tracks
-                accent: rgb(0x4c6950).into(),  // Muted sage gray-green accent (#4C6950)
+                text_muted: rgb(0x605e59).into(), // Secondary text on paper, cards and control tracks
+                accent: rgb(0x4c6950).into(),     // Muted sage gray-green accent (#4C6950)
                 code_bg: rgb(0xf5f4ee).into(), // Shared light-paper fill for code, tables and diagrams
                 conflict_bg: rgb(0xfef3e8).into(),
                 conflict_border: rgb(0xfcd9b8).into(),

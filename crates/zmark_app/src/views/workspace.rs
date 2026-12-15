@@ -9,21 +9,21 @@ use std::sync::Arc;
 
 use crate::actions::{
     CancelRename, CloseActiveDoc, ExportHtml, NewDraft, OpenFileDialog, SaveFile, ToggleDrawer,
-    TogglePreviewInlineEdit, TogglePreviewMode, ToggleSettings, ToggleSidebarTab,
-    ToggleSourceMode, ToggleSplitMode,
+    TogglePreviewInlineEdit, TogglePreviewMode, ToggleSettings, ToggleSidebarTab, ToggleSourceMode,
+    ToggleSplitMode,
 };
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
+use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::editor::render_editor_pane;
 use crate::views::lightbox::{LightboxEffects, LightboxOverlayView, LightboxState};
-use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
 
-mod source;
-mod find;
-mod tabs;
 mod block_edit;
+mod find;
+mod source;
+mod tabs;
 pub use block_edit::{BlockEdit, BlockEditorSlot};
 pub use source::{SourceCommand, SourceComposition, SourceDrag, SourceRow};
 
@@ -160,7 +160,10 @@ pub struct WorkspaceView {
     /// Document whose layout `preview_list` currently holds.
     preview_doc: Option<crate::state::DocKey>,
     /// Preview layout of background documents, with a hash of the buffer it was measured for.
-    preview_snapshots: std::collections::HashMap<crate::state::DocKey, (u64, crate::views::preview::PreviewSnapshot)>,
+    preview_snapshots: std::collections::HashMap<
+        crate::state::DocKey,
+        (u64, crate::views::preview::PreviewSnapshot),
+    >,
     preview_viewport_size: Option<Size<Pixels>>,
     pub preview_scroll_activation_observed: bool,
     pub preview_scroll_end_pending: bool,
@@ -176,7 +179,10 @@ pub struct WorkspaceView {
     pub rename_target: Option<crate::state::DocKey>,
     pub rename_in_sidebar: bool,
     pub selected_directory: Option<PathBuf>,
-    pub collapsed_outline_nodes: HashMap<crate::state::DocKey, std::collections::HashSet<crate::views::drawer::OutlineNodeKey>>,
+    pub collapsed_outline_nodes: HashMap<
+        crate::state::DocKey,
+        std::collections::HashSet<crate::views::drawer::OutlineNodeKey>,
+    >,
     /// Native input states are created when this view is first mounted in a window.
     pub rename_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub workspace_width: f32,
@@ -221,7 +227,10 @@ pub struct WorkspaceView {
     pub search_input: Option<Entity<crate::views::drawer::SearchInput>>,
     pub preview_selection: Option<crate::views::preview::PreviewSelectionRange>,
     pub(crate) preview_selection_granularity: usize,
-    pub(crate) preview_selection_anchor_range: Option<(crate::views::preview::PreviewCharPosition, crate::views::preview::PreviewCharPosition)>,
+    pub(crate) preview_selection_anchor_range: Option<(
+        crate::views::preview::PreviewCharPosition,
+        crate::views::preview::PreviewCharPosition,
+    )>,
     pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
     pub preview_autoscroll_task: Option<gpui::Task<()>>,
@@ -298,8 +307,7 @@ pub struct WorkspaceView {
     pub syntax_warm_task_id: u64,
     pub syntax_warm_task: Option<gpui::Task<()>>,
     pub syntax_warm_pending: bool,
-    pub syntax_invalid_positions:
-        std::collections::HashSet<(zmark_core::syntax::CodeKey, usize)>,
+    pub syntax_invalid_positions: std::collections::HashSet<(zmark_core::syntax::CodeKey, usize)>,
     pub current_reading_pane: Option<PaneKind>,
     pub last_reading_pane: Option<PaneKind>,
     pub current_ordered_candidates: Vec<zmark_core::syntax::CodeKey>,
@@ -363,7 +371,8 @@ impl WorkspaceView {
         preview_list.reset(state.doc().parsed.blocks.len());
         let preview_doc = state.active.clone();
         let workspace_entity = cx.entity().clone();
-        let sidebar_view = cx.new(|cx| crate::views::sidebar_view::SidebarView::new(workspace_entity.clone(), cx));
+        let sidebar_view =
+            cx.new(|cx| crate::views::sidebar_view::SidebarView::new(workspace_entity.clone(), cx));
         let lightbox_overlay = cx.new(|cx| LightboxOverlayView::new(workspace_entity.clone(), cx));
         let canvas_view = cx.new(|cx| WorkspaceCanvasView::new(workspace_entity, cx));
         let mut view = Self {
@@ -491,9 +500,7 @@ impl WorkspaceView {
             syntax_pending_request: None,
             syntax_cancel_flag: Arc::new(AtomicBool::new(false)),
             syntax_request_counter: 0,
-            syntax_cache: Arc::new(std::sync::Mutex::new(
-                zmark_core::syntax::SyntaxCache::new(),
-            )),
+            syntax_cache: Arc::new(std::sync::Mutex::new(zmark_core::syntax::SyntaxCache::new())),
             source_syntax_session: Default::default(),
             syntax_attempts: std::collections::HashMap::new(),
             syntax_block_states: std::collections::HashMap::new(),
@@ -543,12 +550,18 @@ impl WorkspaceView {
             }
             let mut released = std::collections::HashSet::new();
             for image in images.retired.drain(..) {
-                if !released.insert(Arc::as_ptr(&image)) { continue; }
+                if !released.insert(Arc::as_ptr(&image)) {
+                    continue;
+                }
                 let path = image.path().to_path_buf();
                 if let Some(handle) = view.window_handle {
                     let _ = handle.update(cx, |_, window, cx| image.release(window, cx));
-                } else if let Some(render) = &image.render { cx.drop_image(render.clone(), None); }
-                cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(path.as_path())));
+                } else if let Some(render) = &image.render {
+                    cx.drop_image(render.clone(), None);
+                }
+                cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(
+                    path.as_path(),
+                )));
             }
         })
         .detach();
@@ -561,12 +574,16 @@ impl WorkspaceView {
     fn ensure_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui_component::input::{InputEvent, InputState};
         if self.search_input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx)
-                .placeholder(self.state.strings.search_placeholder)
-                .clean_on_escape()
-                .default_value(self.state.search_query.clone()));
-            cx.subscribe_in(&input, window, |this, input, event, window, cx| {
-                match event {
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(self.state.strings.search_placeholder)
+                    .clean_on_escape()
+                    .default_value(self.state.search_query.clone())
+            });
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, input, event, window, cx| match event {
                     InputEvent::Change => {
                         let query = input.read(cx).value();
                         this.update_search_query(&query, cx);
@@ -576,10 +593,17 @@ impl WorkspaceView {
                         window.focus(&this.focus_handle, cx);
                         cx.notify();
                     }
-                    InputEvent::Focus => { this.search_focused = true; cx.notify(); }
-                    InputEvent::Blur => { this.search_focused = false; cx.notify(); }
-                }
-            }).detach();
+                    InputEvent::Focus => {
+                        this.search_focused = true;
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
+                        this.search_focused = false;
+                        cx.notify();
+                    }
+                },
+            )
+            .detach();
             self.search_input = Some(input);
         }
         if self.rename_input.is_none() {
@@ -589,7 +613,8 @@ impl WorkspaceView {
                     window.focus(&this.focus_handle, cx);
                     this.finish_rename(true, cx);
                 }
-            }).detach();
+            })
+            .detach();
             self.rename_input = Some(input);
         }
     }
@@ -609,9 +634,12 @@ impl WorkspaceView {
             .collect();
         self.syntax_attempts.retain(|key, _| keys.contains(key));
         self.syntax_block_states.retain(|key, _| keys.contains(key));
-        self.last_visible_syntax_keys.retain(|key| keys.contains(key));
-        self.syntax_invalid_positions.retain(|(key, _)| keys.contains(key));
-        self.current_ordered_candidates.retain(|key| keys.contains(key));
+        self.last_visible_syntax_keys
+            .retain(|key| keys.contains(key));
+        self.syntax_invalid_positions
+            .retain(|(key, _)| keys.contains(key));
+        self.current_ordered_candidates
+            .retain(|key| keys.contains(key));
     }
 
     /// Swaps in a new document: the preview list drops cached heights and starts at the top.
@@ -694,38 +722,52 @@ impl WorkspaceView {
         let renderer = cx.svg_renderer();
         self.local_image_task = Some(cx.spawn(async move |this, app| {
             let load_url = url.clone();
-            let (mut result, candidates) = app.background_executor().spawn(async move {
-                let mut result = crate::local_images::load_image(&load_url, document.as_deref());
-                // Cap oversized SVGs in preview at MAX_TEXTURE_SIDE (matching raster images);
-                // the unscaled SVG snapshot stays on disk for sharp Lightbox crops.
-                if let Ok(image) = &mut result {
-                    if image.render.is_none()
-                        && image.width.max(image.height) > crate::local_images::MAX_TEXTURE_SIDE
-                    {
-                        let (out_w, out_h) = crate::local_images::fit_within(
-                            image.width,
-                            image.height,
-                            crate::local_images::MAX_TEXTURE_SIDE,
-                        );
-                        if let Ok(bytes) = std::fs::read(image.path()) {
-                            if let Ok(parsed) = renderer.parse_svg(&bytes) {
-                                if let Some(render) = render_svg_exact(&renderer, &parsed, out_w, out_h) {
-                                    if let Some(inner) = Arc::get_mut(image) {
-                                        inner.width = out_w;
-                                        inner.height = out_h;
-                                        inner.decoded_bytes = u64::from(out_w) * u64::from(out_h) * 4;
-                                        inner.render = Some(render);
+            let (mut result, candidates) = app
+                .background_executor()
+                .spawn(async move {
+                    let mut result =
+                        crate::local_images::load_image(&load_url, document.as_deref());
+                    // Cap oversized SVGs in preview at MAX_TEXTURE_SIDE (matching raster images);
+                    // the unscaled SVG snapshot stays on disk for sharp Lightbox crops.
+                    if let Ok(image) = &mut result {
+                        if image.render.is_none()
+                            && image.width.max(image.height) > crate::local_images::MAX_TEXTURE_SIDE
+                        {
+                            let (out_w, out_h) = crate::local_images::fit_within(
+                                image.width,
+                                image.height,
+                                crate::local_images::MAX_TEXTURE_SIDE,
+                            );
+                            if let Ok(bytes) = std::fs::read(image.path()) {
+                                if let Ok(parsed) = renderer.parse_svg(&bytes) {
+                                    if let Some(render) =
+                                        render_svg_exact(&renderer, &parsed, out_w, out_h)
+                                    {
+                                        if let Some(inner) = Arc::get_mut(image) {
+                                            inner.width = out_w;
+                                            inner.height = out_h;
+                                            inner.decoded_bytes =
+                                                u64::from(out_w) * u64::from(out_h) * 4;
+                                            inner.render = Some(render);
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                let candidates = if result.is_err() && crate::local_images::is_windows_absolute_image(&load_url) {
-                    Some(crate::local_images::image_recovery_candidates(&load_url, document.as_deref()))
-                } else { None };
-                (result, candidates)
-            }).await;
+                    let candidates = if result.is_err()
+                        && crate::local_images::is_windows_absolute_image(&load_url)
+                    {
+                        Some(crate::local_images::image_recovery_candidates(
+                            &load_url,
+                            document.as_deref(),
+                        ))
+                    } else {
+                        None
+                    };
+                    (result, candidates)
+                })
+                .await;
             let _ = this.update(app, |view, cx| {
                 view.local_image_task = None;
                 let changed = {
@@ -733,11 +775,19 @@ impl WorkspaceView {
                     if images.generation != generation || !images.wanted.contains(&url) {
                         false
                     } else {
-                        if result.as_ref().is_ok_and(|image| images.decoded_bytes() + image.decoded_bytes > crate::local_images::MAX_CACHE_BYTES) {
-                            result = Err(format!("可见图片缓存超过 {}MiB，请减少同时显示的图片", crate::local_images::MAX_CACHE_BYTES / (1024 * 1024)));
+                        if result.as_ref().is_ok_and(|image| {
+                            images.decoded_bytes() + image.decoded_bytes
+                                > crate::local_images::MAX_CACHE_BYTES
+                        }) {
+                            result = Err(format!(
+                                "可见图片缓存超过 {}MiB，请减少同时显示的图片",
+                                crate::local_images::MAX_CACHE_BYTES / (1024 * 1024)
+                            ));
                         }
                         match result {
-                            Ok(image) if image.render.is_some() => images.complete(generation, url.clone(), Ok(image)),
+                            Ok(image) if image.render.is_some() => {
+                                images.complete(generation, url.clone(), Ok(image))
+                            }
                             Ok(image) => {
                                 images.loading = Some((generation, url.clone(), image));
                                 true
@@ -746,7 +796,12 @@ impl WorkspaceView {
                                 let changed = images.complete(generation, url.clone(), Err(error));
                                 if changed {
                                     if let Some(candidates) = candidates {
-                                        images.entries.insert(url.clone(), crate::local_images::ImageState::RecoveryCandidates(candidates));
+                                        images.entries.insert(
+                                            url.clone(),
+                                            crate::local_images::ImageState::RecoveryCandidates(
+                                                candidates,
+                                            ),
+                                        );
                                     }
                                 }
                                 changed
@@ -754,7 +809,10 @@ impl WorkspaceView {
                         }
                     }
                 };
-                if changed { view.preview_list.invalidate_layout(); cx.notify(); }
+                if changed {
+                    view.preview_list.invalidate_layout();
+                    cx.notify();
+                }
                 view.process_local_images(cx);
             });
         }));
@@ -763,7 +821,9 @@ impl WorkspaceView {
     fn complete_local_image_decode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (generation, url, image) = {
             let mut images = self.local_images.lock().unwrap();
-            let Some((generation, url, image)) = images.loading.clone() else { return; };
+            let Some((generation, url, image)) = images.loading.clone() else {
+                return;
+            };
             if generation != images.generation || !images.wanted.contains(&url) {
                 images.loading = None;
                 images.retired.push(image);
@@ -774,14 +834,25 @@ impl WorkspaceView {
         };
         let resource = gpui::Resource::Path(Arc::from(image.path()));
         // Pending is not failure: GPUI caches the decode and notifies this view when ready.
-        let Some(render) = window.use_asset::<gpui::ImgResourceLoader>(&resource, cx) else { return; };
+        let Some(render) = window.use_asset::<gpui::ImgResourceLoader>(&resource, cx) else {
+            return;
+        };
         let result = match render {
             Ok(render) => {
                 let size = render.size(0);
-                if size.width.0 < 1 || size.height.0 < 1 || render.frame_count() != 1
-                    || crate::local_images::check_dimensions(size.width.0 as u32, size.height.0 as u32).is_err()
-                    || size.width.0 as u32 != image.width || size.height.0 as u32 != image.height
-                    || render.as_bytes(0).is_none_or(|bytes| bytes.len() as u64 > crate::local_images::MAX_DECODED_BYTES)
+                if size.width.0 < 1
+                    || size.height.0 < 1
+                    || render.frame_count() != 1
+                    || crate::local_images::check_dimensions(
+                        size.width.0 as u32,
+                        size.height.0 as u32,
+                    )
+                    .is_err()
+                    || size.width.0 as u32 != image.width
+                    || size.height.0 as u32 != image.height
+                    || render.as_bytes(0).is_none_or(|bytes| {
+                        bytes.len() as u64 > crate::local_images::MAX_DECODED_BYTES
+                    })
                 {
                     Err("图片实际解码尺寸或帧数超限".into())
                 } else {
@@ -793,7 +864,8 @@ impl WorkspaceView {
         let mut images = self.local_images.lock().unwrap();
         images.loading = None;
         let changed = images.complete(generation, url.clone(), result);
-        if !matches!(images.entries.get(&url), Some(crate::local_images::ImageState::Ready(i)) if Arc::ptr_eq(i, &image)) {
+        if !matches!(images.entries.get(&url), Some(crate::local_images::ImageState::Ready(i)) if Arc::ptr_eq(i, &image))
+        {
             images.retired.push(image);
         }
         if changed || !images.retired.is_empty() {
@@ -1139,7 +1211,8 @@ impl WorkspaceView {
             self.state.editor.lines.len(),
             self.editor_font_size(),
         );
-        crate::views::editor::editor_text_start_offset(0.) * self.state.preferences.ui_scale() + gutter
+        crate::views::editor::editor_text_start_offset(0.) * self.state.preferences.ui_scale()
+            + gutter
     }
 
     fn editor_font_size(&self) -> f32 {
@@ -1196,7 +1269,10 @@ impl WorkspaceView {
 
         let ast_blocks_changed = !self.state.doc().is_parse_stale()
             && (self.source_code_blocks_rev != rev
-                || !Arc::ptr_eq(&self.source_code_blocks, &self.state.doc().parsed.code_blocks));
+                || !Arc::ptr_eq(
+                    &self.source_code_blocks,
+                    &self.state.doc().parsed.code_blocks,
+                ));
 
         if !self.cached_visual_lines.is_empty()
             && self.cached_visual_rev == rev
@@ -1471,9 +1547,17 @@ impl WorkspaceView {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.syntax_cancel_flag = cancel_flag.clone();
         let cancel = cancel_flag.clone();
-        let source_blocks = if self.state.doc().path.as_ref().is_some_and(|path| !zmark_core::file_ops::is_markdown(path)) {
+        let source_blocks = if self
+            .state
+            .doc()
+            .path
+            .as_ref()
+            .is_some_and(|path| !zmark_core::file_ops::is_markdown(path))
+        {
             Some(self.source_code_blocks.clone())
-        } else { None };
+        } else {
+            None
+        };
         let source_session = self.source_syntax_session.clone();
         let blocks = request.blocks.clone();
 
@@ -1489,13 +1573,21 @@ impl WorkspaceView {
                         #[cfg(target_os = "macos")]
                         return source_session.parse_visible(source_blocks, blocks, cancel);
                         #[cfg(not(target_os = "macos"))]
-                        return source_session.lock().unwrap().parse_visible(&source_blocks, &blocks, &cancel);
+                        return source_session.lock().unwrap().parse_visible(
+                            &source_blocks,
+                            &blocks,
+                            &cancel,
+                        );
                     }
                     for key in blocks {
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
-                        let res = zmark_core::syntax::parse_code_spans_bounded(&key.payload, key.language, Some(&cancel));
+                        let res = zmark_core::syntax::parse_code_spans_bounded(
+                            &key.payload,
+                            key.language,
+                            Some(&cancel),
+                        );
                         results.push((key, res));
                     }
                     results
@@ -1993,7 +2085,12 @@ impl WorkspaceView {
     /// Eases the preview to `target` (content px). The split-mode editor follows
     /// each frame through `sync_preview_scroll`. Any manual scroll cancels it via
     /// `cancel_pending_preview_seek`; "Reduce motion" jumps straight there.
-    pub fn animate_preview_scroll_to(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn animate_preview_scroll_to(
+        &mut self,
+        target: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let start = self.preview_list.offset();
         let ms = outline_scroll_duration_ms(target - start);
         if self.state.preferences.reduce_motion || ms == 0 {
@@ -2004,7 +2101,9 @@ impl WorkspaceView {
         let view = cx.entity().downgrade();
         let handle = window.window_handle();
         self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            app.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
             let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
             let offset = start + (target - start) * outline_scroll_ease(t);
             let alive = handle
@@ -2033,7 +2132,12 @@ impl WorkspaceView {
     }
 
     /// Jumps to a heading from the outline sidebar across Source, Split, and Preview modes.
-    pub fn jump_to_heading(&mut self, block_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn jump_to_heading(
+        &mut self,
+        block_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_pending_preview_seek();
         self.end_preview_scroll_drag();
         self.cancel_synced_scroll();
@@ -2154,7 +2258,12 @@ impl WorkspaceView {
         }
     }
 
-    fn animate_editor_scroll_to(&mut self, target: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn animate_editor_scroll_to(
+        &mut self,
+        target: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (start, _, _) = self.editor_scroll_metrics();
         let ms = outline_scroll_duration_ms(target - start);
         if self.state.preferences.reduce_motion || ms == 0 {
@@ -2165,7 +2274,9 @@ impl WorkspaceView {
         let view = cx.entity().downgrade();
         let handle = window.window_handle();
         self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            app.background_executor()
+                .timer(std::time::Duration::from_millis(16))
+                .await;
             let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
             let offset = start + (target - start) * outline_scroll_ease(t);
             let alive = handle
@@ -2296,7 +2407,13 @@ impl WorkspaceView {
         }
         self.release_lightbox_source(window, cx);
         self.find.invalidate();
-        if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
+        if self
+            .state
+            .doc()
+            .path
+            .as_ref()
+            .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
+        {
             self.state.view_mode = ViewMode::Source;
         }
         self.is_renaming = false;
@@ -2313,11 +2430,18 @@ impl WorkspaceView {
         if let Some(old) = self.preview_doc.take() {
             if let Some(open) = self.state.open_documents().iter().find(|d| d.key == old) {
                 let hash = buffer_hash(&open.doc.buffer);
-                self.preview_snapshots.insert(old, (hash, self.preview_list.snapshot()));
+                self.preview_snapshots
+                    .insert(old, (hash, self.preview_list.snapshot()));
             }
         }
-        let open_keys: Vec<_> = self.state.open_documents().iter().map(|d| d.key.clone()).collect();
-        self.preview_snapshots.retain(|key, _| open_keys.contains(key));
+        let open_keys: Vec<_> = self
+            .state
+            .open_documents()
+            .iter()
+            .map(|d| d.key.clone())
+            .collect();
+        self.preview_snapshots
+            .retain(|key, _| open_keys.contains(key));
         if self.state.view_mode != ViewMode::Source && self.state.doc().is_parse_stale() {
             self.parse_now_and_refresh();
         }
@@ -2325,7 +2449,9 @@ impl WorkspaceView {
         self.preview_doc = self.state.active.clone();
         if let Some(key) = &self.preview_doc {
             if let Some((hash, snapshot)) = self.preview_snapshots.remove(key) {
-                if hash == buffer_hash(&self.state.doc().buffer) && !self.state.doc().is_parse_stale() {
+                if hash == buffer_hash(&self.state.doc().buffer)
+                    && !self.state.doc().is_parse_stale()
+                {
                     let count = self.state.doc().parsed.blocks.len();
                     self.preview_list.restore(count, snapshot);
                 }
@@ -2335,18 +2461,41 @@ impl WorkspaceView {
     }
 
     /// Flips the task marker at `marker` (a source byte range from the current parse).
-    pub fn toggle_task(&mut self, marker: std::ops::Range<usize>, checked: bool, cx: &mut Context<Self>) {
+    pub fn toggle_task(
+        &mut self,
+        marker: std::ops::Range<usize>,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
         // The marker comes from the parse before the open block's edits; close the
         // block and let the next click act on the fresh parse.
-        if self.exit_block_edit(cx).is_some() { return; }
-        if self.state.doc().is_parse_stale() { return; }
+        if self.exit_block_edit(cx).is_some() {
+            return;
+        }
+        if self.state.doc().is_parse_stale() {
+            return;
+        }
         let source = self.state.editor.to_text();
-        let Some(expected) = source.get(marker.clone()) else { return; };
-        let want = if checked { ["[x]", "[X]"].contains(&expected) } else { expected == "[ ]" };
-        if !want { return; }
+        let Some(expected) = source.get(marker.clone()) else {
+            return;
+        };
+        let want = if checked {
+            ["[x]", "[X]"].contains(&expected)
+        } else {
+            expected == "[ ]"
+        };
+        if !want {
+            return;
+        }
         let replacement = if checked { "[ ]" } else { "[x]" };
         let expected = expected.to_string();
-        if !self.state.editor.replace_source_range(marker, &expected, replacement) { return; }
+        if !self
+            .state
+            .editor
+            .replace_source_range(marker, &expected, replacement)
+        {
+            return;
+        }
         self.preview_selection = None;
         self.is_preview_selecting = false;
         self.state.sync_from_editor();
@@ -2372,7 +2521,12 @@ impl WorkspaceView {
         self.apply_view_mode(mode, true, cx);
     }
 
-    pub(super) fn apply_view_mode(&mut self, mode: ViewMode, persist: bool, cx: &mut Context<Self>) {
+    pub(super) fn apply_view_mode(
+        &mut self,
+        mode: ViewMode,
+        persist: bool,
+        cx: &mut Context<Self>,
+    ) {
         let is_non_markdown = self
             .state
             .doc()
@@ -2412,7 +2566,13 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub fn on_editor_click_line(&mut self, vis_idx: usize, vis_col: usize, window: &mut Window, cx: &mut App) {
+    pub fn on_editor_click_line(
+        &mut self,
+        vis_idx: usize,
+        vis_col: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         self.cancel_source_composition();
         self.end_source_drag();
         window.focus(&self.focus_handle, cx);
@@ -2513,14 +2673,22 @@ impl WorkspaceView {
                     .get(head.block_ix)
                     .map(|block| {
                         if self.preview_selection_granularity == 2 {
-                            crate::views::preview::preview_word_range_in_block(block, head.char_offset)
+                            crate::views::preview::preview_word_range_in_block(
+                                block,
+                                head.char_offset,
+                            )
                         } else {
-                            crate::views::preview::preview_paragraph_range_in_block(block, head.char_offset)
+                            crate::views::preview::preview_paragraph_range_in_block(
+                                block,
+                                head.char_offset,
+                            )
                         }
                     })
                     .unwrap_or(head.char_offset..head.char_offset);
-                let h_start = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.start);
-                let h_end = crate::views::preview::PreviewCharPosition::new(head.block_ix, range.end);
+                let h_start =
+                    crate::views::preview::PreviewCharPosition::new(head.block_ix, range.start);
+                let h_end =
+                    crate::views::preview::PreviewCharPosition::new(head.block_ix, range.end);
                 return if head < a_start {
                     Some(crate::views::preview::PreviewSelection::new(a_end, h_start))
                 } else if head > a_end {
@@ -2562,45 +2730,56 @@ impl WorkspaceView {
             .is_some()
         {
             if self.preview_autoscroll_task.is_none() {
-                let Some(window_handle) = self.window_handle else { return; };
+                let Some(window_handle) = self.window_handle else {
+                    return;
+                };
                 let view = cx.entity().downgrade();
                 self.preview_autoscroll_task = Some(cx.spawn(async move |_this, app| loop {
                     app.background_executor()
                         .timer(std::time::Duration::from_millis(16))
                         .await;
                     let keep_going = window_handle
-                        .update(app, |_, window, cx| view.update(cx, |this, cx| {
-                            if !this.is_preview_selecting || this.preview_autoscroll_task.is_none()
-                            {
-                                this.preview_autoscroll_task = None;
-                                return false;
-                            }
-                            let Some(mouse_pos) = this.preview_mouse_window_pos else {
-                                this.preview_autoscroll_task = None;
-                                return false;
-                            };
-                            let Some(bounds) = this.preview_content_bounds else {
-                                this.preview_autoscroll_task = None;
-                                return false;
-                            };
-                            let mouse_y = f32::from(mouse_pos.y);
-                            let bounds_top = f32::from(bounds.top());
-                            let bounds_height = f32::from(bounds.size.height);
-                            let Some(vel) = crate::views::preview::detect_edge_autoscroll(
-                                mouse_y,
-                                bounds_top,
-                                bounds_height,
-                            ) else {
-                                this.preview_autoscroll_task = None;
-                                return false;
-                            };
-                            this.step_preview_autoscroll(vel, mouse_pos, bounds, window.text_system(), cx);
-                            if this.preview_autoscroll_task.is_none() {
-                                return false;
-                            }
-                            cx.notify();
-                            true
-                        }))
+                        .update(app, |_, window, cx| {
+                            view.update(cx, |this, cx| {
+                                if !this.is_preview_selecting
+                                    || this.preview_autoscroll_task.is_none()
+                                {
+                                    this.preview_autoscroll_task = None;
+                                    return false;
+                                }
+                                let Some(mouse_pos) = this.preview_mouse_window_pos else {
+                                    this.preview_autoscroll_task = None;
+                                    return false;
+                                };
+                                let Some(bounds) = this.preview_content_bounds else {
+                                    this.preview_autoscroll_task = None;
+                                    return false;
+                                };
+                                let mouse_y = f32::from(mouse_pos.y);
+                                let bounds_top = f32::from(bounds.top());
+                                let bounds_height = f32::from(bounds.size.height);
+                                let Some(vel) = crate::views::preview::detect_edge_autoscroll(
+                                    mouse_y,
+                                    bounds_top,
+                                    bounds_height,
+                                ) else {
+                                    this.preview_autoscroll_task = None;
+                                    return false;
+                                };
+                                this.step_preview_autoscroll(
+                                    vel,
+                                    mouse_pos,
+                                    bounds,
+                                    window.text_system(),
+                                    cx,
+                                );
+                                if this.preview_autoscroll_task.is_none() {
+                                    return false;
+                                }
+                                cx.notify();
+                                true
+                            })
+                        })
                         .and_then(|result| result)
                         .unwrap_or(false);
                     if !keep_going {
@@ -2643,10 +2822,11 @@ impl WorkspaceView {
             Some(crop) => crop.px,
             None => crate::views::lightbox::sharp_target_px(&self.lightbox, scale_factor),
         };
-        let effective_fallback = self
-            .lightbox_fallback
-            .as_ref()
-            .or_else(|| self.lightbox_local_image.as_ref().and_then(|img| img.render.as_ref()));
+        let effective_fallback = self.lightbox_fallback.as_ref().or_else(|| {
+            self.lightbox_local_image
+                .as_ref()
+                .and_then(|img| img.render.as_ref())
+        });
         // Reuse the already-decoded preview raster when it covers the actual display need.
         let fallback_covers_want = crop.is_none()
             && effective_fallback.is_some_and(|fb| {
@@ -2663,7 +2843,9 @@ impl WorkspaceView {
             }
             return;
         }
-        if self.lightbox.is_dragging && (self.lightbox_sharp.is_some() || effective_fallback.is_some()) {
+        if self.lightbox.is_dragging
+            && (self.lightbox_sharp.is_some() || effective_fallback.is_some())
+        {
             self.lightbox_sharp_task = None;
             if let Some(cancel) = self.lightbox_sharp_cancel.take() {
                 cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2690,7 +2872,10 @@ impl WorkspaceView {
                 return;
             }
         }
-        let current = self.lightbox_sharp.as_ref().map(|_| self.lightbox_sharp_rendered_want);
+        let current = self
+            .lightbox_sharp
+            .as_ref()
+            .map(|_| self.lightbox_sharp_rendered_want);
         let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
         if pending {
             return;
@@ -2705,7 +2890,9 @@ impl WorkspaceView {
             }
             return;
         }
-        let Some(path) = self.lightbox.svg_path.clone() else { return };
+        let Some(path) = self.lightbox.svg_path.clone() else {
+            return;
+        };
         if let Some(prev_cancel) = self.lightbox_sharp_cancel.take() {
             prev_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -2716,7 +2903,9 @@ impl WorkspaceView {
         let render_lock = self.lightbox_render_lock.clone();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
             if !immediate {
-                cx.background_executor().timer(std::time::Duration::from_millis(180)).await;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(180))
+                    .await;
             }
             let bg_path = path.clone();
             let result = cx
@@ -2813,7 +3002,8 @@ impl WorkspaceView {
                         cx.stop_propagation();
                         if event.click_count == 2 {
                             this.is_resizing_column = false;
-                            this.state.set_column_width(zmark_core::config::DEFAULT_COLUMN_WIDTH);
+                            this.state
+                                .set_column_width(zmark_core::config::DEFAULT_COLUMN_WIDTH);
                             this.state.save_preferences();
                         } else {
                             this.is_resizing_column = true;
@@ -2903,8 +3093,16 @@ impl WorkspaceView {
             self.lightbox.release_raster_path(cx);
             return;
         };
-        let shared = self.local_images.lock().unwrap().entries.values().any(|state| matches!(state,
-            crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image)));
+        let shared = self
+            .local_images
+            .lock()
+            .unwrap()
+            .entries
+            .values()
+            .any(|state| {
+                matches!(state,
+            crate::local_images::ImageState::Ready(other) if Arc::ptr_eq(other, &image))
+            });
         if shared {
             return;
         }
@@ -2913,7 +3111,9 @@ impl WorkspaceView {
         } else if let Some(render) = &image.render {
             cx.drop_image(render.clone(), None);
         } else {
-            cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(image.path())));
+            cx.remove_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(Arc::from(
+                image.path(),
+            )));
         }
     }
 
@@ -2936,26 +3136,30 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let target = self
-            .local_images
-            .lock()
-            .unwrap()
-            .entries
-            .values()
-            .find_map(|state| match state {
-                crate::local_images::ImageState::Ready(image) if image.path() == image_path => Some(image.clone()),
-                _ => None,
-            });
+        let target =
+            self.local_images
+                .lock()
+                .unwrap()
+                .entries
+                .values()
+                .find_map(|state| match state {
+                    crate::local_images::ImageState::Ready(image) if image.path() == image_path => {
+                        Some(image.clone())
+                    }
+                    _ => None,
+                });
         self.close_lightbox(window, cx);
         self.lightbox_local_image = target;
         if let Some(image) = &self.lightbox_local_image {
             if image.render.is_none() {
                 let resource = gpui::Resource::Path(Arc::from(image_path.as_path()));
-                if let Some(Ok(render)) = window.get_asset::<gpui::ImgResourceLoader>(&resource, cx) {
+                if let Some(Ok(render)) = window.get_asset::<gpui::ImgResourceLoader>(&resource, cx)
+                {
                     self.lightbox_fallback = Some(render);
                 }
             }
-            self.lightbox.open_with_size(image_path, 0, image.natural_size);
+            self.lightbox
+                .open_with_size(image_path, 0, image.natural_size);
         } else {
             self.lightbox.open(image_path, 0);
         }
@@ -3100,7 +3304,14 @@ impl WorkspaceView {
                             })
                             .detach();
                         let view = cx.new(|cx| {
-                            SettingsWindowView::new(ws, current_tab, preferences, theme, strings, cx)
+                            SettingsWindowView::new(
+                                ws,
+                                current_tab,
+                                preferences,
+                                theme,
+                                strings,
+                                cx,
+                            )
                         });
                         *settings_view_slot.borrow_mut() = Some(view.downgrade());
                         let focus_handle = view.read(cx).focus_handle.clone();
@@ -3133,11 +3344,15 @@ impl WorkspaceView {
     }
 
     pub fn trigger_auto_save(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.state.active.clone() { self.trigger_auto_save_for(key, cx); }
+        if let Some(key) = self.state.active.clone() {
+            self.trigger_auto_save_for(key, cx);
+        }
     }
 
     fn trigger_auto_save_for(&mut self, key: crate::state::DocKey, cx: &mut Context<Self>) {
-        if !self.state.preferences.auto_save || self.sidebar_busy { return; }
+        if !self.state.preferences.auto_save || self.sidebar_busy {
+            return;
+        }
         self.auto_save_tasks.remove(&key);
         self.next_auto_save_id = self.next_auto_save_id.wrapping_add(1);
         let task_id = self.next_auto_save_id;
@@ -3184,20 +3399,42 @@ impl WorkspaceView {
     }
 
     pub fn begin_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(key) = self.state.active.clone() { self.begin_rename_target(key, false, window, cx); }
+        if let Some(key) = self.state.active.clone() {
+            self.begin_rename_target(key, false, window, cx);
+        }
     }
 
-    pub fn begin_rename_target(&mut self, key: crate::state::DocKey, sidebar: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let is_dir = key.as_path().is_some_and(|p| self.state.folder_expanded(p).is_some());
+    pub fn begin_rename_target(
+        &mut self,
+        key: crate::state::DocKey,
+        sidebar: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_dir = key
+            .as_path()
+            .is_some_and(|p| self.state.folder_expanded(p).is_some());
         let name = if let Some(doc) = self.state.open_documents().iter().find(|d| d.key == key) {
             doc.doc.display_name_with_fallback("Untitled.md")
         } else if let Some(path) = key.as_path().filter(|p| p.exists()) {
-            path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-        } else { return; };
-        let end = if is_dir { name.len() } else {
-            Path::new(&name).extension().and_then(|ext| ext.to_str())
-                .filter(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
-                .map(|ext| name.len() - ext.len() - 1).unwrap_or(name.len())
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            return;
+        };
+        let end = if is_dir {
+            name.len()
+        } else {
+            Path::new(&name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .filter(|ext| {
+                    ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+                })
+                .map(|ext| name.len() - ext.len() - 1)
+                .unwrap_or(name.len())
         };
         self.ensure_inputs(window, cx);
         let input = self.rename_input.as_ref().unwrap().clone();
@@ -3208,34 +3445,64 @@ impl WorkspaceView {
         self.rename_target = Some(key);
         self.rename_in_sidebar = sidebar;
         self.is_renaming = true;
-        input.update(cx, |input,cx| {
+        input.update(cx, |input, cx| {
             input.set_selection_focus(None, cx);
-            input.focus(window,cx);
+            input.focus(window, cx);
         });
         cx.notify();
     }
 
     pub fn finish_rename(&mut self, commit: bool, cx: &mut Context<Self>) {
-        if !self.is_renaming { return; }
+        if !self.is_renaming {
+            return;
+        }
         self.is_renaming = false;
-        let target = self.rename_target.take().or_else(|| self.state.active.clone());
-        let name = self.rename_input.as_ref().unwrap().read(cx).value().trim().to_owned();
+        let target = self
+            .rename_target
+            .take()
+            .or_else(|| self.state.active.clone());
+        let name = self
+            .rename_input
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
         if commit {
             if let Some(target) = target {
                 let old = target.as_path().cloned();
-                let directory = old.as_ref().is_some_and(|p| self.state.folder_expanded(p).is_some());
+                let directory = old
+                    .as_ref()
+                    .is_some_and(|p| self.state.folder_expanded(p).is_some());
                 let new = old.as_ref().and_then(|p| p.parent()).map(|parent| {
-                    parent.join(if directory { name.clone() } else { zmark_core::file_ops::markdown_name(&name) })
+                    parent.join(if directory {
+                        name.clone()
+                    } else {
+                        zmark_core::file_ops::markdown_name(&name)
+                    })
                 });
-                let original = self.state.open_documents().iter().find(|d| d.key == target)
+                let original = self
+                    .state
+                    .open_documents()
+                    .iter()
+                    .find(|d| d.key == target)
                     .map(|d| d.doc.display_name_with_fallback("Untitled.md"))
-                    .or_else(|| old.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()));
+                    .or_else(|| {
+                        old.as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|s| s.to_string_lossy().into_owned())
+                    });
                 if original.as_deref() != Some(&name) {
                     match self.state.rename_document(&target, &name) {
                         Ok(warning) => {
                             if let (Some(old), Some(new)) = (old, new) {
-                                if old != new { self.on_paths_renamed(&old, &new, cx); }
-                                self.error_banner = Some(warning.unwrap_or_else(|| "已更名；旧名称的链接或图片引用需手动更新".into()));
+                                if old != new {
+                                    self.on_paths_renamed(&old, &new, cx);
+                                }
+                                self.error_banner = Some(warning.unwrap_or_else(|| {
+                                    "已更名；旧名称的链接或图片引用需手动更新".into()
+                                }));
                             }
                         }
                         Err(error) => self.error_banner = Some(format!("更名失败：{error}")),
@@ -3248,15 +3515,25 @@ impl WorkspaceView {
 
     fn on_paths_renamed(&mut self, old: &Path, new: &Path, cx: &mut Context<Self>) {
         self.sidebar_selection.lock().unwrap().remap(old, new);
-        self.auto_save_tasks.retain(|key, _| !key.as_path().is_some_and(|p| p.starts_with(old)));
-        let affected: Vec<_> = self.state.open_documents().iter()
+        self.auto_save_tasks
+            .retain(|key, _| !key.as_path().is_some_and(|p| p.starts_with(old)));
+        let affected: Vec<_> = self
+            .state
+            .open_documents()
+            .iter()
             .filter(|doc| doc.key.as_path().is_some_and(|p| p.starts_with(new)))
-            .map(|doc| doc.key.clone()).collect();
-        for key in affected { self.trigger_auto_save_for(key, cx); }
-        if let Some(path) = &self.selected_directory {
-            if let Some(mapped) = zmark_core::file_ops::remap_path(path, old, new) { self.selected_directory = Some(mapped); }
+            .map(|doc| doc.key.clone())
+            .collect();
+        for key in affected {
+            self.trigger_auto_save_for(key, cx);
         }
-        self.sidebar_view.update(cx, |sidebar, _| sidebar.prune_renamed_prefix(old));
+        if let Some(path) = &self.selected_directory {
+            if let Some(mapped) = zmark_core::file_ops::remap_path(path, old, new) {
+                self.selected_directory = Some(mapped);
+            }
+        }
+        self.sidebar_view
+            .update(cx, |sidebar, _| sidebar.prune_renamed_prefix(old));
         self.local_image_task = None;
         self.local_images.lock().unwrap().refresh();
         self.syntax_cancel_flag.store(true, Ordering::Relaxed);
@@ -3266,19 +3543,32 @@ impl WorkspaceView {
     }
 
     pub fn toggle_folder(&mut self, root: usize, path: &Path, cx: &mut Context<Self>) {
-        let Some(expanded) = self.state.folder_expanded(path) else { return; };
+        let Some(expanded) = self.state.folder_expanded(path) else {
+            return;
+        };
         let seed = if !expanded {
             self.state.workspace_roots.get(root).and_then(|r| {
-                fn find_children<'a>(nodes: &'a [crate::state::FileTreeNode], target: &Path) -> Option<&'a [crate::state::FileTreeNode]> {
+                fn find_children<'a>(
+                    nodes: &'a [crate::state::FileTreeNode],
+                    target: &Path,
+                ) -> Option<&'a [crate::state::FileTreeNode]> {
                     for n in nodes {
-                        if n.is_dir && n.path == target { return Some(&n.children); }
+                        if n.is_dir && n.path == target {
+                            return Some(&n.children);
+                        }
                         if n.is_dir && target.starts_with(&n.path) {
-                            if let Some(found) = find_children(&n.children, target) { return Some(found); }
+                            if let Some(found) = find_children(&n.children, target) {
+                                return Some(found);
+                            }
                         }
                     }
                     None
                 }
-                let children = if r.path == path { Some(r.tree.as_slice()) } else { find_children(&r.tree, path) }?;
+                let children = if r.path == path {
+                    Some(r.tree.as_slice())
+                } else {
+                    find_children(&r.tree, path)
+                }?;
                 if crate::views::drawer::folder_has_retained_file(
                     children,
                     path,
@@ -3306,7 +3596,13 @@ impl WorkspaceView {
             });
         }
         if self.state.toggle_root_folder(root, path) {
-            if expanded && self.rename_target.as_ref().and_then(|k| k.as_path()).is_some_and(|p| p != path && p.starts_with(path)) {
+            if expanded
+                && self
+                    .rename_target
+                    .as_ref()
+                    .and_then(|k| k.as_path())
+                    .is_some_and(|p| p != path && p.starts_with(path))
+            {
                 self.finish_rename(false, cx);
             }
             self.state.persist_expanded_folders();
@@ -3330,7 +3626,9 @@ impl WorkspaceView {
     }
 
     pub fn trigger_save(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_busy { return; }
+        if self.sidebar_busy {
+            return;
+        }
         if self.state.active.is_none() {
             return;
         }
@@ -3397,7 +3695,8 @@ impl WorkspaceView {
             let _ = this.update(app, |this, cx| match result {
                 Ok(()) => this.show_export_notice(path, cx),
                 Err(error) => {
-                    this.error_banner = Some(format!("{}: {error}", this.state.strings.export_html));
+                    this.error_banner =
+                        Some(format!("{}: {error}", this.state.strings.export_html));
                     cx.notify();
                 }
             });
@@ -3528,15 +3827,28 @@ impl WorkspaceView {
 
     fn exit_sidebar_multiselect(&mut self, cx: &mut Context<Self>) {
         let mut selection = self.sidebar_selection.lock().unwrap();
-        if selection.selected.len() <= 1 { return; }
+        if selection.selected.len() <= 1 {
+            return;
+        }
         selection.clear();
-        if let Some(key) = self.state.active.clone() { selection.click(key, false, false); }
+        if let Some(key) = self.state.active.clone() {
+            selection.click(key, false, false);
+        }
         drop(selection);
         cx.notify();
     }
 
-    pub(crate) fn sidebar_row_click(&mut self, key: &crate::state::DocKey, event: &MouseDownEvent, name: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_busy { return; }
+    pub(crate) fn sidebar_row_click(
+        &mut self,
+        key: &crate::state::DocKey,
+        event: &MouseDownEvent,
+        name: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_busy {
+            return;
+        }
         if let crate::state::DocKey::Path(path) = key {
             if self.state.folder_expanded(path).is_some() {
                 self.exit_sidebar_multiselect(cx);
@@ -3547,25 +3859,43 @@ impl WorkspaceView {
                     self.begin_rename_target(key.clone(), true, window, cx);
                     cx.notify();
                 } else {
-                    if let Some(root) = self.state.workspace_roots.iter().position(|r| path.starts_with(&r.path)) {
+                    if let Some(root) = self
+                        .state
+                        .workspace_roots
+                        .iter()
+                        .position(|r| path.starts_with(&r.path))
+                    {
                         self.toggle_folder(root, path, cx);
                     }
                 }
                 return;
             }
         }
-        let additive = if cfg!(target_os = "macos") { event.modifiers.platform } else { event.modifiers.control };
-        self.sidebar_selection.lock().unwrap().click(key.clone(), event.modifiers.shift, additive);
-        if matches!(key, crate::state::DocKey::Path(_)) && (event.modifiers.shift || additive) { cx.notify(); return; }
+        let additive = if cfg!(target_os = "macos") {
+            event.modifiers.platform
+        } else {
+            event.modifiers.control
+        };
+        self.sidebar_selection
+            .lock()
+            .unwrap()
+            .click(key.clone(), event.modifiers.shift, additive);
+        if matches!(key, crate::state::DocKey::Path(_)) && (event.modifiers.shift || additive) {
+            cx.notify();
+            return;
+        }
         match key {
             crate::state::DocKey::Path(path) => {
                 self.selected_directory = None;
-                if name && event.click_count == 2 { self.begin_rename_target(key.clone(), true, window, cx); }
-                else if self.state.is_active_path(path) {
+                if name && event.click_count == 2 {
+                    self.begin_rename_target(key.clone(), true, window, cx);
+                } else if self.state.is_active_path(path) {
                     // Re-clicking the open file must not reset the preview.
                     self.state.expand_to_file(path);
                 } else {
-                    if let Err(error) = self.state.load_file(path.clone()) { self.error_banner = Some(error.to_string()); }
+                    if let Err(error) = self.state.load_file(path.clone()) {
+                        self.error_banner = Some(error.to_string());
+                    }
                     self.on_document_swapped(Some(window), cx);
                 }
             }
@@ -3575,7 +3905,9 @@ impl WorkspaceView {
                     self.state.switch_document(key);
                     self.on_document_swapped(Some(window), cx);
                 }
-                if name && event.click_count == 2 { self.begin_rename_target(key.clone(), true, window, cx); }
+                if name && event.click_count == 2 {
+                    self.begin_rename_target(key.clone(), true, window, cx);
+                }
             }
         }
         cx.notify();
@@ -3603,7 +3935,12 @@ impl WorkspaceView {
     }
 
     /// Open files or folders handed to ZMark from outside (drag and drop, Finder "Open With").
-    pub fn open_external_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_external_paths(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut errors = Vec::new();
         let mut opened_file = false;
         for path in paths {
@@ -3622,107 +3959,296 @@ impl WorkspaceView {
                 }
             }
         }
-        if opened_file { self.on_document_swapped(Some(window), cx); }
+        if opened_file {
+            self.on_document_swapped(Some(window), cx);
+        }
         self.drawer_close_task = None;
         self.drawer_closing = false;
         self.state.drawer_open = true;
         self.state.drawer_tab = crate::state::DrawerTab::Files;
-        self.error_banner = if errors.is_empty() { None } else { Some(errors.join("\n")) };
+        self.error_banner = if errors.is_empty() {
+            None
+        } else {
+            Some(errors.join("\n"))
+        };
         cx.notify();
     }
 
     pub(crate) fn restore_sidebar_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let paths = self.state.preferences.sidebar_hidden_paths.iter().filter(|hidden| path.starts_with(hidden)).cloned().collect::<Vec<_>>();
-        if !paths.is_empty() { self.persist_sidebar_hidden(paths, false, cx); }
+        let paths = self
+            .state
+            .preferences
+            .sidebar_hidden_paths
+            .iter()
+            .filter(|hidden| path.starts_with(hidden))
+            .cloned()
+            .collect::<Vec<_>>();
+        if !paths.is_empty() {
+            self.persist_sidebar_hidden(paths, false, cx);
+        }
     }
 
-    pub(crate) fn persist_sidebar_hidden(&mut self, paths: Vec<PathBuf>, hide: bool, cx: &mut Context<Self>) {
-        if self.sidebar_busy { return; }
+    pub(crate) fn persist_sidebar_hidden(
+        &mut self,
+        paths: Vec<PathBuf>,
+        hide: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_busy {
+            return;
+        }
         let old = self.state.preferences.sidebar_hidden_paths.clone();
         if hide {
-            for path in paths { if !self.state.preferences.sidebar_hidden_paths.contains(&path) { self.state.preferences.sidebar_hidden_paths.push(path); } }
+            for path in paths {
+                if !self.state.preferences.sidebar_hidden_paths.contains(&path) {
+                    self.state.preferences.sidebar_hidden_paths.push(path);
+                }
+            }
         } else {
-            self.state.preferences.sidebar_hidden_paths.retain(|path| !paths.contains(path));
+            self.state
+                .preferences
+                .sidebar_hidden_paths
+                .retain(|path| !paths.contains(path));
         }
-        match self.state.preferences.save_to_path(&self.state.preferences_path) {
+        match self
+            .state
+            .preferences
+            .save_to_path(&self.state.preferences_path)
+        {
             Ok(()) => {
-                self.sidebar_selection.lock().unwrap().clear(); self.error_banner = None;
+                self.sidebar_selection.lock().unwrap().clear();
+                self.error_banner = None;
                 self.sidebar_undo_task = None;
-                self.sidebar_undo = if hide { Some(self.state.preferences.sidebar_hidden_paths.iter().filter(|path| !old.contains(path)).cloned().collect()) } else { None };
-                if self.sidebar_undo.as_ref().is_some_and(|paths| !paths.is_empty()) {
+                self.sidebar_undo = if hide {
+                    Some(
+                        self.state
+                            .preferences
+                            .sidebar_hidden_paths
+                            .iter()
+                            .filter(|path| !old.contains(path))
+                            .cloned()
+                            .collect(),
+                    )
+                } else {
+                    None
+                };
+                if self
+                    .sidebar_undo
+                    .as_ref()
+                    .is_some_and(|paths| !paths.is_empty())
+                {
                     self.sidebar_undo_task = Some(cx.spawn(async move |this, app| {
-                        app.background_executor().timer(std::time::Duration::from_secs(5)).await;
-                        let _ = this.update(app, |this,cx| { this.sidebar_undo = None; cx.notify(); });
+                        app.background_executor()
+                            .timer(std::time::Duration::from_secs(5))
+                            .await;
+                        let _ = this.update(app, |this, cx| {
+                            this.sidebar_undo = None;
+                            cx.notify();
+                        });
                     }));
                 }
             }
-            Err(error) => { self.state.preferences.sidebar_hidden_paths = old; self.error_banner = Some(error.to_string()); }
+            Err(error) => {
+                self.state.preferences.sidebar_hidden_paths = old;
+                self.error_banner = Some(error.to_string());
+            }
         }
         cx.notify();
     }
 
     fn sidebar_batch(&mut self, trash: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_busy { return; }
-        let keys: Vec<_> = self.sidebar_selection.lock().unwrap().selected.iter().cloned().collect();
-        let Some(paths) = keys.iter().map(|key| key.as_path().cloned()).collect::<Option<Vec<_>>>() else {
-            self.error_banner = Some(self.state.strings.save_before_batch.to_string()); cx.notify(); return;
+        if self.sidebar_busy {
+            return;
+        }
+        let keys: Vec<_> = self
+            .sidebar_selection
+            .lock()
+            .unwrap()
+            .selected
+            .iter()
+            .cloned()
+            .collect();
+        let Some(paths) = keys
+            .iter()
+            .map(|key| key.as_path().cloned())
+            .collect::<Option<Vec<_>>>()
+        else {
+            self.error_banner = Some(self.state.strings.save_before_batch.to_string());
+            cx.notify();
+            return;
         };
-        if paths.is_empty() { return; }
-        if !trash { self.persist_sidebar_hidden(paths, true, cx); return; }
+        if paths.is_empty() {
+            return;
+        }
+        if !trash {
+            self.persist_sidebar_hidden(paths, true, cx);
+            return;
+        }
         self.trash_sidebar_paths(paths, window, cx);
     }
 
-    pub(crate) fn trash_sidebar_paths(&mut self, mut paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sidebar_busy { return; }
-        paths.sort(); paths.dedup();
+    pub(crate) fn trash_sidebar_paths(
+        &mut self,
+        mut paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_busy {
+            return;
+        }
+        paths.sort();
+        paths.dedup();
         // A selected parent owns its descendants; never trash a child twice.
-        let targets: Vec<_> = paths.iter().filter(|path| !paths.iter().any(|parent| parent != *path && path.starts_with(parent))).cloned().collect();
+        let targets: Vec<_> = paths
+            .iter()
+            .filter(|path| {
+                !paths
+                    .iter()
+                    .any(|parent| parent != *path && path.starts_with(parent))
+            })
+            .cloned()
+            .collect();
         self.state.sync_from_editor();
         let strings = self.state.strings;
-        let modified = self.state.open_docs.iter().filter(|doc| doc.doc.status != zmark_core::document::DocumentStatus::Clean && doc.key.as_path().is_some_and(|p| targets.iter().any(|target| p.starts_with(target)))).map(|doc| format!("* {}", doc.doc.display_name_with_fallback(strings.untitled_file))).collect::<Vec<_>>().join("\n");
-        let detail = format!("{}\n\n{}\n{}", strings.trash_file_detail, targets.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"), modified);
-        let answer = window.prompt(PromptLevel::Warning, &format!("{} ({}/{})", strings.trash_file, targets.len(), paths.len()), Some(&detail), &[PromptButton::ok(strings.trash_file), PromptButton::cancel(strings.modal_cancel)], cx);
+        let modified = self
+            .state
+            .open_docs
+            .iter()
+            .filter(|doc| {
+                doc.doc.status != zmark_core::document::DocumentStatus::Clean
+                    && doc
+                        .key
+                        .as_path()
+                        .is_some_and(|p| targets.iter().any(|target| p.starts_with(target)))
+            })
+            .map(|doc| {
+                format!(
+                    "* {}",
+                    doc.doc.display_name_with_fallback(strings.untitled_file)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let detail = format!(
+            "{}\n\n{}\n{}",
+            strings.trash_file_detail,
+            targets
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            modified
+        );
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{} ({}/{})", strings.trash_file, targets.len(), paths.len()),
+            Some(&detail),
+            &[
+                PromptButton::ok(strings.trash_file),
+                PromptButton::cancel(strings.modal_cancel),
+            ],
+            cx,
+        );
         self.sidebar_busy = true;
         cx.notify();
         cx.spawn(async move |this, app| {
-            if answer.await != Ok(0) { let _ = this.update(app, |this,cx| {this.sidebar_busy=false;cx.notify();}); return; }
-            let affected = this.update(app, |this,_| {
+            if answer.await != Ok(0) {
+                let _ = this.update(app, |this, cx| {
+                    this.sidebar_busy = false;
+                    cx.notify();
+                });
+                return;
+            }
+            let affected = this.update(app, |this, _| {
                 this.state.sync_from_editor();
-                let affected: Vec<_> = this.state.open_docs.iter().filter(|doc| doc.key.as_path().is_some_and(|p| targets.iter().any(|target| p.starts_with(target)))).map(|doc| doc.key.clone()).collect();
-                for key in &affected { this.auto_save_tasks.remove(key); }
+                let affected: Vec<_> = this
+                    .state
+                    .open_docs
+                    .iter()
+                    .filter(|doc| {
+                        doc.key
+                            .as_path()
+                            .is_some_and(|p| targets.iter().any(|target| p.starts_with(target)))
+                    })
+                    .map(|doc| doc.key.clone())
+                    .collect();
+                for key in &affected {
+                    this.auto_save_tasks.remove(key);
+                }
                 affected
             });
-            let Ok(affected) = affected else { return; };
-            let results = app.background_executor().spawn(async move {
-                targets.into_iter().map(|path| { let result = crate::platform::move_file_to_trash(&path); (path,result) }).collect::<Vec<_>>()
-            }).await;
-            let _ = this.update(app, |this,cx| {
+            let Ok(affected) = affected else {
+                return;
+            };
+            let results = app
+                .background_executor()
+                .spawn(async move {
+                    targets
+                        .into_iter()
+                        .map(|path| {
+                            let result = crate::platform::move_file_to_trash(&path);
+                            (path, result)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(app, |this, cx| {
                 this.sidebar_busy = false;
-                let succeeded: Vec<_> = results.iter().filter(|(_,result)| result.is_ok()).map(|(p,_)| p.clone()).collect();
+                let succeeded: Vec<_> = results
+                    .iter()
+                    .filter(|(_, result)| result.is_ok())
+                    .map(|(p, _)| p.clone())
+                    .collect();
                 for key in affected {
-                    if key.as_path().is_some_and(|p| succeeded.iter().any(|target| p.starts_with(target))) {
+                    if key
+                        .as_path()
+                        .is_some_and(|p| succeeded.iter().any(|target| p.starts_with(target)))
+                    {
                         this.auto_save_tasks.remove(&key);
                         this.state.close_document_forced(&key);
-                    } else { this.trigger_auto_save_for(key,cx); }
+                    } else {
+                        this.trigger_auto_save_for(key, cx);
+                    }
                 }
-                for root in &mut this.state.workspace_roots { if succeeded.iter().any(|p| root.path.starts_with(p)) { root.is_missing = true; } }
+                for root in &mut this.state.workspace_roots {
+                    if succeeded.iter().any(|p| root.path.starts_with(p)) {
+                        root.is_missing = true;
+                    }
+                }
                 this.state.refresh_all_roots();
-                let query = this.state.search_query.clone(); this.update_search_query(&query,cx);
+                let query = this.state.search_query.clone();
+                this.update_search_query(&query, cx);
                 {
                     let mut selection = this.sidebar_selection.lock().unwrap();
-                    selection.selected.retain(|key| !key.as_path().is_some_and(|p| succeeded.iter().any(|target| p.starts_with(target))));
+                    selection.selected.retain(|key| {
+                        !key.as_path()
+                            .is_some_and(|p| succeeded.iter().any(|target| p.starts_with(target)))
+                    });
                     selection.focus = selection.selected.iter().next().cloned();
                 }
                 this.sidebar_busy = false;
-                this.on_document_swapped(None,cx);
-                let failures: Vec<_> = results.into_iter().filter_map(|(path,result)| result.err().map(|error| format!("{}: {}",path.display(),error))).collect();
+                this.on_document_swapped(None, cx);
+                let failures: Vec<_> = results
+                    .into_iter()
+                    .filter_map(|(path, result)| {
+                        result
+                            .err()
+                            .map(|error| format!("{}: {}", path.display(), error))
+                    })
+                    .collect();
                 this.error_banner = (!failures.is_empty()).then(|| failures.join("\n"));
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
-    pub(crate) fn trigger_trash_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_trash_file(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.trash_sidebar_paths(vec![path], window, cx);
     }
 
@@ -3828,7 +4354,10 @@ impl WorkspaceView {
             .first()
             .map(|r| r.path.clone())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        let suggested_name = self.state.open_docs.iter()
+        let suggested_name = self
+            .state
+            .open_docs
+            .iter()
             .find(|doc| doc.key == close_key)
             .map(|doc| doc.doc.display_name_with_fallback("Untitled.md"))
             .unwrap_or_else(|| "Untitled.md".to_string());
@@ -3839,7 +4368,8 @@ impl WorkspaceView {
                 let _ = this.update(app, |this, cx| {
                     match this.state.save_doc_as(&close_key, path.clone()) {
                         Ok(()) => {
-                            this.state.close_document_forced(&crate::state::DocKey::Path(path));
+                            this.state
+                                .close_document_forced(&crate::state::DocKey::Path(path));
                             this.on_document_swapped(None, cx);
                             this.state.is_quitting = was_quitting;
                             this.after_dirty_doc_resolved(None, cx);
@@ -4072,8 +4602,7 @@ impl WorkspaceView {
                 self.prepared_update = Some(prepared);
                 self.pending_restart = false;
                 self.update_status = UpdateStatus::Error(error.to_string());
-                self.error_banner =
-                    Some(format!("{}: {error}", self.state.strings.update_failed));
+                self.error_banner = Some(format!("{}: {error}", self.state.strings.update_failed));
                 cx.notify();
             }
         }
@@ -4228,7 +4757,11 @@ impl WorkspaceView {
         // Tabs start at the canvas edge instead of the text column so more fit.
         let header_pl = if show_tabs {
             let padding = adaptive_header_padding(is_macos, is_fullscreen, drawer_open);
-            if is_macos && !is_fullscreen && !drawer_open { px(padding) } else { ui_px(padding, window) }
+            if is_macos && !is_fullscreen && !drawer_open {
+                px(padding)
+            } else {
+                ui_px(padding, window)
+            }
         } else {
             self.title_header_padding(window)
         };
@@ -4247,7 +4780,11 @@ impl WorkspaceView {
         // by an explicit WindowControlArea::Drag element. Keep 3px clear of the
         // sidebar resize handle when the drawer is open, and never cover macOS's
         // native traffic lights when the drawer is collapsed.
-        let leading_drag_x = if drawer_open { ui_px(3., window) } else { px(0.) };
+        let leading_drag_x = if drawer_open {
+            ui_px(3., window)
+        } else {
+            px(0.)
+        };
         let leading_drag_w = (header_pl - leading_drag_x).max(px(0.));
         let show_leading_drag =
             !(is_macos && !is_fullscreen && !drawer_open) && leading_drag_w > px(0.);
@@ -4338,10 +4875,19 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .text_color(theme.text_primary)
-                            .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _window, cx| {
-                                this.finish_rename(false, cx);
-                            }))
-                            .child(crate::views::drawer::render_input(rename_input.as_ref().unwrap(), true).w_full().flex_1())
+                            .on_mouse_down_out(cx.listener(
+                                |this, _: &MouseDownEvent, _window, cx| {
+                                    this.finish_rename(false, cx);
+                                },
+                            ))
+                            .child(
+                                crate::views::drawer::render_input(
+                                    rename_input.as_ref().unwrap(),
+                                    true,
+                                )
+                                .w_full()
+                                .flex_1(),
+                            )
                             .into_any_element()
                     } else {
                         let tooltip = tooltip_text.clone();
@@ -4358,7 +4904,8 @@ impl WorkspaceView {
                             .cursor_pointer()
                             .tooltip(move |_window, cx| {
                                 let t = tooltip.clone();
-                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                                    .into()
                             })
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -4429,164 +4976,258 @@ impl WorkspaceView {
             // Right Group: Flat View Mode Switcher + Action Buttons (Save, Export, Settings)
             .child(
                 if self.sidebar_selection.lock().unwrap().selected.len() > 1 {
-                    div().relative().flex().items_center().gap_2()
+                    div()
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .child({
                             let selection = self.sidebar_selection.clone();
-                            canvas(move |bounds, _, _| selection.lock().unwrap().batch_bounds = Some(bounds), |_, _, _, _| {})
-                                .absolute().top_0().left_0().size_full()
+                            canvas(
+                                move |bounds, _, _| {
+                                    selection.lock().unwrap().batch_bounds = Some(bounds)
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
                         })
-                        .child(div().text_size(ui_rem(11.)).text_color(theme.text_muted)
-                            .child(strings.selected_items.replace("{}", &self.sidebar_selection.lock().unwrap().selected.len().to_string())))
-                        .child(render_icon_button("sidebar_batch_remove", strings.remove_from_sidebar, false, theme,
-                            svg().path("icons/minus.svg").size(ui_rem(16.)).text_color(theme.text_muted),
-                            cx.listener(|this,_,window,cx| this.sidebar_batch(false,window,cx))))
-                        .child(render_icon_button("sidebar_batch_trash", strings.trash_file, false, theme,
-                            svg().path("icons/trash.svg").size(ui_rem(16.)).text_color(theme.destructive_text()),
-                            cx.listener(|this,_,window,cx| this.sidebar_batch(true,window,cx))))
-                        .child(render_icon_button("sidebar_batch_cancel", strings.modal_cancel, false, theme,
-                            svg().path("icons/x.svg").size(ui_rem(16.)).text_color(theme.text_muted),
-                            cx.listener(|this,_,_,cx| {this.sidebar_selection.lock().unwrap().clear();cx.notify();})))
+                        .child(
+                            div()
+                                .text_size(ui_rem(11.))
+                                .text_color(theme.text_muted)
+                                .child(
+                                    strings.selected_items.replace(
+                                        "{}",
+                                        &self
+                                            .sidebar_selection
+                                            .lock()
+                                            .unwrap()
+                                            .selected
+                                            .len()
+                                            .to_string(),
+                                    ),
+                                ),
+                        )
+                        .child(render_icon_button(
+                            "sidebar_batch_remove",
+                            strings.remove_from_sidebar,
+                            false,
+                            theme,
+                            svg()
+                                .path("icons/minus.svg")
+                                .size(ui_rem(16.))
+                                .text_color(theme.text_muted),
+                            cx.listener(|this, _, window, cx| {
+                                this.sidebar_batch(false, window, cx)
+                            }),
+                        ))
+                        .child(render_icon_button(
+                            "sidebar_batch_trash",
+                            strings.trash_file,
+                            false,
+                            theme,
+                            svg()
+                                .path("icons/trash.svg")
+                                .size(ui_rem(16.))
+                                .text_color(theme.destructive_text()),
+                            cx.listener(|this, _, window, cx| this.sidebar_batch(true, window, cx)),
+                        ))
+                        .child(render_icon_button(
+                            "sidebar_batch_cancel",
+                            strings.modal_cancel,
+                            false,
+                            theme,
+                            svg()
+                                .path("icons/x.svg")
+                                .size(ui_rem(16.))
+                                .text_color(theme.text_muted),
+                            cx.listener(|this, _, _, cx| {
+                                this.sidebar_selection.lock().unwrap().clear();
+                                cx.notify();
+                            }),
+                        ))
                         .into_any_element()
                 } else {
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(crate::views::slide_thumb::SlideThumb::new(
-                                "mode_switch_thumb",
-                                match view_mode { ViewMode::Source => 0, ViewMode::Split => 1, ViewMode::Preview => 2 },
-                                crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
-                                div().size_full().rounded(ui_rem(6.)).bg(mode_tab_colors(true, theme).0),
-                            ).gap(4.0))
-                            .child(render_mode_icon_tab(
-                                "btn_mode_source",
-                                tip_source,
-                                view_mode == ViewMode::Source,
-                                theme,
-                                render_toolbar_icon(
-                                    "icons/code.svg",
-                                    mode_tab_colors(view_mode == ViewMode::Source, theme).1,
-                                ),
-                                cx.listener(|this, _, _window, cx| {
-                                    this.set_view_mode(ViewMode::Source, cx);
-                                }),
-                            ))
-                            .when(self.state.doc().path.as_ref().is_none_or(|p| zmark_core::file_ops::is_markdown(p)), |el| { el
-                            .child(render_mode_icon_tab(
-                                "btn_mode_split",
-                                tip_split,
-                                view_mode == ViewMode::Split,
-                                theme,
-                                render_toolbar_icon(
-                                    "icons/columns-2.svg",
-                                    mode_tab_colors(view_mode == ViewMode::Split, theme).1,
-                                ),
-                                cx.listener(|this, _, _window, cx| {
-                                    this.set_view_mode(ViewMode::Split, cx);
-                                }),
-                            ))
-                            .child(render_mode_icon_tab(
-                                "btn_mode_preview",
-                                tip_preview,
-                                view_mode == ViewMode::Preview,
-                                theme,
-                                render_toolbar_icon(
-                                    "icons/book-open.svg",
-                                    mode_tab_colors(view_mode == ViewMode::Preview, theme).1,
-                                ),
-                                cx.listener(|this, _, _window, cx| {
-                                    this.set_view_mode(ViewMode::Preview, cx);
-                                }),
-                            ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .when_some(
-                                match &self.update_status {
-                                    UpdateStatus::Downloaded(version) => Some(version.clone()),
-                                    _ => None,
-                                },
-                                |el, version| {
-                                    // One-shot pulse keyed by version: it replays when a new
-                                    // update is staged, never loops, and is skipped entirely
-                                    // under "Reduce motion".
-                                    el.child(crate::views::motion::animated(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .relative()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    crate::views::slide_thumb::SlideThumb::new(
+                                        "mode_switch_thumb",
+                                        match view_mode {
+                                            ViewMode::Source => 0,
+                                            ViewMode::Split => 1,
+                                            ViewMode::Preview => 2,
+                                        },
+                                        crate::views::slide_thumb::SlotLayout::Row { width: 28.0 },
                                         div()
-                                            .debug_selector(|| "btn_update_ready".to_string())
-                                            .child(render_animated_icon_button(
-                                                "btn_update_ready",
-                                                format!("{} v{}", strings.restart_update, version),
+                                            .size_full()
+                                            .rounded(ui_rem(6.))
+                                            .bg(mode_tab_colors(true, theme).0),
+                                    )
+                                    .gap(4.0),
+                                )
+                                .child(render_mode_icon_tab(
+                                    "btn_mode_source",
+                                    tip_source,
+                                    view_mode == ViewMode::Source,
+                                    theme,
+                                    render_toolbar_icon(
+                                        "icons/code.svg",
+                                        mode_tab_colors(view_mode == ViewMode::Source, theme).1,
+                                    ),
+                                    cx.listener(|this, _, _window, cx| {
+                                        this.set_view_mode(ViewMode::Source, cx);
+                                    }),
+                                ))
+                                .when(
+                                    self.state
+                                        .doc()
+                                        .path
+                                        .as_ref()
+                                        .is_none_or(|p| zmark_core::file_ops::is_markdown(p)),
+                                    |el| {
+                                        el.child(render_mode_icon_tab(
+                                            "btn_mode_split",
+                                            tip_split,
+                                            view_mode == ViewMode::Split,
+                                            theme,
+                                            render_toolbar_icon(
+                                                "icons/columns-2.svg",
+                                                mode_tab_colors(
+                                                    view_mode == ViewMode::Split,
+                                                    theme,
+                                                )
+                                                .1,
+                                            ),
+                                            cx.listener(|this, _, _window, cx| {
+                                                this.set_view_mode(ViewMode::Split, cx);
+                                            }),
+                                        ))
+                                        .child(
+                                            render_mode_icon_tab(
+                                                "btn_mode_preview",
+                                                tip_preview,
+                                                view_mode == ViewMode::Preview,
                                                 theme,
-                                                svg()
-                                                    .path("icons/refresh.svg")
-                                                    .size(ui_rem(16.))
-                                                    .text_color(theme.accent),
-                                                reduce_motion,
-                                                self.update_press_generation,
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.update_press_generation =
-                                                        this.update_press_generation.wrapping_add(1);
-                                                    this.restart_for_update(Some(window), cx);
+                                                render_toolbar_icon(
+                                                    "icons/book-open.svg",
+                                                    mode_tab_colors(
+                                                        view_mode == ViewMode::Preview,
+                                                        theme,
+                                                    )
+                                                    .1,
+                                                ),
+                                                cx.listener(|this, _, _window, cx| {
+                                                    this.set_view_mode(ViewMode::Preview, cx);
                                                 }),
-                                            )),
-                                        reduce_motion,
-                                        format!("update_ready_pulse_{version}"),
-                                        360,
-                                        |el, delta| el.opacity(0.35 + 0.65 * delta),
-                                    ))
-                                },
-                            )
-                            .child(render_animated_icon_button(
-                                "btn_find", tip_find, theme,
-                                svg().path("icons/search.svg").size(ui_rem(16.)).text_color(theme.text_muted),
-                                reduce_motion, 0,
-                                cx.listener(|this, _,window,cx| this.open_find(window,cx)),
-                            ))
-                            .child(render_animated_icon_button(
-                                "btn_export",
-                                tip_export,
-                                theme,
-                                render_toolbar_icon("icons/download.svg", theme.text_muted),
-                                reduce_motion,
-                                self.export_press_generation,
-                                cx.listener(|this, _, window, cx| {
-                                    this.export_press_generation =
-                                        this.export_press_generation.wrapping_add(1);
-                                    this.trigger_export_html(window, cx);
-                                }),
-                            ))
-                            .child(render_animated_icon_button(
-                                "btn_settings",
-                                tip_settings,
-                                theme,
-                                render_toolbar_icon("icons/settings.svg", theme.text_muted),
-                                reduce_motion,
-                                self.settings_press_generation,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.settings_press_generation =
-                                        this.settings_press_generation.wrapping_add(1);
-                                    this.open_settings_window(cx);
-                                }),
-                            )),
-                    ).into_any_element() }
-)
+                                            ),
+                                        )
+                                    },
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .when_some(
+                                    match &self.update_status {
+                                        UpdateStatus::Downloaded(version) => Some(version.clone()),
+                                        _ => None,
+                                    },
+                                    |el, version| {
+                                        // One-shot pulse keyed by version: it replays when a new
+                                        // update is staged, never loops, and is skipped entirely
+                                        // under "Reduce motion".
+                                        el.child(crate::views::motion::animated(
+                                            div()
+                                                .debug_selector(|| "btn_update_ready".to_string())
+                                                .child(render_animated_icon_button(
+                                                    "btn_update_ready",
+                                                    format!(
+                                                        "{} v{}",
+                                                        strings.restart_update, version
+                                                    ),
+                                                    theme,
+                                                    svg()
+                                                        .path("icons/refresh.svg")
+                                                        .size(ui_rem(16.))
+                                                        .text_color(theme.accent),
+                                                    reduce_motion,
+                                                    self.update_press_generation,
+                                                    cx.listener(|this, _, window, cx| {
+                                                        this.update_press_generation = this
+                                                            .update_press_generation
+                                                            .wrapping_add(1);
+                                                        this.restart_for_update(Some(window), cx);
+                                                    }),
+                                                )),
+                                            reduce_motion,
+                                            format!("update_ready_pulse_{version}"),
+                                            360,
+                                            |el, delta| el.opacity(0.35 + 0.65 * delta),
+                                        ))
+                                    },
+                                )
+                                .child(render_animated_icon_button(
+                                    "btn_find",
+                                    tip_find,
+                                    theme,
+                                    svg()
+                                        .path("icons/search.svg")
+                                        .size(ui_rem(16.))
+                                        .text_color(theme.text_muted),
+                                    reduce_motion,
+                                    0,
+                                    cx.listener(|this, _, window, cx| this.open_find(window, cx)),
+                                ))
+                                .child(render_animated_icon_button(
+                                    "btn_export",
+                                    tip_export,
+                                    theme,
+                                    render_toolbar_icon("icons/download.svg", theme.text_muted),
+                                    reduce_motion,
+                                    self.export_press_generation,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.export_press_generation =
+                                            this.export_press_generation.wrapping_add(1);
+                                        this.trigger_export_html(window, cx);
+                                    }),
+                                ))
+                                .child(render_animated_icon_button(
+                                    "btn_settings",
+                                    tip_settings,
+                                    theme,
+                                    render_toolbar_icon("icons/settings.svg", theme.text_muted),
+                                    reduce_motion,
+                                    self.settings_press_generation,
+                                    cx.listener(|this, _, _window, cx| {
+                                        this.settings_press_generation =
+                                            this.settings_press_generation.wrapping_add(1);
+                                        this.open_settings_window(cx);
+                                    }),
+                                )),
+                        )
+                        .into_any_element()
+                },
+            )
             .when(show_client_controls, |el| {
                 let close_view = cx.entity().clone();
                 el.child(render_window_controls(window, theme, move |window, cx| {
-                    let should_close = close_view.update(cx, |this, cx| {
-                        this.on_window_should_close(Some(window), cx)
-                    });
+                    let should_close = close_view
+                        .update(cx, |this, cx| this.on_window_should_close(Some(window), cx));
                     if should_close {
                         window.remove_window();
                         cx.quit();
@@ -4789,7 +5430,10 @@ impl WorkspaceView {
             return px(crate::platform::LEADING_WINDOW_CONTROL_INSET);
         }
         let padding = calculate_title_header_padding(
-            is_macos, is_fullscreen, drawer_open, self.state.view_mode,
+            is_macos,
+            is_fullscreen,
+            drawer_open,
+            self.state.view_mode,
             f32::from(window.viewport_size().width) / zoom,
             self.state.preferences.effective_column_width(),
             self.editor_text_start_offset(window) / zoom,
@@ -4817,23 +5461,29 @@ impl WorkspaceView {
             let mut images = self.local_images.lock().unwrap();
             images.begin_frame(self.state.active.clone(), self.state.doc().path.clone());
             for image in images.retired.drain(..) {
-                if !self.lightbox_local_image.as_ref().is_some_and(|active| Arc::ptr_eq(active, &image)) {
+                if !self
+                    .lightbox_local_image
+                    .as_ref()
+                    .is_some_and(|active| Arc::ptr_eq(active, &image))
+                {
                     image.release(window, cx);
                 }
             }
         }
         crate::views::preview::release_evicted_diagram_images(window, cx);
         let image_view = cx.entity().clone();
-        cx.defer(move |cx| image_view.update(cx, |this, cx| {
-            let vp = this.preview_list.viewport_bounds().size;
-            if this.preview_viewport_size.is_some_and(|old| old != vp) {
-                this.cancel_pending_preview_seek();
-                this.preview_list.cancel_scrollbar_drag();
-                this.cancel_synced_scroll();
-                cx.notify();
-            }
-            this.process_local_images(cx);
-        }));
+        cx.defer(move |cx| {
+            image_view.update(cx, |this, cx| {
+                let vp = this.preview_list.viewport_bounds().size;
+                if this.preview_viewport_size.is_some_and(|old| old != vp) {
+                    this.cancel_pending_preview_seek();
+                    this.preview_list.cancel_scrollbar_drag();
+                    this.cancel_synced_scroll();
+                    cx.notify();
+                }
+                this.process_local_images(cx);
+            })
+        });
         let ui_scale = self.state.preferences.ui_scale();
         // A newly mounted Input may not yet have a focus path when it takes focus.
         if !self.source_accepts_input(window, cx) {
@@ -4841,11 +5491,12 @@ impl WorkspaceView {
             self.end_source_drag();
         }
         if self.source_focus_subscription.is_none() {
-            self.source_focus_subscription = Some(cx.on_blur(&self.focus_handle, window, |this, _, cx| {
-                this.cancel_source_composition();
-                this.end_source_drag();
-                cx.notify();
-            }));
+            self.source_focus_subscription =
+                Some(cx.on_blur(&self.focus_handle, window, |this, _, cx| {
+                    this.cancel_source_composition();
+                    this.end_source_drag();
+                    cx.notify();
+                }));
         }
         self.source_rows.lock().unwrap().clear();
         self.workspace_width = f32::from(window.viewport_size().width);
@@ -4869,7 +5520,11 @@ impl WorkspaceView {
                 let pane_w = if viewport_size.width > px(1.0) {
                     f32::from(viewport_size.width)
                 } else {
-                    let drawer_w = if self.state.drawer_open { self.drawer_width(window) } else { 0.0 };
+                    let drawer_w = if self.state.drawer_open {
+                        self.drawer_width(window)
+                    } else {
+                        0.0
+                    };
                     let canvas_w = (self.workspace_width - drawer_w).max(0.0);
                     match self.state.view_mode {
                         ViewMode::Split => canvas_w * (1.0 - self.split_ratio),
@@ -4889,7 +5544,13 @@ impl WorkspaceView {
                 let (current_y, max_y, _) = self.editor_scroll_metrics();
                 if max_y > 0.5 {
                     let preview_target = self.preview_offset_for_editor_y(current_y, max_y, window);
-                    self.drive_synced_scroll(ScrollOrigin::Preview, preview_target, false, window, cx);
+                    self.drive_synced_scroll(
+                        ScrollOrigin::Preview,
+                        preview_target,
+                        false,
+                        window,
+                        cx,
+                    );
                 }
             }
         }
@@ -4908,11 +5569,18 @@ impl WorkspaceView {
         }
         self.preview_viewport_size = Some(viewport_size);
         let drag_ratio = self.preview_list.active_drag_ratio();
-        let (visible_range, measured_changed, layout_changed, range_changed) = if self.state.view_mode != ViewMode::Source {
+        let (visible_range, measured_changed, layout_changed, range_changed) = if self
+            .state
+            .view_mode
+            != ViewMode::Source
+        {
             self.preview_list.set_reading_mode(reading_mode);
-            self.preview_list.set_show_line_numbers(self.state.preferences.show_line_numbers);
+            self.preview_list
+                .set_show_line_numbers(self.state.preferences.show_line_numbers);
             let measured_changed = self.preview_list.apply_measured(drag_ratio);
-            let layout_changed = self.preview_list.ensure_layout(&parsed, max_width, font_size, line_height, rem);
+            let layout_changed =
+                self.preview_list
+                    .ensure_layout(&parsed, max_width, font_size, line_height, rem);
             let (range, range_changed) = self.preview_list.visible_range(32.0);
             (range, measured_changed, layout_changed, range_changed)
         } else {
@@ -4923,8 +5591,15 @@ impl WorkspaceView {
         if !any_scrollbar_dragging {
             let shared_height = if self.state.view_mode == ViewMode::Split {
                 let (_, editor_max, _) = self.editor_scroll_metrics();
-                let editor_vp =
-                    f32::from(self.editor_scroll_handle.0.borrow().base_handle.bounds().size.height);
+                let editor_vp = f32::from(
+                    self.editor_scroll_handle
+                        .0
+                        .borrow()
+                        .base_handle
+                        .bounds()
+                        .size
+                        .height,
+                );
                 let preview_max = self.preview_list.max_scroll();
                 let preview_vp = f32::from(self.preview_list.viewport_bounds().size.height);
                 if editor_max > 0.5 && preview_max > 0.5 && editor_vp > 1.0 && preview_vp > 1.0 {
@@ -4975,14 +5650,22 @@ impl WorkspaceView {
         }
         let is_fullscreen = window.is_fullscreen();
 
-        if self.lightbox.is_open && self.lightbox.diagram_palette.is_some_and(|old| old != self.state.theme.diagram_style()) {
+        if self.lightbox.is_open
+            && self
+                .lightbox
+                .diagram_palette
+                .is_some_and(|old| old != self.state.theme.diagram_style())
+        {
             if let Some(code_hash) = self.lightbox.code_hash {
                 let palette = self.state.theme.diagram_style();
-                let themed = crate::views::preview::themed_diagram_path(code_hash, palette, window, cx)
-                    .or_else(|| self.lightbox.svg_path.as_ref().and_then(|old| {
-                        let path = resolve_lightbox_svg_path(old, code_hash, palette);
-                        (path != *old && path.is_file()).then_some(path)
-                    }));
+                let themed =
+                    crate::views::preview::themed_diagram_path(code_hash, palette, window, cx)
+                        .or_else(|| {
+                            self.lightbox.svg_path.as_ref().and_then(|old| {
+                                let path = resolve_lightbox_svg_path(old, code_hash, palette);
+                                (path != *old && path.is_file()).then_some(path)
+                            })
+                        });
                 if let Some(svg_path) = themed {
                     let scale_factor = window.scale_factor();
                     let saved_zoom = self.lightbox.zoom;
@@ -5050,11 +5733,12 @@ impl WorkspaceView {
         let block_motions = self.sample_block_motions(window);
         let find_panel = self.render_find(window, cx);
         let is_dirty = self.state.is_dirty();
-        (self.dirty_pulse_generation, self.was_dirty) = crate::views::motion::advance_dirty_generation(
-            self.was_dirty,
-            is_dirty,
-            self.dirty_pulse_generation,
-        );
+        (self.dirty_pulse_generation, self.was_dirty) =
+            crate::views::motion::advance_dirty_generation(
+                self.was_dirty,
+                is_dirty,
+                self.dirty_pulse_generation,
+            );
         let dirty_generation = self.dirty_pulse_generation;
         let reduce_motion = self.state.preferences.reduce_motion;
         let theme = &self.state.theme;
@@ -5082,7 +5766,8 @@ impl WorkspaceView {
             },
         );
         let preview_callbacks = self.build_preview_callbacks(cx);
-        let banners = self.render_canvas_banners(theme, reduce_motion, has_conflict, parse_paused, cx);
+        let banners =
+            self.render_canvas_banners(theme, reduce_motion, has_conflict, parse_paused, cx);
 
         let body_el = if self.state.active.is_none() {
             div()
@@ -5206,8 +5891,8 @@ impl WorkspaceView {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .child(
-                                div().size_full().flex().child(self.render_preview_pane_column(
+                            .child(div().size_full().flex().child(
+                                self.render_preview_pane_column(
                                     false,
                                     effective_column_width,
                                     reading_mode,
@@ -5222,8 +5907,8 @@ impl WorkspaceView {
                                     &block_motions,
                                     show_column_handles,
                                     cx,
-                                )),
-                            ),
+                                ),
+                            )),
                     )
                     .into_any_element(),
             }
@@ -5261,9 +5946,12 @@ impl WorkspaceView {
             || self.state.view_mode == ViewMode::Source;
         window.on_next_frame(move |window, cx| {
             let evicted = crate::views::preview::finish_diagram_frame(pinned_diagram.as_deref());
-            let released = release_hidden && crate::views::preview::release_hidden_diagram_images(
-                pinned_diagram.as_deref(), window, cx,
-            );
+            let released = release_hidden
+                && crate::views::preview::release_hidden_diagram_images(
+                    pinned_diagram.as_deref(),
+                    window,
+                    cx,
+                );
             if evicted || released {
                 window.refresh();
             }
@@ -5283,16 +5971,10 @@ impl WorkspaceView {
         anim_id: String,
         closing: bool,
     ) -> AnyElement {
-        crate::views::motion::animated(
-            content,
-            reduce_motion,
-            anim_id,
-            160,
-            move |el, delta| {
-                let value = if closing { 1.0 - delta } else { delta };
-                el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
-            },
-        )
+        crate::views::motion::animated(content, reduce_motion, anim_id, 160, move |el, delta| {
+            let value = if closing { 1.0 - delta } else { delta };
+            el.h(ui_rem(32. * value)).opacity(value).overflow_hidden()
+        })
     }
 
     fn render_canvas_banners(
@@ -5324,8 +6006,19 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(svg().path("icons/info.svg").size(ui_rem(14.)).text_color(rgb(0xef4444)))
-                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(rgb(0xef4444)).child(err_msg)),
+                            .child(
+                                svg()
+                                    .path("icons/info.svg")
+                                    .size(ui_rem(14.))
+                                    .text_color(rgb(0xef4444)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(0xef4444))
+                                    .child(err_msg),
+                            ),
                     )
                     .child(
                         div()
@@ -5370,7 +6063,12 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(svg().path("icons/check.svg").size(ui_rem(14.)).text_color(rgb(0x22c55e)))
+                            .child(
+                                svg()
+                                    .path("icons/check.svg")
+                                    .size(ui_rem(14.))
+                                    .text_color(rgb(0x22c55e)),
+                            )
                             .child(
                                 div()
                                     .text_xs()
@@ -5418,7 +6116,10 @@ impl WorkspaceView {
                             ),
                     ),
                 reduce_motion,
-                format!("export_banner_{}_{}", self.export_notice_generation, closing),
+                format!(
+                    "export_banner_{}_{}",
+                    self.export_notice_generation, closing
+                ),
                 closing,
             ));
         }
@@ -5431,7 +6132,11 @@ impl WorkspaceView {
             } else {
                 strings.preview_inline_edit_disabled_notice
             };
-            let icon_color = if enabled { theme.accent } else { theme.text_muted };
+            let icon_color = if enabled {
+                theme.accent
+            } else {
+                theme.text_muted
+            };
             let hover_bg = theme.hover_bg();
             banners.push(Self::render_animated_notice_banner(
                 div()
@@ -5449,8 +6154,19 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(svg().path("icons/pencil.svg").size(ui_rem(14.)).text_color(icon_color))
-                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.text_primary).child(message)),
+                            .child(
+                                svg()
+                                    .path("icons/pencil.svg")
+                                    .size(ui_rem(14.))
+                                    .text_color(icon_color),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_primary)
+                                    .child(message),
+                            ),
                     )
                     .child(
                         div()
@@ -5470,7 +6186,10 @@ impl WorkspaceView {
                             .child("×"),
                     ),
                 reduce_motion,
-                format!("inline_edit_banner_{}_{}", self.inline_edit_notice_generation, closing),
+                format!(
+                    "inline_edit_banner_{}_{}",
+                    self.inline_edit_notice_generation, closing
+                ),
                 closing,
             ));
         }
@@ -5526,8 +6245,17 @@ impl WorkspaceView {
                                         MouseButton::Left,
                                         cx.listener(|this, _, window, cx| {
                                             match this.state.reload_active_document() {
-                                                Ok(()) => this.on_document_swapped(Some(window), cx),
-                                                Err(error) => this.error_banner = Some(this.state.strings.reload_failed.replace("{}", &error.to_string())),
+                                                Ok(()) => {
+                                                    this.on_document_swapped(Some(window), cx)
+                                                }
+                                                Err(error) => {
+                                                    this.error_banner = Some(
+                                                        this.state
+                                                            .strings
+                                                            .reload_failed
+                                                            .replace("{}", &error.to_string()),
+                                                    )
+                                                }
                                             }
                                             cx.notify();
                                         }),
@@ -5550,7 +6278,12 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_xs().text_color(theme.text_muted).child(strings.parse_paused))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.text_muted)
+                            .child(strings.parse_paused),
+                    )
                     .child(
                         div()
                             .px_2()
@@ -5583,29 +6316,38 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> crate::views::preview::PreviewCallbacks {
         let view_entity = cx.entity().clone();
-        let on_copy = Arc::new(move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
-            app.write_to_clipboard(ClipboardItem::new_string(code_text));
-            let view_entity = view_entity.clone();
-            view_entity.update(app, |view, cx| {
-                view.copied_code_hash = Some((hash, std::time::Instant::now()));
-                cx.notify();
-                cx.spawn(async move |this, app| {
-                    app.background_executor().timer(std::time::Duration::from_millis(1200)).await;
-                    let _ = this.update(app, |view, cx| {
-                        if let Some((curr_h, _)) = view.copied_code_hash {
-                            if curr_h == hash {
-                                view.copied_code_hash = None;
-                                cx.notify();
+        let on_copy = Arc::new(
+            move |code_text: String, hash: u64, _window: &mut Window, app: &mut App| {
+                app.write_to_clipboard(ClipboardItem::new_string(code_text));
+                let view_entity = view_entity.clone();
+                view_entity.update(app, |view, cx| {
+                    view.copied_code_hash = Some((hash, std::time::Instant::now()));
+                    cx.notify();
+                    cx.spawn(async move |this, app| {
+                        app.background_executor()
+                            .timer(std::time::Duration::from_millis(1200))
+                            .await;
+                        let _ = this.update(app, |view, cx| {
+                            if let Some((curr_h, _)) = view.copied_code_hash {
+                                if curr_h == hash {
+                                    view.copied_code_hash = None;
+                                    cx.notify();
+                                }
                             }
-                        }
-                    });
-                }).detach();
-            });
-        });
+                        });
+                    })
+                    .detach();
+                });
+            },
+        );
 
         let view_lb = cx.entity().clone();
         let on_open_lightbox = Arc::new(
-            move |svg_path: std::path::PathBuf, hash: u64, natural_size: Option<(f32, f32)>, window: &mut Window, cx: &mut App| {
+            move |svg_path: std::path::PathBuf,
+                  hash: u64,
+                  natural_size: Option<(f32, f32)>,
+                  window: &mut Window,
+                  cx: &mut App| {
                 view_lb.update(cx, |this, cx| {
                     if hash == crate::views::preview::LOCAL_IMAGE_LIGHTBOX_HASH {
                         this.open_image_lightbox(svg_path, window, cx);
@@ -5621,167 +6363,230 @@ impl WorkspaceView {
         );
 
         let view_for_sel = cx.entity().clone();
-        let on_selection_change: crate::views::preview::OnPreviewSelectionCallback = Arc::new(move |sel, is_selecting, window, app| {
-            view_for_sel.update(app, |this, cx| {
-                if this.lightbox.is_open { return; }
-                let was_selecting = this.is_preview_selecting;
-                let mut sel = sel;
-                if is_selecting && this.block_edit.is_some() {
-                    if let Some(shift) = this.exit_block_edit(cx) {
-                        sel = sel.map(|s| crate::views::preview::PreviewSelection::new(
-                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.anchor.block_ix), s.anchor.char_offset),
-                            crate::views::preview::PreviewCharPosition::new(shift.apply(s.head.block_ix), s.head.char_offset),
-                        ));
+        let on_selection_change: crate::views::preview::OnPreviewSelectionCallback =
+            Arc::new(move |sel, is_selecting, window, app| {
+                view_for_sel.update(app, |this, cx| {
+                    if this.lightbox.is_open {
+                        return;
                     }
-                }
-                if is_selecting && !was_selecting {
-                    this.preview_selection_granularity = 1;
-                    this.preview_selection_anchor_range = None;
-                } else if is_selecting && was_selecting && this.preview_selection_granularity > 1 {
-                    if let Some(incoming) = sel {
-                        sel = this.extend_preview_selection_to(incoming.head);
+                    let was_selecting = this.is_preview_selecting;
+                    let mut sel = sel;
+                    if is_selecting && this.block_edit.is_some() {
+                        if let Some(shift) = this.exit_block_edit(cx) {
+                            sel = sel.map(|s| {
+                                crate::views::preview::PreviewSelection::new(
+                                    crate::views::preview::PreviewCharPosition::new(
+                                        shift.apply(s.anchor.block_ix),
+                                        s.anchor.char_offset,
+                                    ),
+                                    crate::views::preview::PreviewCharPosition::new(
+                                        shift.apply(s.head.block_ix),
+                                        s.head.char_offset,
+                                    ),
+                                )
+                            });
+                        }
                     }
-                }
-                if is_selecting
-                    && was_selecting
-                    && sel == this.preview_selection
-                    && this.preview_focused
-                    && this.block_edit.is_none()
-                {
+                    if is_selecting && !was_selecting {
+                        this.preview_selection_granularity = 1;
+                        this.preview_selection_anchor_range = None;
+                    } else if is_selecting
+                        && was_selecting
+                        && this.preview_selection_granularity > 1
+                    {
+                        if let Some(incoming) = sel {
+                            sel = this.extend_preview_selection_to(incoming.head);
+                        }
+                    }
+                    if is_selecting
+                        && was_selecting
+                        && sel == this.preview_selection
+                        && this.preview_focused
+                        && this.block_edit.is_none()
+                    {
+                        this.preview_mouse_window_pos = Some(window.mouse_position());
+                        this.trigger_preview_autoscroll_if_needed(cx);
+                        return;
+                    }
+                    if !is_selecting {
+                        let changed =
+                            was_selecting || (sel.is_none() && this.preview_selection.is_some());
+                        if sel.is_none() {
+                            this.preview_selection = None;
+                        }
+                        this.end_preview_selection();
+                        if changed {
+                            cx.notify();
+                        }
+                        return;
+                    }
+                    this.preview_selection = sel;
+                    this.is_preview_selecting = true;
+                    this.preview_focused = true;
+                    this.preview_autoscroll_accum = 0.0;
+                    window.focus(&this.focus_handle, cx);
                     this.preview_mouse_window_pos = Some(window.mouse_position());
                     this.trigger_preview_autoscroll_if_needed(cx);
-                    return;
-                }
-                if !is_selecting {
-                    let changed = was_selecting || (sel.is_none() && this.preview_selection.is_some());
-                    if sel.is_none() {
-                        this.preview_selection = None;
-                    }
-                    this.end_preview_selection();
-                    if changed {
-                        cx.notify();
-                    }
-                    return;
-                }
-                this.preview_selection = sel;
-                this.is_preview_selecting = true;
-                this.preview_focused = true;
-                this.preview_autoscroll_accum = 0.0;
-                window.focus(&this.focus_handle, cx);
-                this.preview_mouse_window_pos = Some(window.mouse_position());
-                this.trigger_preview_autoscroll_if_needed(cx);
-                cx.notify();
+                    cx.notify();
+                });
             });
-        });
 
         let view_for_scroll = cx.entity().clone();
-        let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback = Arc::new(move |velocity, window, app| {
-            view_for_scroll.update(app, |this, cx| {
-                this.preview_mouse_window_pos = Some(window.mouse_position());
-                if let (Some(mouse_pos), Some(bounds)) = (this.preview_mouse_window_pos, this.preview_content_bounds) {
-                    this.step_preview_autoscroll(velocity, mouse_pos, bounds, window.text_system(), cx);
-                }
-                this.trigger_preview_autoscroll_if_needed(cx);
+        let on_autoscroll: crate::views::preview::OnPreviewAutoscrollCallback =
+            Arc::new(move |velocity, window, app| {
+                view_for_scroll.update(app, |this, cx| {
+                    this.preview_mouse_window_pos = Some(window.mouse_position());
+                    if let (Some(mouse_pos), Some(bounds)) =
+                        (this.preview_mouse_window_pos, this.preview_content_bounds)
+                    {
+                        this.step_preview_autoscroll(
+                            velocity,
+                            mouse_pos,
+                            bounds,
+                            window.text_system(),
+                            cx,
+                        );
+                    }
+                    this.trigger_preview_autoscroll_if_needed(cx);
+                });
             });
-        });
 
         let recovery_view = cx.entity().clone();
         let recovery_doc = self.state.active.clone();
         let recovery_revision = self.state.editor.revision;
-        let on_image_recovery: crate::views::preview::OnImageRecoveryCallback = Arc::new(move |range, url, candidate, _window, app| {
-            let doc = recovery_doc.clone();
-            recovery_view.update(app, |this, cx| {
-                if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                    this.error_banner = Some(this.state.strings.image_recovery_doc_changed.into());
-                    cx.notify();
-                    return;
-                }
-                let document = this.state.doc().path.clone();
-                cx.spawn(async move |view, app| {
-                    let check_url = url.clone();
-                    let check_candidate = candidate.clone();
-                    let valid = app.background_executor().spawn(async move {
-                        crate::local_images::validate_image_recovery(&check_url, document.as_deref(), &check_candidate)
-                    }).await;
-                    let _ = view.update(app, |this, cx| {
-                        if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                            this.error_banner = Some(this.state.strings.image_recovery_candidate_changed.into());
-                            cx.notify();
-                            return;
-                        }
-                        let source = this.state.editor.to_text();
-                        let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
-                            this.error_banner = Some(this.state.strings.image_recovery_locate_failed.into());
-                            cx.notify();
-                            return;
-                        };
-                        let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
-                            this.error_banner = Some(this.state.strings.image_recovery_convert_failed.into());
-                            cx.notify();
-                            return;
-                        };
-                        let expected = &source[target.clone()];
-                        if !this.state.editor.replace_source_range(target, expected, &replacement) {
-                            this.error_banner = Some(this.state.strings.image_recovery_replace_failed.into());
-                            cx.notify();
-                            return;
-                        }
-                        this.preview_selection = None;
-                        this.is_preview_selecting = false;
-                        this.preview_autoscroll_task = None;
-                        this.preview_mouse_window_pos = None;
-                        this.error_banner = None;
-                        this.state.sync_from_editor();
-                        this.schedule_parse(cx);
-                        this.trigger_auto_save(cx);
+        let on_image_recovery: crate::views::preview::OnImageRecoveryCallback =
+            Arc::new(move |range, url, candidate, _window, app| {
+                let doc = recovery_doc.clone();
+                recovery_view.update(app, |this, cx| {
+                    if this.state.active != doc
+                        || this.state.editor.revision != recovery_revision
+                        || this.state.doc().is_parse_stale()
+                    {
+                        this.error_banner =
+                            Some(this.state.strings.image_recovery_doc_changed.into());
                         cx.notify();
-                    });
-                }).detach();
+                        return;
+                    }
+                    let document = this.state.doc().path.clone();
+                    cx.spawn(async move |view, app| {
+                        let check_url = url.clone();
+                        let check_candidate = candidate.clone();
+                        let valid = app
+                            .background_executor()
+                            .spawn(async move {
+                                crate::local_images::validate_image_recovery(
+                                    &check_url,
+                                    document.as_deref(),
+                                    &check_candidate,
+                                )
+                            })
+                            .await;
+                        let _ = view.update(app, |this, cx| {
+                            if !valid
+                                || this.state.active != doc
+                                || this.state.editor.revision != recovery_revision
+                                || this.state.doc().is_parse_stale()
+                            {
+                                this.error_banner = Some(
+                                    this.state.strings.image_recovery_candidate_changed.into(),
+                                );
+                                cx.notify();
+                                return;
+                            }
+                            let source = this.state.editor.to_text();
+                            let Some(target) =
+                                zmark_core::ast::image_source_target_range(&source, range, &url)
+                            else {
+                                this.error_banner =
+                                    Some(this.state.strings.image_recovery_locate_failed.into());
+                                cx.notify();
+                                return;
+                            };
+                            let Some(replacement) = crate::local_images::recovered_image_reference(
+                                &candidate.relative,
+                                &url,
+                            ) else {
+                                this.error_banner =
+                                    Some(this.state.strings.image_recovery_convert_failed.into());
+                                cx.notify();
+                                return;
+                            };
+                            let expected = &source[target.clone()];
+                            if !this.state.editor.replace_source_range(
+                                target,
+                                expected,
+                                &replacement,
+                            ) {
+                                this.error_banner =
+                                    Some(this.state.strings.image_recovery_replace_failed.into());
+                                cx.notify();
+                                return;
+                            }
+                            this.preview_selection = None;
+                            this.is_preview_selecting = false;
+                            this.preview_autoscroll_task = None;
+                            this.preview_mouse_window_pos = None;
+                            this.error_banner = None;
+                            this.state.sync_from_editor();
+                            this.schedule_parse(cx);
+                            this.trigger_auto_save(cx);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                });
             });
-        });
 
         let task_view = cx.entity().clone();
         let task_doc = self.state.active.clone();
-        let on_toggle_task: crate::views::preview::OnToggleTaskCallback = Arc::new(move |marker, checked, _window, app| {
-            task_view.update(app, |this, cx| {
-                if this.state.active == task_doc { this.toggle_task(marker, checked, cx); }
+        let on_toggle_task: crate::views::preview::OnToggleTaskCallback =
+            Arc::new(move |marker, checked, _window, app| {
+                task_view.update(app, |this, cx| {
+                    if this.state.active == task_doc {
+                        this.toggle_task(marker, checked, cx);
+                    }
+                });
             });
-        });
 
         let view_heading = cx.entity().clone();
-        let on_select_heading = Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
-            view_heading.update(cx, |this, cx| {
-                this.jump_to_heading(block_idx, window, cx);
+        let on_select_heading =
+            Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
+                view_heading.update(cx, |this, cx| {
+                    this.jump_to_heading(block_idx, window, cx);
+                });
             });
-        });
 
         let wheel_view = cx.entity().clone();
-        let on_wheel: crate::views::preview::OnPreviewWheelCallback = Arc::new(move |event, window, app| {
-            wheel_view.update(app, |this, cx| {
-                this.handle_preview_scroll_wheel(event, window, cx);
+        let on_wheel: crate::views::preview::OnPreviewWheelCallback =
+            Arc::new(move |event, window, app| {
+                wheel_view.update(app, |this, cx| {
+                    this.handle_preview_scroll_wheel(event, window, cx);
+                });
             });
-        });
 
         let press_view = cx.entity().clone();
-        let on_block_press: crate::views::preview::OnBlockPressCallback = Arc::new(move |ix, offset, clicks, shift, position, window, app| {
-            press_view.update(app, |this, cx| {
-                this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+        let on_block_press: crate::views::preview::OnBlockPressCallback =
+            Arc::new(move |ix, offset, clicks, shift, position, window, app| {
+                press_view.update(app, |this, cx| {
+                    this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+                });
             });
-        });
 
         let right_view = cx.entity().clone();
-        let on_right_click: crate::views::preview::OnPreviewRightClickCallback = Arc::new(move |block_ix, offset, position, hit_url, window, app| {
-            right_view.update(app, |this, cx| {
-                this.preview_right_click(block_ix, offset, position, hit_url, window, cx);
+        let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
+            Arc::new(move |block_ix, offset, position, hit_url, window, app| {
+                right_view.update(app, |this, cx| {
+                    this.preview_right_click(block_ix, offset, position, hit_url, window, cx);
+                });
             });
-        });
 
         let link_view = cx.entity().clone();
-        let on_open_link: crate::views::preview::OnOpenLinkCallback = Arc::new(move |url, window, app| {
-            link_view.update(app, |this, cx| {
-                this.open_preview_link(&url, window, cx);
+        let on_open_link: crate::views::preview::OnOpenLinkCallback =
+            Arc::new(move |url, window, app| {
+                link_view.update(app, |this, cx| {
+                    this.open_preview_link(&url, window, cx);
+                });
             });
-        });
 
         crate::views::preview::PreviewCallbacks {
             on_copy: Some(on_copy),
@@ -5822,11 +6627,14 @@ impl WorkspaceView {
         } else {
             col = col.flex().flex_col();
         }
-        col.on_mouse_down(MouseButton::Left, cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-            window.focus(&this.focus_handle, cx);
-            this.search_focused = false;
-            cx.notify();
-        }))
+        col.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _event: &MouseDownEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.search_focused = false;
+                cx.notify();
+            }),
+        )
         .child(
             canvas(
                 move |bounds, _window, cx| {
@@ -5942,7 +6750,13 @@ impl WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_find();
-        if self.state.doc().path.as_ref().is_some_and(|p| !zmark_core::file_ops::is_markdown(p)) {
+        if self
+            .state
+            .doc()
+            .path
+            .as_ref()
+            .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
+        {
             self.state.view_mode = ViewMode::Source;
         }
         if self.syntax_warm_pending {
@@ -5973,14 +6787,21 @@ impl Render for WorkspaceView {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         self.state.update_appearance(is_sys_dark);
-        self.state.theme.refresh_native_selection(window.is_window_active());
+        self.state
+            .theme
+            .refresh_native_selection(window.is_window_active());
         let ui_scale = self.state.preferences.ui_scale();
         crate::theme::sync_component_theme(&self.state.theme, ui_scale, window, cx);
         cx.set_reduce_motion(self.state.preferences.reduce_motion);
         let locale = self.state.preferences.locale.resolve();
-        if let Some((_, tag, _)) = zmark_core::i18n::SupportedLocale::all().iter().find(|(candidate, _, _)| *candidate == locale) {
+        if let Some((_, tag, _)) = zmark_core::i18n::SupportedLocale::all()
+            .iter()
+            .find(|(candidate, _, _)| *candidate == locale)
+        {
             let tag = if *tag == "pt" { "pt-BR" } else { *tag };
-            if &*gpui_component::locale() != tag { gpui_component::set_locale(tag); }
+            if &*gpui_component::locale() != tag {
+                gpui_component::set_locale(tag);
+            }
         }
         self.ensure_inputs(window, cx);
         self.workspace_width = f32::from(window.viewport_size().width);
@@ -6019,29 +6840,58 @@ impl Render for WorkspaceView {
         let root = div()
             .key_context("Workspace")
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
-                this.set_ui_zoom(this.state.preferences.ui_zoom + Preferences::UI_ZOOM_STEP, cx);
+                this.set_ui_zoom(
+                    this.state.preferences.ui_zoom + Preferences::UI_ZOOM_STEP,
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
-                this.set_ui_zoom(this.state.preferences.ui_zoom.saturating_sub(Preferences::UI_ZOOM_STEP), cx);
+                this.set_ui_zoom(
+                    this.state
+                        .preferences
+                        .ui_zoom
+                        .saturating_sub(Preferences::UI_ZOOM_STEP),
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &ResetZoom, _, cx| {
                 this.set_ui_zoom(Preferences::UI_ZOOM_DEFAULT, cx);
             }))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                if this.sidebar_busy { return; }
+                if this.sidebar_busy {
+                    return;
+                }
                 let selection = this.sidebar_selection.lock().unwrap();
-                if selection.selected.len() <= 1 { return; }
-                let batch = selection.batch_bounds.is_some_and(|bounds| bounds.contains(&event.position));
-                let additive = if cfg!(target_os = "macos") { event.modifiers.platform } else { event.modifiers.control };
-                let selecting_file = event.button == MouseButton::Left && (event.modifiers.shift || additive)
-                    && selection.rows.iter().any(|(key, bounds)| matches!(key, crate::state::DocKey::Path(_)) && bounds.contains(&event.position));
+                if selection.selected.len() <= 1 {
+                    return;
+                }
+                let batch = selection
+                    .batch_bounds
+                    .is_some_and(|bounds| bounds.contains(&event.position));
+                let additive = if cfg!(target_os = "macos") {
+                    event.modifiers.platform
+                } else {
+                    event.modifiers.control
+                };
+                let selecting_file = event.button == MouseButton::Left
+                    && (event.modifiers.shift || additive)
+                    && selection.rows.iter().any(|(key, bounds)| {
+                        matches!(key, crate::state::DocKey::Path(_))
+                            && bounds.contains(&event.position)
+                    });
                 drop(selection);
-                if !batch && !selecting_file { this.exit_sidebar_multiselect(cx); }
+                if !batch && !selecting_file {
+                    this.exit_sidebar_multiselect(cx);
+                }
             }))
             .track_focus(&self.focus_handle)
             .can_drop(|item, _window, _cx| {
-                item.downcast_ref::<ExternalPaths>().is_some_and(|paths| paths.paths().iter().any(|p|
-                    p.is_dir() || zmark_core::file_ops::is_supported_text(p)))
+                item.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
+                    paths
+                        .paths()
+                        .iter()
+                        .any(|p| p.is_dir() || zmark_core::file_ops::is_supported_text(p))
+                })
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.open_external_paths(paths.paths(), window, cx);
@@ -6052,8 +6902,10 @@ impl Render for WorkspaceView {
                     if event.pressed_button == Some(MouseButton::Left) {
                         // Keep at least 240px of canvas so the sidebar never swallows the window.
                         let zoom = this.state.preferences.ui_scale();
-                        let max_width = (this.workspace_width / zoom - 240.0).max(zmark_core::config::MIN_DRAWER_WIDTH);
-                        this.state.set_drawer_width((f32::from(event.position.x) / zoom).min(max_width));
+                        let max_width = (this.workspace_width / zoom - 240.0)
+                            .max(zmark_core::config::MIN_DRAWER_WIDTH);
+                        this.state
+                            .set_drawer_width((f32::from(event.position.x) / zoom).min(max_width));
                     } else {
                         this.end_drawer_resize();
                     }
@@ -6070,8 +6922,10 @@ impl Render for WorkspaceView {
                             let center = f32::from(bounds.origin.x) + pane_w * 0.5;
                             // The pointer sits in the handle, about 5px outside the text edge.
                             let zoom = this.state.preferences.ui_scale();
-                            let width = 2.0 * ((f32::from(event.position.x) - center).abs() / zoom - 5.0);
-                            this.state.set_column_width(width.min(pane_w / zoom - PREVIEW_COLUMN_GUTTER));
+                            let width =
+                                2.0 * ((f32::from(event.position.x) - center).abs() / zoom - 5.0);
+                            this.state
+                                .set_column_width(width.min(pane_w / zoom - PREVIEW_COLUMN_GUTTER));
                         }
                     } else {
                         this.end_column_resize();
@@ -6082,7 +6936,11 @@ impl Render for WorkspaceView {
                     if event.pressed_button == Some(MouseButton::Left) {
                         let w = this.workspace_width;
                         let x = f32::from(event.position.x);
-                        let left_offset = if this.state.drawer_open { this.drawer_width(window) } else { 0.0 };
+                        let left_offset = if this.state.drawer_open {
+                            this.drawer_width(window)
+                        } else {
+                            0.0
+                        };
                         let avail_w = (w - left_offset).max(100.0);
                         let offset_x = (x - left_offset).max(0.0);
                         this.split_ratio = (offset_x / avail_w).clamp(0.20, 0.80);
@@ -6101,25 +6959,36 @@ impl Render for WorkspaceView {
                     }
                 }
             }))
-            .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, _, cx| {
-                this.release_source_drag(MouseButton::Middle);
-                cx.notify();
-            }))
-            .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, _, cx| {
-                this.release_source_drag(MouseButton::Middle);
-                cx.notify();
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.pending_block_click = None;
-                this.release_source_drag(MouseButton::Left);
-                this.is_resizing_split = false;
-                this.end_drawer_resize();
-                this.end_column_resize();
-                this.end_preview_selection();
-                cx.notify();
-            }))
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _, _, cx| {
+                    this.release_source_drag(MouseButton::Middle);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Middle,
+                cx.listener(|this, _, _, cx| {
+                    this.release_source_drag(MouseButton::Middle);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.pending_block_click = None;
+                    this.release_source_drag(MouseButton::Left);
+                    this.is_resizing_split = false;
+                    this.end_drawer_resize();
+                    this.end_column_resize();
+                    this.end_preview_selection();
+                    cx.notify();
+                }),
+            )
             .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
-                if event.button != MouseButton::Left { return; }
+                if event.button != MouseButton::Left {
+                    return;
+                }
                 this.release_source_drag(MouseButton::Left);
                 this.finish_block_click(event.position, window, cx);
                 if this.is_resizing_split {
@@ -6147,11 +7016,13 @@ impl Render for WorkspaceView {
                     this.set_view_mode(ViewMode::Preview, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &TogglePreviewInlineEdit, _window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    this.toggle_preview_inline_edit(cx);
-                }
-            }))
+            .on_action(
+                cx.listener(|this, _: &TogglePreviewInlineEdit, _window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        this.toggle_preview_inline_edit(cx);
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &ToggleDrawer, _window, cx| {
                 if !this.workspace_shortcut_blocked() {
                     this.toggle_drawer(cx);
@@ -6167,30 +7038,40 @@ impl Render for WorkspaceView {
                     this.open_settings_window(cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::actions::PreviewOpenLink, window, cx| {
-                if let Some(url) = this.pending_preview_link.take() {
-                    this.open_preview_link(&url, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::PreviewCopyLink, _window, cx| {
-                if let Some(url) = this.pending_preview_link.take() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(url));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::PreviewCopy, _window, cx| {
-                this.copy_preview_selection(cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::PreviewSelectAll, _window, cx| {
-                let blocks = &this.state.doc().parsed.blocks;
-                if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
-                    let end_offset = last_block.to_plain_text().chars().count();
-                    let start = crate::views::preview::PreviewCharPosition::new(0, 0);
-                    let end = crate::views::preview::PreviewCharPosition::new(last_ix, end_offset);
-                    this.preview_selection = Some(crate::views::preview::PreviewSelection::new(start, end));
-                    this.preview_focused = true;
-                    cx.notify();
-                }
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviewOpenLink, window, cx| {
+                    if let Some(url) = this.pending_preview_link.take() {
+                        this.open_preview_link(&url, window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviewCopyLink, _window, cx| {
+                    if let Some(url) = this.pending_preview_link.take() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviewCopy, _window, cx| {
+                    this.copy_preview_selection(cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviewSelectAll, _window, cx| {
+                    let blocks = &this.state.doc().parsed.blocks;
+                    if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
+                        let end_offset = last_block.to_plain_text().chars().count();
+                        let start = crate::views::preview::PreviewCharPosition::new(0, 0);
+                        let end =
+                            crate::views::preview::PreviewCharPosition::new(last_ix, end_offset);
+                        this.preview_selection =
+                            Some(crate::views::preview::PreviewSelection::new(start, end));
+                        this.preview_focused = true;
+                        cx.notify();
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &OpenFileDialog, _window, cx| {
                 if this.workspace_shortcut_blocked() {
                     return;
@@ -6208,7 +7089,9 @@ impl Render for WorkspaceView {
                                 this.restore_sidebar_path(&path, cx);
                                 match this.state.load_file(path) {
                                     Ok(()) => this.on_document_swapped(None, cx),
-                                    Err(error) => this.error_banner = Some(format!("打开失败：{error}")),
+                                    Err(error) => {
+                                        this.error_banner = Some(format!("打开失败：{error}"))
+                                    }
                                 }
                                 cx.notify();
                             });
@@ -6227,21 +7110,33 @@ impl Render for WorkspaceView {
                     this.trigger_close_active(Some(window), cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::actions::NextDocument, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    if let Some(key) = this.state.cycled_document(1) { this.activate_document_key(key, window, cx); }
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::PreviousDocument, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    if let Some(key) = this.state.cycled_document(-1) { this.activate_document_key(key, window, cx); }
-                }
-            }))
-            .on_action(cx.listener(|this, action: &crate::actions::ActivateDocument, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    if let Some(key) = this.state.document_for_jump(action.0) { this.activate_document_key(key, window, cx); }
-                }
-            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::NextDocument, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        if let Some(key) = this.state.cycled_document(1) {
+                            this.activate_document_key(key, window, cx);
+                        }
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviousDocument, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        if let Some(key) = this.state.cycled_document(-1) {
+                            this.activate_document_key(key, window, cx);
+                        }
+                    }
+                }),
+            )
+            .on_action(cx.listener(
+                |this, action: &crate::actions::ActivateDocument, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        if let Some(key) = this.state.document_for_jump(action.0) {
+                            this.activate_document_key(key, window, cx);
+                        }
+                    }
+                },
+            ))
             .on_action(cx.listener(|this, _: &CancelRename, window, cx| {
                 window.focus(&this.focus_handle, cx);
                 this.finish_rename(false, cx);
@@ -6256,89 +7151,157 @@ impl Render for WorkspaceView {
                     this.trigger_export_html(window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::actions::FindInFile, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    this.open_find(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::CloseFind, window, cx| this.close_find(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::FindNext, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    this.step_find(false, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::FindPrevious, window, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    this.step_find(true, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::UndoSidebarRemoval, _, cx| {
-                if !this.workspace_shortcut_blocked() {
-                    if let Some(paths) = this.sidebar_undo.clone() {
-                        this.persist_sidebar_hidden(paths, false, cx);
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FindInFile, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        this.open_find(window, cx);
                     }
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceUndo, window, cx| this.source_command(SourceCommand::Undo, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceRedo, window, cx| this.source_command(SourceCommand::Redo, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceCopy, window, cx| this.source_command(SourceCommand::Copy, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceCut, window, cx| this.source_command(SourceCommand::Cut, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourcePaste, window, cx| this.source_command(SourceCommand::Paste, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceSelectAll, window, cx| this.source_command(SourceCommand::SelectAll, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceDelete, window, cx| this.source_command(SourceCommand::Delete, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceBold, window, cx| this.source_command(SourceCommand::Bold, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceNumberedList, window, cx| this.source_command(SourceCommand::NumberedList, window, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| {
-                if !this.source_accepts_input(window, cx) {
-                    cx.propagate();
-                    return;
-                }
-                this.source_command(SourceCommand::Indent, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| {
-                if !this.source_accepts_input(window, cx) {
-                    cx.propagate();
-                    return;
-                }
-                this.source_command(SourceCommand::Outdent, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::MenuCopy, window, cx| {
-                let preview = this.state.view_mode == ViewMode::Preview
-                    || (this.state.view_mode == ViewMode::Split && this.preview_focused);
-                if preview {
-                    this.copy_preview_selection(cx);
-                } else {
-                    this.source_command(SourceCommand::Copy, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &crate::actions::MenuSelectAll, window, cx| {
-                let preview = this.state.view_mode == ViewMode::Preview
-                    || (this.state.view_mode == ViewMode::Split && this.preview_focused);
-                if preview {
-                    let blocks = &this.state.doc().parsed.blocks;
-                    if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
-                        let end_offset = last_block.to_plain_text().chars().count();
-                        let start = crate::views::preview::PreviewCharPosition::new(0, 0);
-                        let end = crate::views::preview::PreviewCharPosition::new(last_ix, end_offset);
-                        this.preview_selection = Some(crate::views::preview::PreviewSelection::new(start, end));
-                        this.preview_focused = true;
-                        cx.notify();
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::CloseFind, window, cx| {
+                    this.close_find(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FindNext, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        this.step_find(false, window, cx);
                     }
-                } else {
-                    this.source_command(SourceCommand::SelectAll, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
-                window.minimize_window();
-            }))
-            .on_action(cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
-                window.zoom_window();
-            }))
-            .on_action(cx.listener(|_this, _: &crate::actions::ToggleFullScreen, window, _cx| {
-                window.toggle_fullscreen();
-            }))
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FindPrevious, window, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        this.step_find(true, window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::UndoSidebarRemoval, _, cx| {
+                    if !this.workspace_shortcut_blocked() {
+                        if let Some(paths) = this.sidebar_undo.clone() {
+                            this.persist_sidebar_hidden(paths, false, cx);
+                        }
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceUndo, window, cx| {
+                    this.source_command(SourceCommand::Undo, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceRedo, window, cx| {
+                    this.source_command(SourceCommand::Redo, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceCopy, window, cx| {
+                    this.source_command(SourceCommand::Copy, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceCut, window, cx| {
+                    this.source_command(SourceCommand::Cut, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourcePaste, window, cx| {
+                    this.source_command(SourceCommand::Paste, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceSelectAll, window, cx| {
+                    this.source_command(SourceCommand::SelectAll, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceDelete, window, cx| {
+                    this.source_command(SourceCommand::Delete, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceBold, window, cx| {
+                    this.source_command(SourceCommand::Bold, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceNumberedList, window, cx| {
+                    this.source_command(SourceCommand::NumberedList, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceIndent, window, cx| {
+                    if !this.source_accepts_input(window, cx) {
+                        cx.propagate();
+                        return;
+                    }
+                    this.source_command(SourceCommand::Indent, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SourceOutdent, window, cx| {
+                    if !this.source_accepts_input(window, cx) {
+                        cx.propagate();
+                        return;
+                    }
+                    this.source_command(SourceCommand::Outdent, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::MenuCopy, window, cx| {
+                    let preview = this.state.view_mode == ViewMode::Preview
+                        || (this.state.view_mode == ViewMode::Split && this.preview_focused);
+                    if preview {
+                        this.copy_preview_selection(cx);
+                    } else {
+                        this.source_command(SourceCommand::Copy, window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::MenuSelectAll, window, cx| {
+                    let preview = this.state.view_mode == ViewMode::Preview
+                        || (this.state.view_mode == ViewMode::Split && this.preview_focused);
+                    if preview {
+                        let blocks = &this.state.doc().parsed.blocks;
+                        if let Some((last_ix, last_block)) = blocks.iter().enumerate().last() {
+                            let end_offset = last_block.to_plain_text().chars().count();
+                            let start = crate::views::preview::PreviewCharPosition::new(0, 0);
+                            let end = crate::views::preview::PreviewCharPosition::new(
+                                last_ix, end_offset,
+                            );
+                            this.preview_selection =
+                                Some(crate::views::preview::PreviewSelection::new(start, end));
+                            this.preview_focused = true;
+                            cx.notify();
+                        }
+                    } else {
+                        this.source_command(SourceCommand::SelectAll, window, cx);
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::MinimizeWindow, window, _cx| {
+                    window.minimize_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::ZoomWindow, window, _cx| {
+                    window.zoom_window();
+                }),
+            )
+            .on_action(
+                cx.listener(|_this, _: &crate::actions::ToggleFullScreen, window, _cx| {
+                    window.toggle_fullscreen();
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.sidebar_busy { cx.stop_propagation(); return; }
+                if this.sidebar_busy {
+                    cx.stop_propagation();
+                    return;
+                }
                 if this.lightbox.is_open {
                     if event.keystroke.key == "escape" {
                         this.dismiss_lightbox(window, cx);
@@ -6381,18 +7344,36 @@ impl Render for WorkspaceView {
                 }
 
                 let key = event.keystroke.key.as_str();
-                if key == "escape" && !this.is_renaming && this.sidebar_selection.lock().unwrap().selected.len() > 1 {
+                if key == "escape"
+                    && !this.is_renaming
+                    && this.sidebar_selection.lock().unwrap().selected.len() > 1
+                {
                     this.exit_sidebar_multiselect(cx);
                     cx.stop_propagation();
                     return;
                 }
                 if this.find.open {
-                    if key == "escape" { this.close_find(window,cx); cx.stop_propagation(); return; }
-                    if this.find.input.as_ref().is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window)) { return; }
+                    if key == "escape" {
+                        this.close_find(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if this
+                        .find
+                        .input
+                        .as_ref()
+                        .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+                    {
+                        return;
+                    }
                 }
-                this.search_focused = this.search_input.as_ref()
+                this.search_focused = this
+                    .search_input
+                    .as_ref()
                     .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
-                let rename_focused = this.rename_input.as_ref()
+                let rename_focused = this
+                    .rename_input
+                    .as_ref()
                     .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window));
                 if this.search_focused || rename_focused {
                     // Native Input owns its IME, selection, clipboard and history actions.
@@ -6452,7 +7433,11 @@ impl Render for WorkspaceView {
             .when(show_drawer, |body| {
                 body.child(
                     div()
-                        .id(if is_drawer_closing { "animated_drawer_closing" } else { "animated_drawer_opening" })
+                        .id(if is_drawer_closing {
+                            "animated_drawer_closing"
+                        } else {
+                            "animated_drawer_opening"
+                        })
                         .h_full()
                         .overflow_hidden()
                         .child(
@@ -6463,13 +7448,26 @@ impl Render for WorkspaceView {
                                 .border_color(theme.border)
                                 .bg(theme.bg)
                                 .overflow_hidden()
-                                .child(self.sidebar_view.clone().cached(StyleRefinement::default().size_full())),
+                                .child(
+                                    self.sidebar_view
+                                        .clone()
+                                        .cached(StyleRefinement::default().size_full()),
+                                ),
                         )
                         .with_animation(
-                            if is_drawer_closing { "drawer_slide_out" } else { "drawer_slide_in" },
-                            Animation::new(std::time::Duration::from_millis(180)).with_easing(ease_in_out),
+                            if is_drawer_closing {
+                                "drawer_slide_out"
+                            } else {
+                                "drawer_slide_in"
+                            },
+                            Animation::new(std::time::Duration::from_millis(180))
+                                .with_easing(ease_in_out),
                             move |el, delta| {
-                                let factor = if is_drawer_closing { 1.0 - delta } else { delta };
+                                let factor = if is_drawer_closing {
+                                    1.0 - delta
+                                } else {
+                                    delta
+                                };
                                 el.w(px(drawer_w * factor)).opacity(factor.clamp(0.0, 1.0))
                             },
                         ),
@@ -6483,56 +7481,70 @@ impl Render for WorkspaceView {
                     .min_h(ui_rem(0.))
                     .h_full()
                     .overflow_hidden()
-                    .child(self.canvas_view.clone().cached(StyleRefinement::default().size_full())),
+                    .child(
+                        self.canvas_view
+                            .clone()
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
             )
-                    // Sidebar resize handle: a 6px hit zone straddling the drawer's right border.
-                    .when(self.state.drawer_open && !is_drawer_closing, |root| {
-                        root.child(
-                            div()
-                                .id("drawer_resize_handle")
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(px(drawer_w - 3.0 * ui_scale))
-                                .w(ui_rem(6.))
-                                .flex()
-                                .justify_center()
-                                .cursor_col_resize()
-                                .group("drawer_resize")
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                        cx.stop_propagation();
-                                        if event.click_count == 2 {
-                                            this.is_resizing_drawer = false;
-                                            this.state.set_drawer_width(zmark_core::config::DEFAULT_DRAWER_WIDTH);
-                                            this.state.save_preferences();
-                                        } else {
-                                            this.is_resizing_drawer = true;
-                                        }
-                                        cx.notify();
-                                    }),
-                                )
-                                .child(
-                                    div()
-                                        .w(ui_rem(2.))
-                                        .h_full()
-                                        .when(self.is_resizing_drawer, |el| el.bg(theme.accent))
-                                        .group_hover("drawer_resize", |s| s.bg(theme.accent)),
-                                ),
+            // Sidebar resize handle: a 6px hit zone straddling the drawer's right border.
+            .when(self.state.drawer_open && !is_drawer_closing, |root| {
+                root.child(
+                    div()
+                        .id("drawer_resize_handle")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(drawer_w - 3.0 * ui_scale))
+                        .w(ui_rem(6.))
+                        .flex()
+                        .justify_center()
+                        .cursor_col_resize()
+                        .group("drawer_resize")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                                cx.stop_propagation();
+                                if event.click_count == 2 {
+                                    this.is_resizing_drawer = false;
+                                    this.state
+                                        .set_drawer_width(zmark_core::config::DEFAULT_DRAWER_WIDTH);
+                                    this.state.save_preferences();
+                                } else {
+                                    this.is_resizing_drawer = true;
+                                }
+                                cx.notify();
+                            }),
                         )
-                    })
-                    .when(
-                        self.lightbox.is_open || self.lightbox_effects.is_some() || self.lightbox_sharp.is_some(),
-                        |root| root.child(div().absolute().inset_0().child(self.lightbox_overlay.clone())),
+                        .child(
+                            div()
+                                .w(ui_rem(2.))
+                                .h_full()
+                                .when(self.is_resizing_drawer, |el| el.bg(theme.accent))
+                                .group_hover("drawer_resize", |s| s.bg(theme.accent)),
+                        ),
+                )
+            })
+            .when(
+                self.lightbox.is_open
+                    || self.lightbox_effects.is_some()
+                    || self.lightbox_sharp.is_some(),
+                |root| {
+                    root.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(self.lightbox_overlay.clone()),
                     )
-                    .when(self.state.pending_remove_root.is_some(), |root| {
-                        root.child(self.render_remove_root_modal(theme, cx))
-                    })
-                    .when(self.state.pending_close.is_some(), |root| {
-                        root.child(self.render_close_modal(theme, cx))
-                    })
-                    .children(linux_csd_resize_edges(window));
+                },
+            )
+            .when(self.state.pending_remove_root.is_some(), |root| {
+                root.child(self.render_remove_root_modal(theme, cx))
+            })
+            .when(self.state.pending_close.is_some(), |root| {
+                root.child(self.render_close_modal(theme, cx))
+            })
+            .children(linux_csd_resize_edges(window));
 
         root
     }
@@ -6556,7 +7568,8 @@ where
         .id(id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                .into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))
@@ -6600,12 +7613,18 @@ pub fn resolve_lightbox_svg_path(
     palette: zmark_core::mermaid::DiagramStyle,
 ) -> std::path::PathBuf {
     if let Some(path) = crate::views::preview::cached_diagram_path(code_hash, palette) {
-        if path.is_file() { return path; }
+        if path.is_file() {
+            return path;
+        }
     }
     // Only a legacy input can use the legacy cache, whose names omit the palette.
     let light = format!("{code_hash:016x}_light.svg");
     let dark = format!("{code_hash:016x}_dark.svg");
-    if !svg_path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name == light || name == dark) {
+    if !svg_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == light || name == dark)
+    {
         return svg_path.to_path_buf();
     }
     let is_dark = match palette {
@@ -6841,7 +7860,8 @@ where
         .id(tab_id)
         .tooltip(move |_window, cx| {
             let t = text.clone();
-            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+            cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                .into()
         })
         .w(ui_rem(28.))
         .h(ui_rem(28.))
@@ -6871,12 +7891,9 @@ fn render_modal_button(
     on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let (bg, text, border, hover_bg) = match role {
-        ModalButtonRole::Secondary => (
-            theme.bg,
-            theme.text_primary,
-            theme.border,
-            theme.hover_bg(),
-        ),
+        ModalButtonRole::Secondary => {
+            (theme.bg, theme.text_primary, theme.border, theme.hover_bg())
+        }
         ModalButtonRole::Danger => (
             theme.conflict_bg,
             rgb(0xef4444).into(),
@@ -6955,17 +7972,15 @@ pub(crate) fn linux_csd_resize_edges(window: &Window) -> Vec<AnyElement> {
         return Vec::new();
     };
 
-    let make_edge = |edge: ResizeEdge,
-                     cursor: CursorStyle,
-                     configure: fn(Div) -> Div|
-     -> AnyElement {
-        configure(div().absolute().cursor(cursor))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(edge);
-            })
-            .into_any_element()
-    };
+    let make_edge =
+        |edge: ResizeEdge, cursor: CursorStyle, configure: fn(Div) -> Div| -> AnyElement {
+            configure(div().absolute().cursor(cursor))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.start_window_resize(edge);
+                })
+                .into_any_element()
+        };
 
     let mut edges = Vec::with_capacity(8);
     if !tiling.top {
@@ -6974,19 +7989,25 @@ pub(crate) fn linux_csd_resize_edges(window: &Window) -> Vec<AnyElement> {
         }));
     }
     if !tiling.bottom {
-        edges.push(make_edge(ResizeEdge::Bottom, CursorStyle::ResizeUpDown, |d| {
-            d.bottom_0().left(px(8.)).right(px(8.)).h(px(6.))
-        }));
+        edges.push(make_edge(
+            ResizeEdge::Bottom,
+            CursorStyle::ResizeUpDown,
+            |d| d.bottom_0().left(px(8.)).right(px(8.)).h(px(6.)),
+        ));
     }
     if !tiling.left {
-        edges.push(make_edge(ResizeEdge::Left, CursorStyle::ResizeLeftRight, |d| {
-            d.left_0().top(px(8.)).bottom(px(8.)).w(px(6.))
-        }));
+        edges.push(make_edge(
+            ResizeEdge::Left,
+            CursorStyle::ResizeLeftRight,
+            |d| d.left_0().top(px(8.)).bottom(px(8.)).w(px(6.)),
+        ));
     }
     if !tiling.right {
-        edges.push(make_edge(ResizeEdge::Right, CursorStyle::ResizeLeftRight, |d| {
-            d.right_0().top(px(8.)).bottom(px(8.)).w(px(6.))
-        }));
+        edges.push(make_edge(
+            ResizeEdge::Right,
+            CursorStyle::ResizeLeftRight,
+            |d| d.right_0().top(px(8.)).bottom(px(8.)).w(px(6.)),
+        ));
     }
     if !tiling.top && !tiling.left {
         edges.push(make_edge(
@@ -7053,7 +8074,10 @@ pub(crate) fn render_window_controls(
                 render_window_control_button(
                     "btn_window_minimize",
                     WindowControlArea::Min,
-                    svg().path("icons/minus.svg").size(px(18.)).text_color(color),
+                    svg()
+                        .path("icons/minus.svg")
+                        .size(px(18.))
+                        .text_color(color),
                     hover,
                 )
                 .when(!use_native_hit_test, |btn| {

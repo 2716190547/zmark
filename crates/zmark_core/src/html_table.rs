@@ -122,7 +122,10 @@ fn decode_html_entities(input: &str) -> String {
 }
 
 fn decode_single_entity(entity: &str) -> Option<String> {
-    if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
         let code = u32::from_str_radix(hex, 16).ok()?;
         return valid_html_char(code).map(|c| c.to_string());
     }
@@ -320,9 +323,7 @@ fn tokenize_html(raw: &str) -> Vec<HtmlToken> {
             let next_byte = bytes.get(pos + 1).copied();
             let looks_like_tag = match next_byte {
                 Some(b) if b.is_ascii_alphabetic() => true,
-                Some(b'/') => bytes
-                    .get(pos + 2)
-                    .is_some_and(|b| b.is_ascii_alphabetic()),
+                Some(b'/') => bytes.get(pos + 2).is_some_and(|b| b.is_ascii_alphabetic()),
                 Some(b'!') | Some(b'?') => true,
                 _ => false,
             };
@@ -396,18 +397,14 @@ impl HtmlTableDepthTracker {
             }
 
             let next_byte = bytes.get(pos + 1).copied();
-            if next_byte.is_none()
-                || (next_byte == Some(b'/') && bytes.get(pos + 2).is_none())
-            {
+            if next_byte.is_none() || (next_byte == Some(b'/') && bytes.get(pos + 2).is_none()) {
                 self.pending = buf[pos..].to_string();
                 return;
             }
 
             let looks_like_tag = match next_byte {
                 Some(b) if b.is_ascii_alphabetic() => true,
-                Some(b'/') => bytes
-                    .get(pos + 2)
-                    .is_some_and(|b| b.is_ascii_alphabetic()),
+                Some(b'/') => bytes.get(pos + 2).is_some_and(|b| b.is_ascii_alphabetic()),
                 Some(b'!') | Some(b'?') => true,
                 _ => false,
             };
@@ -789,36 +786,37 @@ fn build_table_block(expanded: Vec<ExpandedRow>) -> Option<BlockElement> {
         }
     }
 
-    let (mut headers, mut rows): (Vec<InlineGroup>, Vec<Vec<InlineGroup>>) =
-        if !head_rows.is_empty() {
-            let mut head_iter = head_rows.into_iter();
-            let first = head_iter.next().unwrap().cells;
-            let mut combined = Vec::new();
-            for extra in head_iter {
-                combined.push(extra.cells);
-            }
-            for b in body_rows {
-                combined.push(b.cells);
-            }
-            for f in foot_rows {
-                combined.push(f.cells);
-            }
-            (first, combined)
-        } else if body_rows.first().is_some_and(|r| r.all_th) {
-            let mut body_iter = body_rows.into_iter();
-            let first = body_iter.next().unwrap().cells;
-            let mut combined: Vec<Vec<InlineGroup>> = body_iter.map(|r| r.cells).collect();
-            for f in foot_rows {
-                combined.push(f.cells);
-            }
-            (first, combined)
-        } else {
-            let mut combined: Vec<Vec<InlineGroup>> = body_rows.into_iter().map(|r| r.cells).collect();
-            for f in foot_rows {
-                combined.push(f.cells);
-            }
-            (Vec::new(), combined)
-        };
+    let (mut headers, mut rows): (Vec<InlineGroup>, Vec<Vec<InlineGroup>>) = if !head_rows
+        .is_empty()
+    {
+        let mut head_iter = head_rows.into_iter();
+        let first = head_iter.next().unwrap().cells;
+        let mut combined = Vec::new();
+        for extra in head_iter {
+            combined.push(extra.cells);
+        }
+        for b in body_rows {
+            combined.push(b.cells);
+        }
+        for f in foot_rows {
+            combined.push(f.cells);
+        }
+        (first, combined)
+    } else if body_rows.first().is_some_and(|r| r.all_th) {
+        let mut body_iter = body_rows.into_iter();
+        let first = body_iter.next().unwrap().cells;
+        let mut combined: Vec<Vec<InlineGroup>> = body_iter.map(|r| r.cells).collect();
+        for f in foot_rows {
+            combined.push(f.cells);
+        }
+        (first, combined)
+    } else {
+        let mut combined: Vec<Vec<InlineGroup>> = body_rows.into_iter().map(|r| r.cells).collect();
+        for f in foot_rows {
+            combined.push(f.cells);
+        }
+        (Vec::new(), combined)
+    };
 
     if headers.is_empty() && rows.is_empty() {
         return None;
@@ -1095,11 +1093,7 @@ fn process_inline_tokens(tokens: &[HtmlToken], builder: &mut InlineCellBuilder) 
                             .map(ToString::to_string);
                         let inner = collect_inline_text(&tokens[i + 1..end], false);
                         if !url.is_empty() {
-                            let link_text = if inner.is_empty() {
-                                url.clone()
-                            } else {
-                                inner
-                            };
+                            let link_text = if inner.is_empty() { url.clone() } else { inner };
                             builder.push_item(InlineItem::Link {
                                 text: link_text,
                                 url,
@@ -1203,9 +1197,14 @@ mod tests {
             panic!("expected Table");
         };
         assert_eq!(headers[0].plain_text(), "API");
-        assert_eq!(rows[0][0].0, vec![InlineItem::Code("a < b & c".to_string())]);
+        assert_eq!(
+            rows[0][0].0,
+            vec![InlineItem::Code("a < b & c".to_string())]
+        );
         assert!(rows[0][1].0.contains(&InlineItem::Bold("Bold".to_string())));
-        assert!(rows[0][1].0.contains(&InlineItem::Italic("Italics".to_string())));
+        assert!(rows[0][1]
+            .0
+            .contains(&InlineItem::Italic("Italics".to_string())));
         assert!(rows[0][1]
             .0
             .contains(&InlineItem::Strikethrough("Old".to_string())));
@@ -1222,7 +1221,8 @@ mod tests {
 
     #[test]
     fn handles_headerless_th_first_colspan_rowspan_and_wrapper() {
-        let headerless = "<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>";
+        let headerless =
+            "<table><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4</td></tr></table>";
         let BlockElement::Table { headers, rows } = parse_html_table(headerless).unwrap() else {
             panic!("expected Table");
         };
@@ -1292,17 +1292,23 @@ mod tests {
         let md = "<table><tr><td>open</td></tr>\n\n## Next Section\n\n```html\n</table>\n```\n\n> <table>\n>\n> quoted text";
         let doc = parse_markdown(md);
         assert!(
-            doc.blocks.iter().any(|b| matches!(b, BlockElement::Heading { .. })),
+            doc.blocks
+                .iter()
+                .any(|b| matches!(b, BlockElement::Heading { .. })),
             "heading after unclosed table must survive: {:?}",
             doc.blocks
         );
         assert!(
-            doc.blocks.iter().any(|b| matches!(b, BlockElement::FencedCode { .. })),
+            doc.blocks
+                .iter()
+                .any(|b| matches!(b, BlockElement::FencedCode { .. })),
             "code block containing </table> must survive: {:?}",
             doc.blocks
         );
         assert!(
-            doc.blocks.iter().any(|b| matches!(b, BlockElement::BlockQuote(_))),
+            doc.blocks
+                .iter()
+                .any(|b| matches!(b, BlockElement::BlockQuote(_))),
             "blockquote after unclosed table must remain intact: {:?}",
             doc.blocks
         );

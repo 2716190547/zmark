@@ -38,8 +38,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    px, size, App, Entity, EntityId, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PlatformInput, Point, ScrollDelta, ScrollEvent, Window,
+    px, size, App, Entity, EntityId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Point, ScrollDelta, ScrollEvent, Window,
 };
 
 use crate::state::ViewMode;
@@ -85,11 +85,15 @@ impl Scenario {
     pub fn document(self) -> Option<String> {
         match self {
             Scenario::Modes => None,
-            Scenario::DragScroll | Scenario::Resize | Scenario::DocSwitch | Scenario::LineHeight | Scenario::BlockEdit => {
-                Some(long_document(12_000))
-            }
+            Scenario::DragScroll
+            | Scenario::Resize
+            | Scenario::DocSwitch
+            | Scenario::LineHeight
+            | Scenario::BlockEdit => Some(long_document(12_000)),
             Scenario::TaskToggle => Some(task_document(12_000)),
-            Scenario::BottomScroll => Some(crate::welcome::document(zmark_core::i18n::SupportedLocale::ZhCn).buffer),
+            Scenario::BottomScroll => {
+                Some(crate::welcome::document(zmark_core::i18n::SupportedLocale::ZhCn).buffer)
+            }
             Scenario::TableSelect => Some(table_document(30, 6)),
         }
     }
@@ -136,7 +140,9 @@ fn long_document(lines: usize) -> String {
             "Paragraph {block} has enough words to wrap across the reading column when the window is narrow, \
              so layout work matches a real note rather than a single short line.\n\n"
         ));
-        md.push_str(&format!("- item {block}.a\n- item {block}.b with `inline code`\n\n"));
+        md.push_str(&format!(
+            "- item {block}.a\n- item {block}.b with `inline code`\n\n"
+        ));
         written += 9;
         block += 1;
     }
@@ -148,7 +154,9 @@ fn task_document(lines: usize) -> String {
     let mut block = 0;
     while md.lines().count() < lines {
         md.push_str(&format!("Tasks for section {block}:\n\n"));
-        md.push_str(&format!("- [ ] task {block}.a with a description long enough to wrap\n- [x] task {block}.b\n\n"));
+        md.push_str(&format!(
+            "- [ ] task {block}.a with a description long enough to wrap\n- [x] task {block}.b\n\n"
+        ));
         block += 1;
     }
     md
@@ -210,7 +218,9 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
                     ViewMode::Source,
                 ];
                 for mode in modes {
-                    app.background_executor().timer(Duration::from_millis(300)).await;
+                    app.background_executor()
+                        .timer(Duration::from_millis(300))
+                        .await;
                     let _ = view.update(app, |workspace, cx| workspace.set_view_mode(mode, cx));
                 }
             })
@@ -228,7 +238,11 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
                 }
             }
             // `ZMARK_FRAME_PROBE_MODE=split` runs a scenario in Split instead of Preview.
-            let mode = if std::env::var("ZMARK_FRAME_PROBE_MODE").as_deref() == Ok("split") { ViewMode::Split } else { ViewMode::Preview };
+            let mode = if std::env::var("ZMARK_FRAME_PROBE_MODE").as_deref() == Ok("split") {
+                ViewMode::Split
+            } else {
+                ViewMode::Preview
+            };
             view.update(cx, |ws, cx| {
                 ws.set_view_mode(mode, cx);
                 ws.parse_now_and_refresh();
@@ -239,27 +253,40 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
                 window
                     .spawn(cx, async move |cx| {
                         cx.background_executor().timer(SETTLE / 2).await;
-                        let _ = cx.update(|_, cx| view.update(cx, |ws, cx| {
-                            let max = ws.preview_list.max_scroll();
-                            ws.preview_list.set_scroll_offset(max);
-                            cx.notify();
-                        }));
+                        let _ = cx.update(|_, cx| {
+                            view.update(cx, |ws, cx| {
+                                let max = ws.preview_list.max_scroll();
+                                ws.preview_list.set_scroll_offset(max);
+                                cx.notify();
+                            })
+                        });
                     })
                     .detach();
             }
             if scenario == Scenario::BlockEdit {
                 view.update(cx, |ws, _| ws.state.preferences.preview_inline_edit = true);
             }
-            if matches!(scenario, Scenario::DocSwitch | Scenario::TaskToggle | Scenario::LineHeight | Scenario::BlockEdit) {
+            if matches!(
+                scenario,
+                Scenario::DocSwitch
+                    | Scenario::TaskToggle
+                    | Scenario::LineHeight
+                    | Scenario::BlockEdit
+            ) {
                 let view = view.clone();
                 window
                     .spawn(cx, async move |cx| {
                         // Let the first layout settle, then park the viewport mid-document.
                         cx.background_executor().timer(SETTLE / 2).await;
-                        let _ = cx.update(|_, cx| view.update(cx, |ws, cx| {
-                            ws.preview_list.scroll_to(gpui::ListOffset { item_ix: START_BLOCK, offset_in_item: px(0.) });
-                            cx.notify();
-                        }));
+                        let _ = cx.update(|_, cx| {
+                            view.update(cx, |ws, cx| {
+                                ws.preview_list.scroll_to(gpui::ListOffset {
+                                    item_ix: START_BLOCK,
+                                    offset_in_item: px(0.),
+                                });
+                                cx.notify();
+                            })
+                        });
                     })
                     .detach();
             }
@@ -280,7 +307,8 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
                     let deadline = Instant::now() + WINDOW;
                     let mut step = 0usize;
                     while Instant::now() < deadline {
-                        let _ = cx.update(|window, cx| drive(scenario, step, pane, &view, window, cx));
+                        let _ =
+                            cx.update(|window, cx| drive(scenario, step, pane, &view, window, cx));
                         step += 1;
                         cx.background_executor().timer(STEP).await;
                     }
@@ -314,28 +342,40 @@ fn drive(
             // hold past it for autoscroll, then wheel while still pressed.
             let press = Point::new(left, top + px(40.));
             if step == 0 {
-                mouse(window, cx, PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position: press,
-                    modifiers: Modifiers::none(),
-                    click_count: 1,
-                    first_mouse: false,
-                }));
+                mouse(
+                    window,
+                    cx,
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: press,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                );
             } else if step <= 60 {
                 let t = step as f32 / 60.;
                 let y = top + px(40.) + (height + px(20.) - px(40.)) * t;
                 drag_to(window, cx, Point::new(left + px(100.) * t, y));
             } else if step <= 200 {
-                drag_to(window, cx, Point::new(left + px(100.), top + height + px(20.)));
+                drag_to(
+                    window,
+                    cx,
+                    Point::new(left + px(100.), top + height + px(20.)),
+                );
             } else {
                 let inside = Point::new(left + px(100.), top + height - px(60.));
                 drag_to(window, cx, inside);
-                mouse(window, cx, PlatformInput::Scroll(ScrollEvent {
-                    position: inside,
-                    delta: ScrollDelta::Pixels(Point::new(px(0.), px(-40.))),
-                    modifiers: Modifiers::none(),
-                    ..Default::default()
-                }));
+                mouse(
+                    window,
+                    cx,
+                    PlatformInput::Scroll(ScrollEvent {
+                        position: inside,
+                        delta: ScrollDelta::Pixels(Point::new(px(0.), px(-40.))),
+                        modifiers: Modifiers::none(),
+                        ..Default::default()
+                    }),
+                );
             }
         }
         Scenario::TableSelect => {
@@ -343,40 +383,61 @@ fn drive(
             // body row and sweep the head across rows and columns.
             let anchor = Point::new(left, top + px(70.));
             if step == 0 {
-                mouse(window, cx, PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position: anchor,
-                    modifiers: Modifiers::none(),
-                    click_count: 1,
-                    first_mouse: false,
-                }));
+                mouse(
+                    window,
+                    cx,
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: anchor,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                );
                 return;
             }
             let phase = (step % 120) as f32 / 120.;
-            let tri = if phase < 0.5 { phase * 2. } else { 2. - phase * 2. };
+            let tri = if phase < 0.5 {
+                phase * 2.
+            } else {
+                2. - phase * 2.
+            };
             let x = left + (width - px(140.)) * tri;
             let y = top + px(70.) + (height.min(px(900.)) - px(120.)) * ((step % 37) as f32 / 37.);
             drag_to(window, cx, Point::new(x, y));
         }
         Scenario::Resize => {
             let phase = (step % 60) as f32 / 60.;
-            let tri = if phase < 0.5 { phase * 2. } else { 2. - phase * 2. };
+            let tri = if phase < 0.5 {
+                phase * 2.
+            } else {
+                2. - phase * 2.
+            };
             window.resize(size(px(900. + 500. * tri), px(800.)));
         }
         Scenario::BottomScroll => {
             let inside = Point::new(left + px(100.), top + height / 2.);
-            mouse(window, cx, PlatformInput::Scroll(ScrollEvent {
-                position: inside,
-                delta: ScrollDelta::Pixels(Point::new(px(0.), px(-30.))),
-                modifiers: Modifiers::none(),
-                ..Default::default()
-            }));
+            mouse(
+                window,
+                cx,
+                PlatformInput::Scroll(ScrollEvent {
+                    position: inside,
+                    delta: ScrollDelta::Pixels(Point::new(px(0.), px(-30.))),
+                    modifiers: Modifiers::none(),
+                    ..Default::default()
+                }),
+            );
         }
         _ if step % ACTION_EVERY != ACTION_EVERY - 1 => {}
         Scenario::DocSwitch => {
             view.update(cx, |ws, cx| {
                 let docs = ws.state.open_documents();
-                let Some(pos) = docs.iter().position(|d| Some(&d.key) == ws.state.active.as_ref()) else { return; };
+                let Some(pos) = docs
+                    .iter()
+                    .position(|d| Some(&d.key) == ws.state.active.as_ref())
+                else {
+                    return;
+                };
                 let next = docs[(pos + 1) % docs.len()].key.clone();
                 ws.state.switch_document(&next);
                 ws.on_document_swapped(Some(window), cx);
@@ -387,12 +448,16 @@ fn drive(
             view.update(cx, |ws, cx| {
                 let top = ws.preview_list.logical_scroll_top().item_ix;
                 let parsed = ws.state.doc().parsed.clone();
-                let task = parsed.blocks.iter().skip(top).find_map(|block| match block {
-                    zmark_core::ast::BlockElement::List { items, .. } => items
-                        .iter()
-                        .find_map(|item| item.marker.clone().zip(item.checked)),
-                    _ => None,
-                });
+                let task = parsed
+                    .blocks
+                    .iter()
+                    .skip(top)
+                    .find_map(|block| match block {
+                        zmark_core::ast::BlockElement::List { items, .. } => items
+                            .iter()
+                            .find_map(|item| item.marker.clone().zip(item.checked)),
+                        _ => None,
+                    });
                 if let Some((marker, checked)) = task {
                     ws.toggle_task(marker, checked, cx);
                 }
@@ -404,7 +469,14 @@ fn drive(
                     return;
                 }
                 let top = ws.preview_list.logical_scroll_top().item_ix;
-                let target = ws.state.doc().parsed.blocks.iter().enumerate().skip(top + 1)
+                let target = ws
+                    .state
+                    .doc()
+                    .parsed
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .skip(top + 1)
                     .find(|(_, b)| matches!(b, zmark_core::ast::BlockElement::Paragraph(_)))
                     .map(|(ix, _)| ix);
                 if let Some(ix) = target {
@@ -414,7 +486,11 @@ fn drive(
         }
         Scenario::LineHeight => {
             view.update(cx, |ws, cx| {
-                let next = if (step / ACTION_EVERY) % 2 == 0 { 1.3 } else { 1.7 };
+                let next = if (step / ACTION_EVERY) % 2 == 0 {
+                    1.3
+                } else {
+                    1.7
+                };
                 ws.state.set_line_height(next);
                 cx.notify();
             });
@@ -423,11 +499,15 @@ fn drive(
 }
 
 fn drag_to(window: &mut Window, cx: &mut App, position: Point<gpui::Pixels>) {
-    mouse(window, cx, PlatformInput::MouseMove(MouseMoveEvent {
-        position,
-        pressed_button: Some(MouseButton::Left),
-        modifiers: Modifiers::none(),
-    }));
+    mouse(
+        window,
+        cx,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        }),
+    );
 }
 
 fn finish(
@@ -438,12 +518,16 @@ fn finish(
     cx: &mut App,
 ) {
     if matches!(scenario, Scenario::DragScroll | Scenario::TableSelect) {
-        mouse(window, cx, PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position: pane.center(),
-            modifiers: Modifiers::none(),
-            click_count: 1,
-        }));
+        mouse(
+            window,
+            cx,
+            PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: pane.center(),
+                modifiers: Modifiers::none(),
+                click_count: 1,
+            }),
+        );
     }
     let ws = view.read(cx);
     let selection = ws.preview_selection.map(|s| {
@@ -519,7 +603,11 @@ fn tick(window: &mut Window, cx: &mut App, view_id: EntityId) {
         *guard = None;
         drop(guard);
         let summary = summary(&samples);
-        eprintln!("frame probe [{}]: {summary} -> {}", scenario.name(), path.display());
+        eprintln!(
+            "frame probe [{}]: {summary} -> {}",
+            scenario.name(),
+            path.display()
+        );
         let value = serde_json::json!({
             "scenario": scenario.name(),
             "summary": summary,

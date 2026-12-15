@@ -18,7 +18,10 @@ pub const CUSTOM_PALETTE_ID: &str = "custom";
 
 /// Normalizes a 6-digit RGB hex color (`#RRGGBB` or `RRGGBB`) into lowercase `#rrggbb`.
 pub fn normalize_hex_rgb(input: &str) -> Option<String> {
-    let hex = input.trim().strip_prefix('#').unwrap_or_else(|| input.trim());
+    let hex = input
+        .trim()
+        .strip_prefix('#')
+        .unwrap_or_else(|| input.trim());
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -199,7 +202,9 @@ impl CustomThemePalette {
     }
 
     pub fn is_empty(&self) -> bool {
-        CustomColorSlot::ALL.iter().all(|&s| self.slot_ref(s).is_none())
+        CustomColorSlot::ALL
+            .iter()
+            .all(|&s| self.slot_ref(s).is_none())
     }
 }
 
@@ -360,11 +365,19 @@ pub struct CustomThemePreferences {
 
 impl CustomThemePreferences {
     pub fn variant(&self, is_dark: bool) -> &CustomThemePalette {
-        if is_dark { &self.dark } else { &self.light }
+        if is_dark {
+            &self.dark
+        } else {
+            &self.light
+        }
     }
 
     pub fn variant_mut(&mut self, is_dark: bool) -> &mut CustomThemePalette {
-        if is_dark { &mut self.dark } else { &mut self.light }
+        if is_dark {
+            &mut self.dark
+        } else {
+            &mut self.light
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -464,12 +477,7 @@ pub enum ReadingMode {
 }
 
 impl ReadingMode {
-    pub const ALL: [Self; 4] = [
-        Self::Standard,
-        Self::Newsprint,
-        Self::Book,
-        Self::Compact,
-    ];
+    pub const ALL: [Self; 4] = [Self::Standard, Self::Newsprint, Self::Book, Self::Compact];
 
     /// Editorial modes default to a serif family when the user keeps the platform default font.
     pub const fn uses_serif_by_default(self) -> bool {
@@ -665,7 +673,8 @@ impl Preferences {
                 }
             }
             _ => {
-                self.shortcuts.insert(action.id().to_string(), String::new());
+                self.shortcuts
+                    .insert(action.id().to_string(), String::new());
             }
         }
     }
@@ -695,8 +704,7 @@ impl Preferences {
 
     /// Returns the active preview column width cap, or `None` when full-width is selected.
     pub fn effective_column_width(&self) -> Option<f32> {
-        (!self.preview_full_width)
-            .then_some(Self::sanitize_column_width(self.max_column_width))
+        (!self.preview_full_width).then_some(Self::sanitize_column_width(self.max_column_width))
     }
 
     pub fn sanitize_drawer_width(val: f32) -> f32 {
@@ -862,13 +870,23 @@ mod tests {
         assert_eq!(Preferences::sanitize_drawer_width(300.0), 300.0);
         assert_eq!(Preferences::sanitize_drawer_width(10.0), MIN_DRAWER_WIDTH);
         assert_eq!(Preferences::sanitize_drawer_width(9000.0), MAX_DRAWER_WIDTH);
-        assert_eq!(Preferences::sanitize_drawer_width(f32::NAN), DEFAULT_DRAWER_WIDTH);
-        let legacy = toml::to_string(&Preferences::default()).unwrap()
-            .lines().filter(|l| !l.starts_with("drawer_width")).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            Preferences::sanitize_drawer_width(f32::NAN),
+            DEFAULT_DRAWER_WIDTH
+        );
+        let legacy = toml::to_string(&Preferences::default())
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with("drawer_width"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let old: Preferences = toml::from_str(&legacy).unwrap();
         assert_eq!(old.drawer_width, DEFAULT_DRAWER_WIDTH);
         assert_eq!(Preferences::sanitize_column_width(100.0), MIN_COLUMN_WIDTH);
-        assert_eq!(Preferences::sanitize_column_width(f32::NAN), DEFAULT_COLUMN_WIDTH);
+        assert_eq!(
+            Preferences::sanitize_column_width(f32::NAN),
+            DEFAULT_COLUMN_WIDTH
+        );
     }
 
     #[test]
@@ -1036,7 +1054,10 @@ mod tests {
         let parsed: Preferences = toml::from_str(&toml::to_string(&prefs).unwrap()).unwrap();
         assert_eq!(parsed.palette, CUSTOM_PALETTE_ID);
         assert_eq!(
-            parsed.custom_theme.variant(false).get(CustomColorSlot::Accent),
+            parsed
+                .custom_theme
+                .variant(false)
+                .get(CustomColorSlot::Accent),
             Some("#ff8800")
         );
         assert!(parsed.custom_theme.variant(true).is_empty());

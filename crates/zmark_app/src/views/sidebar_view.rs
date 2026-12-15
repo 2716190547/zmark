@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::prelude::*;
-use gpui::{div, App, Context, Entity, Focusable, MouseDownEvent, PathPromptOptions, WeakEntity, Window};
+use gpui::{
+    div, App, Context, Entity, Focusable, MouseDownEvent, PathPromptOptions, WeakEntity, Window,
+};
 
 use crate::state::{DocKey, DrawerTab};
 use crate::views::drawer::{
@@ -81,11 +83,8 @@ impl Render for SidebarView {
                             for node in nodes.iter().filter(|node| node.is_dir) {
                                 let active = node.is_expanded
                                     || springs.get(&node.path).is_some_and(|s| s.is_running());
-                                let rows = visible_folder_rows(
-                                    &node.children,
-                                    search_query,
-                                    hidden_paths,
-                                );
+                                let rows =
+                                    visible_folder_rows(&node.children, search_query, hidden_paths);
                                 out.push((node.path.clone(), (node.is_expanded, rows)));
                                 if active {
                                     paths(&node.children, springs, search_query, hidden_paths, out);
@@ -174,26 +173,22 @@ impl Render for SidebarView {
         let os = cx.platform_info().os;
 
         let view_select_file = workspace.clone();
-        let on_select_file = Arc::new(
-            move |path: &PathBuf, window: &mut Window, cx: &mut App| {
-                view_select_file.update(cx, |this, cx| {
-                    match this.state.load_file(path.clone()) {
-                        Ok(()) => this.on_document_swapped(Some(window), cx),
-                        Err(error) => this.error_banner = Some(format!("打开失败：{error}")),
-                    }
-                    cx.notify();
-                });
-            },
-        );
+        let on_select_file = Arc::new(move |path: &PathBuf, window: &mut Window, cx: &mut App| {
+            view_select_file.update(cx, |this, cx| {
+                match this.state.load_file(path.clone()) {
+                    Ok(()) => this.on_document_swapped(Some(window), cx),
+                    Err(error) => this.error_banner = Some(format!("打开失败：{error}")),
+                }
+                cx.notify();
+            });
+        });
 
         let view_rename = workspace.clone();
-        let on_rename_file = Arc::new(
-            move |path: &PathBuf, window: &mut Window, cx: &mut App| {
-                view_rename.update(cx, |this, cx| {
-                    this.begin_rename_target(DocKey::Path(path.clone()), true, window, cx);
-                });
-            },
-        );
+        let on_rename_file = Arc::new(move |path: &PathBuf, window: &mut Window, cx: &mut App| {
+            view_rename.update(cx, |this, cx| {
+                this.begin_rename_target(DocKey::Path(path.clone()), true, window, cx);
+            });
+        });
 
         let view_directory = workspace.clone();
         let on_select_directory = Arc::new(
@@ -236,34 +231,31 @@ impl Render for SidebarView {
         );
 
         let view_doc_close = workspace.clone();
-        let on_close_doc = Arc::new(
-            move |key: &DocKey, window: &mut Window, cx: &mut App| {
-                view_doc_close.update(cx, |this, cx| {
-                    if let DocKey::Path(path) = key {
-                        this.trigger_trash_file(path.clone(), window, cx);
-                    } else {
-                        this.trigger_close_doc(key, Some(window), cx);
-                    }
-                });
-            },
-        );
-
-        let view_tab = workspace.clone();
-        let on_select_tab = Arc::new(
-            move |tab: DrawerTab, _window: &mut Window, cx: &mut App| {
-                view_tab.update(cx, |this, cx| {
-                    this.state.set_drawer_tab(tab);
-                    cx.notify();
-                });
-            },
-        );
-
-        let view_heading = workspace.clone();
-        let on_select_heading = Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
-            view_heading.update(cx, |this, cx| {
-                this.jump_to_heading(block_idx, window, cx);
+        let on_close_doc = Arc::new(move |key: &DocKey, window: &mut Window, cx: &mut App| {
+            view_doc_close.update(cx, |this, cx| {
+                if let DocKey::Path(path) = key {
+                    this.trigger_trash_file(path.clone(), window, cx);
+                } else {
+                    this.trigger_close_doc(key, Some(window), cx);
+                }
             });
         });
+
+        let view_tab = workspace.clone();
+        let on_select_tab = Arc::new(move |tab: DrawerTab, _window: &mut Window, cx: &mut App| {
+            view_tab.update(cx, |this, cx| {
+                this.state.set_drawer_tab(tab);
+                cx.notify();
+            });
+        });
+
+        let view_heading = workspace.clone();
+        let on_select_heading =
+            Arc::new(move |block_idx: usize, window: &mut Window, cx: &mut App| {
+                view_heading.update(cx, |this, cx| {
+                    this.jump_to_heading(block_idx, window, cx);
+                });
+            });
 
         let view_folder = workspace.clone();
         let on_open_folder = Arc::new(move |_window: &mut Window, cx: &mut App| {
@@ -315,22 +307,24 @@ impl Render for SidebarView {
         });
 
         let view_toggle_root = workspace.clone();
-        let on_toggle_root = Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-            view_toggle_root.update(cx, |this, cx| {
-                if root_idx < this.state.workspace_roots.len() {
-                    let path = this.state.workspace_roots[root_idx].path.clone();
-                    this.toggle_folder(root_idx, &path, cx);
-                }
+        let on_toggle_root =
+            Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
+                view_toggle_root.update(cx, |this, cx| {
+                    if root_idx < this.state.workspace_roots.len() {
+                        let path = this.state.workspace_roots[root_idx].path.clone();
+                        this.toggle_folder(root_idx, &path, cx);
+                    }
+                });
             });
-        });
 
         let view_refresh_root = workspace.clone();
-        let on_refresh_root = Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
-            view_refresh_root.update(cx, |this, cx| {
-                this.state.refresh_root(root_idx);
-                cx.notify();
+        let on_refresh_root =
+            Arc::new(move |root_idx: usize, _window: &mut Window, cx: &mut App| {
+                view_refresh_root.update(cx, |this, cx| {
+                    this.state.refresh_root(root_idx);
+                    cx.notify();
+                });
             });
-        });
 
         let view_tree = workspace.clone();
         let on_toggle_folder = Arc::new(
@@ -386,11 +380,12 @@ impl Render for SidebarView {
         );
 
         let trash_view = workspace.clone();
-        let on_trash_directory = Arc::new(move |path: &PathBuf, window: &mut Window, cx: &mut App| {
-            trash_view.update(cx, |this, cx| {
-                this.trash_sidebar_paths(vec![path.clone()], window, cx)
+        let on_trash_directory =
+            Arc::new(move |path: &PathBuf, window: &mut Window, cx: &mut App| {
+                trash_view.update(cx, |this, cx| {
+                    this.trash_sidebar_paths(vec![path.clone()], window, cx)
+                });
             });
-        });
 
         let remove_view = workspace.clone();
         let on_remove_path = Arc::new(move |path: &PathBuf, _: &mut Window, cx: &mut App| {
@@ -412,7 +407,9 @@ impl Render for SidebarView {
             new_file_view.update(cx, |this, cx| {
                 match this.state.create_file_in_dir(dir) {
                     Ok(_) => this.on_document_swapped(Some(window), cx),
-                    Err(e) => this.state.set_error(format!("Failed to create file: {}", e)),
+                    Err(e) => this
+                        .state
+                        .set_error(format!("Failed to create file: {}", e)),
                 }
                 cx.notify();
             });
@@ -427,7 +424,9 @@ impl Render for SidebarView {
                         this.selected_directory = Some(path.clone());
                         this.begin_rename_target(DocKey::Path(path), true, window, cx);
                     }
-                    Err(e) => this.state.set_error(format!("Failed to create folder: {}", e)),
+                    Err(e) => this
+                        .state
+                        .set_error(format!("Failed to create folder: {}", e)),
                 }
                 cx.notify();
             });
@@ -443,13 +442,12 @@ impl Render for SidebarView {
         });
 
         let outline_view = workspace.clone();
-        let on_toggle_outline = Arc::new(
-            move |key: &OutlineNodeKey, _: &mut Window, cx: &mut App| {
+        let on_toggle_outline =
+            Arc::new(move |key: &OutlineNodeKey, _: &mut Window, cx: &mut App| {
                 outline_view.update(cx, |this, cx| {
                     this.toggle_outline_node(key, cx);
                 });
-            },
-        );
+            });
 
         let scroll_y = (-f32::from(ws.drawer_scroll_handle.offset().y)).max(0.0);
         let viewport_h = (f32::from(window.viewport_size().height) - 80.0).max(360.0);
@@ -474,7 +472,10 @@ impl Render for SidebarView {
             reduce_motion,
             on_row: Some(on_row),
             on_trash_directory: Some(on_trash_directory),
-            undo_available: ws.sidebar_undo.as_ref().is_some_and(|paths| !paths.is_empty()),
+            undo_available: ws
+                .sidebar_undo
+                .as_ref()
+                .is_some_and(|paths| !paths.is_empty()),
             on_undo: Some(on_undo),
             on_remove_path: Some(on_remove_path),
             folder_motions,

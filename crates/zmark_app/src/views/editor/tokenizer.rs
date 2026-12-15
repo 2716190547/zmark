@@ -157,7 +157,10 @@ pub fn tokenize_markdown_line(line: &str) -> Vec<MarkdownToken> {
     }
 
     // List prefixes (task list, unordered list, ordered list)
-    let indent_len = line.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+    let indent_len = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
     let trimmed = &line[indent_len..];
 
     let list_prefix_len = if trimmed.starts_with("- [ ] ")

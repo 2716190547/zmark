@@ -8,37 +8,64 @@ fn large_source_files_are_bounded_chunks_and_long_lines_degrade_locally() {
     use zmark_core::syntax::{parse_source_spans_bounded, ParseResult, SyntaxRole};
     let dir = tempdir().unwrap();
     let path = dir.path().join("large.rs");
-    let source = format!("{}{}\nfn tail() {{ let 中文 = 1; }}\r\n", "fn f() { let x = 42; }\r\n".repeat(3100), "x".repeat(1100));
+    let source = format!(
+        "{}{}\nfn tail() {{ let 中文 = 1; }}\r\n",
+        "fn f() { let x = 42; }\r\n".repeat(3100),
+        "x".repeat(1100)
+    );
     fs::write(&path, &source).unwrap();
     let doc = Document::from_file(path).unwrap();
     assert!(doc.parsed.code_blocks.len() > 10);
-    assert_eq!(doc.parsed.code_blocks.iter().map(|block| block.key.payload.as_ref()).collect::<String>(), source);
+    assert_eq!(
+        doc.parsed
+            .code_blocks
+            .iter()
+            .map(|block| block.key.payload.as_ref())
+            .collect::<String>(),
+        source
+    );
     for block in doc.parsed.code_blocks.iter() {
         assert!(block.key.payload.len() <= 32 * 1024);
         assert!(block.lines.len() <= 256);
         let parsed = parse_source_spans_bounded(&block.key.payload, block.key.language, None);
-        let ParseResult::Ready(spans) = parsed else { panic!("chunk {} did not highlight: {:?}", block.fence_open_line, parsed); };
+        let ParseResult::Ready(spans) = parsed else {
+            panic!(
+                "chunk {} did not highlight: {:?}",
+                block.fence_open_line, parsed
+            );
+        };
         assert!(spans.iter().any(|span| span.role != SyntaxRole::Plain));
         assert_eq!(spans.first().unwrap().range.start, 0);
         assert_eq!(spans.last().unwrap().range.end, block.key.payload.len());
-        for pair in spans.windows(2) { assert_eq!(pair[0].range.end, pair[1].range.start); }
+        for pair in spans.windows(2) {
+            assert_eq!(pair[0].range.end, pair[1].range.start);
+        }
     }
     let huge_line = format!("{}\nfn ok() {{}}", "🙂".repeat(20_000));
-    let ParseResult::Ready(spans) = parse_source_spans_bounded(&huge_line, Some("Rust"), None) else { panic!("only long line should be plain"); };
+    let ParseResult::Ready(spans) = parse_source_spans_bounded(&huge_line, Some("Rust"), None)
+    else {
+        panic!("only long line should be plain");
+    };
     assert_eq!(spans[0].role, SyntaxRole::Plain);
     assert!(spans.iter().any(|span| span.role != SyntaxRole::Plain));
 }
 
 #[test]
 fn source_chunks_preserve_multiline_grammar_and_cancellation() {
-    use zmark_core::syntax::{SourceSyntax, ParseResult, SyntaxRole};
+    use zmark_core::syntax::{ParseResult, SourceSyntax, SyntaxRole};
     let mut parser = SourceSyntax::new(Some("Rust")).unwrap();
     assert!(parser.parse_chunk("/* opening\n", None).is_ready());
-    let ParseResult::Ready(spans) = parser.parse_chunk("inside comment\n*/\nfn real() {}\n", None) else { panic!("continuation failed"); };
+    let ParseResult::Ready(spans) = parser.parse_chunk("inside comment\n*/\nfn real() {}\n", None)
+    else {
+        panic!("continuation failed");
+    };
     assert_eq!(spans[0].role, SyntaxRole::Comment);
     assert!(spans.iter().any(|span| span.role == SyntaxRole::Function));
     let cancel = std::sync::atomic::AtomicBool::new(true);
-    assert_eq!(parser.parse_chunk("fn next() {}", Some(&cancel)), ParseResult::Cancelled);
+    assert_eq!(
+        parser.parse_chunk("fn next() {}", Some(&cancel)),
+        ParseResult::Cancelled
+    );
 }
 
 #[test]
@@ -168,7 +195,10 @@ fn saving_refuses_external_changes_until_the_exact_disk_version_is_confirmed() {
     assert_eq!(doc.status, DocumentStatus::ConflictOnDisk);
     doc.resolve_conflict_keep_local();
     fs::write(&path, "newer external edit").unwrap();
-    assert!(doc.save().is_err(), "confirmation must not authorize a later external version");
+    assert!(
+        doc.save().is_err(),
+        "confirmation must not authorize a later external version"
+    );
     assert_eq!(fs::read_to_string(&path).unwrap(), "newer external edit");
     doc.resolve_conflict_keep_local();
     doc.save().unwrap();
@@ -204,16 +234,30 @@ fn atomic_save_preserves_permissions_and_symlink_but_refuses_hardlinks() {
     let mut doc = Document::from_file(link.clone()).unwrap();
     doc.set_buffer("saved".into());
     doc.save().unwrap();
-    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-    assert_ne!(fs::metadata(&path).unwrap().ino(), inode, "save must replace, not truncate, the original inode");
-    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+    assert!(fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_ne!(
+        fs::metadata(&path).unwrap().ino(),
+        inode,
+        "save must replace, not truncate, the original inode"
+    );
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
     let hardlink = dir.path().join("hard.md");
     fs::hard_link(&path, &hardlink).unwrap();
     doc.set_buffer("must not write".into());
     assert!(doc.save().is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "saved");
     assert_eq!(fs::read_to_string(&hardlink).unwrap(), "saved");
-    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3, "failed save must remove its temporary file");
+    assert_eq!(
+        fs::read_dir(dir.path()).unwrap().count(),
+        3,
+        "failed save must remove its temporary file"
+    );
 }
 
 #[test]
@@ -233,4 +277,3 @@ fn save_as_failure_keeps_draft_identity_and_rejects_readonly_targets() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     fs::set_permissions(&path, restore).unwrap();
 }
-

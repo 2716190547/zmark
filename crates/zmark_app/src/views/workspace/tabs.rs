@@ -49,14 +49,22 @@ impl WorkspaceView {
         if !self.state.preferences.show_tab_bar {
             return;
         }
-        if let Some(ix) = self.state.active.as_ref()
+        if let Some(ix) = self
+            .state
+            .active
+            .as_ref()
             .and_then(|key| self.state.open_docs.iter().position(|d| &d.key == key))
         {
             self.tab_bar_scroll.scroll_to_item(ix);
         }
     }
 
-    pub(super) fn activate_document_key(&mut self, key: DocKey, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn activate_document_key(
+        &mut self,
+        key: DocKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.active.as_ref() == Some(&key) {
             return;
         }
@@ -80,14 +88,22 @@ impl WorkspaceView {
         let tabs = self.state.open_docs.iter().enumerate().map(|(ix, open)| {
             let key = open.key.clone();
             let is_active = active.as_ref() == Some(&key);
-            let dirty = if is_active { active_dirty } else { open.doc.status != DocumentStatus::Clean };
+            let dirty = if is_active {
+                active_dirty
+            } else {
+                open.doc.status != DocumentStatus::Clean
+            };
             let title = open.doc.display_name_with_fallback(strings.untitled_file);
             let tooltip = match &open.doc.path {
                 Some(path) => path.to_string_lossy().into_owned(),
                 None => strings.draft_unsaved_hint.to_string(),
             };
             let group: SharedString = format!("doc_tab_{ix}").into();
-            let text = if is_active { theme.text_primary } else { theme.text_muted };
+            let text = if is_active {
+                theme.text_primary
+            } else {
+                theme.text_muted
+            };
 
             let label = if renaming && is_active && self.rename_input.is_some() {
                 div()
@@ -102,7 +118,10 @@ impl WorkspaceView {
                         this.finish_rename(false, cx);
                     }))
                     .child(Styled::h(
-                        crate::views::drawer::render_input(self.rename_input.as_ref().unwrap(), false),
+                        crate::views::drawer::render_input(
+                            self.rename_input.as_ref().unwrap(),
+                            false,
+                        ),
                         ui_rem(20.),
                     ))
                     .into_any_element()
@@ -146,13 +165,21 @@ impl WorkspaceView {
                         .group_hover(group.clone(), |s| s.visible())
                         .hover(|s| s.bg(hover_bg))
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            if !this.workspace_shortcut_blocked() {
-                                this.trigger_close_doc(&close_key, Some(window), cx);
-                            }
-                        }))
-                        .child(svg().path("icons/x.svg").size(ui_rem(12.)).text_color(theme.text_muted)),
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                if !this.workspace_shortcut_blocked() {
+                                    this.trigger_close_doc(&close_key, Some(window), cx);
+                                }
+                            }),
+                        )
+                        .child(
+                            svg()
+                                .path("icons/x.svg")
+                                .size(ui_rem(12.))
+                                .text_color(theme.text_muted),
+                        ),
                 );
 
             let click_key = key.clone();
@@ -179,36 +206,55 @@ impl WorkspaceView {
                 .cursor_pointer()
                 .map(|el| {
                     if is_active {
-                        el.bg(selected_bg).shadow_xs().font_weight(FontWeight::MEDIUM)
+                        el.bg(selected_bg)
+                            .shadow_xs()
+                            .font_weight(FontWeight::MEDIUM)
                     } else {
                         el.hover(|s| s.bg(hover_bg).text_color(theme.text_primary))
                     }
                 })
                 .tooltip(move |_window, cx| {
                     let t = tooltip.clone();
-                    cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+                    cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                        .into()
                 })
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if this.workspace_shortcut_blocked() {
-                        return;
-                    }
-                    if this.state.active.as_ref() != Some(&click_key) {
-                        this.activate_document_key(click_key.clone(), window, cx);
-                    } else if event.click_count == 2 {
-                        this.begin_rename(window, cx);
-                    }
-                }))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |this, _: &MouseDownEvent, window, cx| {
-                    if !this.workspace_shortcut_blocked() {
-                        this.trigger_close_doc(&middle_key, Some(window), cx);
-                    }
-                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if this.workspace_shortcut_blocked() {
+                            return;
+                        }
+                        if this.state.active.as_ref() != Some(&click_key) {
+                            this.activate_document_key(click_key.clone(), window, cx);
+                        } else if event.click_count == 2 {
+                            this.begin_rename(window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                        if !this.workspace_shortcut_blocked() {
+                            this.trigger_close_doc(&middle_key, Some(window), cx);
+                        }
+                    }),
+                )
                 .on_drag(
-                    DraggedTab { key: key.clone(), title, text: theme.text_primary, bg: theme.surface, border: theme.border },
+                    DraggedTab {
+                        key: key.clone(),
+                        title,
+                        text: theme.text_primary,
+                        bg: theme.surface,
+                        border: theme.border,
+                    },
                     |tab, _offset, _window, cx| cx.new(|_| tab.clone()),
                 )
                 .drag_over::<DraggedTab>(move |s, dragged, _, _| {
-                    if dragged.key == drop_key { s } else { s.bg(hover_bg) }
+                    if dragged.key == drop_key {
+                        s
+                    } else {
+                        s.bg(hover_bg)
+                    }
                 })
                 .on_drop(cx.listener(move |this, dragged: &DraggedTab, _window, cx| {
                     if this.state.move_document(&dragged.key, ix) {
@@ -228,10 +274,26 @@ impl WorkspaceView {
         let fade_right = f32::from(max) > 1.0 && f32::from(offset) > -(f32::from(max) - 1.0);
         let edge = |left: bool| {
             let clear = theme.surface.opacity(0.0);
-            let (from, to) = if left { (theme.surface, clear) } else { (clear, theme.surface) };
-            let el = div().absolute().top_0().h_full().w(ui_rem(TAB_FADE_W))
-                .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)));
-            if left { el.left_0() } else { el.right_0() }
+            let (from, to) = if left {
+                (theme.surface, clear)
+            } else {
+                (clear, theme.surface)
+            };
+            let el = div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(ui_rem(TAB_FADE_W))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                ));
+            if left {
+                el.left_0()
+            } else {
+                el.right_0()
+            }
         };
         div()
             .relative()

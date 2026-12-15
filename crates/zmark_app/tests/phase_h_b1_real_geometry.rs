@@ -10,11 +10,11 @@
 
 #![cfg(feature = "test-observation")]
 
+use gpui::{px, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext};
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::preview::obs;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{px, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext};
 
 struct Harness {
     view: gpui::Entity<WorkspaceView>,
@@ -37,7 +37,11 @@ impl Harness {
         draw(cx);
     }
 
-    fn click(&self, cx: &mut VisualTestContext, point: Point<gpui::Pixels>) -> Option<(usize, usize)> {
+    fn click(
+        &self,
+        cx: &mut VisualTestContext,
+        point: Point<gpui::Pixels>,
+    ) -> Option<(usize, usize)> {
         cx.update(|_w, cx| {
             self.view.update(cx, |ws, _cx| ws.preview_selection = None);
         });
@@ -95,7 +99,10 @@ fn glyph_xs(cx: &mut VisualTestContext, text: &str, font_size: f32) -> Vec<f32> 
             &[run],
             None,
         );
-        bytes.iter().map(|&b| f32::from(shaped.x_for_index(b))).collect()
+        bytes
+            .iter()
+            .map(|&b| f32::from(shaped.x_for_index(b)))
+            .collect()
     })
 }
 
@@ -110,11 +117,15 @@ fn char_at(glyph_xs: &[f32], x: f32) -> usize {
 }
 
 fn bounds_of(key: &str) -> (f32, f32, f32, f32) {
-    obs::text_bounds(key).unwrap_or_else(|| panic!("no rendered text container recorded for {key:?}"))
+    obs::text_bounds(key)
+        .unwrap_or_else(|| panic!("no rendered text container recorded for {key:?}"))
 }
 
 fn point_at(b: (f32, f32, f32, f32), dx: f32, dy: f32) -> Point<gpui::Pixels> {
-    Point { x: px(b.0 + dx), y: px(b.1 + dy) }
+    Point {
+        x: px(b.0 + dx),
+        y: px(b.1 + dy),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -129,7 +140,9 @@ async fn control_plain_paragraph(cx: &mut TestAppContext) {
     let xs = glyph_xs(cx, para, 16.0);
     let dx = xs[xs.len() / 2];
     let expected = char_at(&xs, dx);
-    let got = h.click(cx, point_at(b, dx, b.3 / 2.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, dx, b.3 / 2.0))
+        .expect("click must produce a selection");
     println!(
         "B1-GREEN paragraph: text_container=({:.0},{:.0},{:.0},{:.0}) dx={:.1} expected_char={} got={:?}",
         b.0, b.1, b.2, b.3, dx, expected, got
@@ -149,13 +162,19 @@ async fn control_scrolled_paragraph(cx: &mut TestAppContext) {
     let (h, cx) = open(cx);
     let mut md = String::new();
     for i in 0..12 {
-        md.push_str(&format!("## Heading {}\n\nParagraph body number {} stays short.\n\n", i, i));
+        md.push_str(&format!(
+            "## Heading {}\n\nParagraph body number {} stays short.\n\n",
+            i, i
+        ));
     }
     h.set_doc(cx, &md);
     obs::reset();
     cx.update(|_w, cx| {
         h.view.update(cx, |ws, cx| {
-            ws.preview_list.scroll_to(gpui::ListOffset { item_ix: 10, offset_in_item: px(0.) });
+            ws.preview_list.scroll_to(gpui::ListOffset {
+                item_ix: 10,
+                offset_in_item: px(0.),
+            });
             cx.notify();
         });
     });
@@ -185,12 +204,17 @@ async fn control_scrolled_paragraph(cx: &mut TestAppContext) {
     let expected = char_at(&xs, dx);
     // Click the lower part of the line: with the larger heading margins the
     // heading item's hitbox reaches the very top of the following line.
-    let got = h.click(cx, point_at(b, dx, b.3 * 0.8)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, dx, b.3 * 0.8))
+        .expect("click must produce a selection");
     println!(
         "B1-GREEN scrolled paragraph: bounds=({:.0},{:.0}) dx={:.1} expected=(block {}, char {}) got={:?}",
         b.0, b.1, dx, block_ix, expected, got
     );
-    assert_eq!(got.0, block_ix, "scrolled click must hit the block under the pointer");
+    assert_eq!(
+        got.0, block_ix,
+        "scrolled click must hit the block under the pointer"
+    );
     assert!(
         (got.1 as i32 - expected as i32).abs() <= 1,
         "scrolled paragraph must map to the glyph under the pointer (expected {expected}, got {})",
@@ -211,7 +235,9 @@ async fn red_heading_uses_base_font_size(cx: &mut TestAppContext) {
     let xs = glyph_xs(cx, title, 16.0 * 1.8);
     let dx = xs[xs.len() / 2];
     let expected = char_at(&xs, dx);
-    let got = h.click(cx, point_at(b, dx, 12.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, dx, 12.0))
+        .expect("click must produce a selection");
     println!(
         "B1-RED heading(1.8x): text_container=({:.0},{:.0},{:.0},{:.0}) click_local_x={:.1} expected_char={} got={:?}",
         b.0, b.1, b.2, b.3, dx, expected, got
@@ -233,7 +259,9 @@ async fn red_blockquote_padding_offset(cx: &mut TestAppContext) {
     let text = "Quoted text for the quote block sample";
     h.set_doc(cx, &format!("> {}\n", text));
     let b = bounds_of(text);
-    let got = h.click(cx, point_at(b, 3.0, b.3 / 2.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, 3.0, b.3 / 2.0))
+        .expect("click must produce a selection");
     println!(
         "B1-RED blockquote: text_container=({:.0},{:.0}) click 3px into first glyph => got={:?} (expected char 0..=1)",
         b.0, b.1, got
@@ -253,9 +281,14 @@ async fn red_checked_list_prefix_offset(cx: &mut TestAppContext) {
     let (h, cx) = open(cx);
     let content = "Checked task content here";
     h.set_doc(cx, &format!("- [x] {}\n", content));
-    let expected = h.flat_text(cx, 0).find(content).expect("content in flat text");
+    let expected = h
+        .flat_text(cx, 0)
+        .find(content)
+        .expect("content in flat text");
     let b = bounds_of(content);
-    let got = h.click(cx, point_at(b, 3.0, b.3 / 2.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, 3.0, b.3 / 2.0))
+        .expect("click must produce a selection");
     println!(
         "B1-RED checked list: content_container=({:.0},{:.0}) flat_prefix_len={} click 3px into content => got={:?}",
         b.0, b.1, expected, got
@@ -275,9 +308,14 @@ async fn lock_nested_list_child_offset(cx: &mut TestAppContext) {
     let (h, cx) = open(cx);
     let child = "Child item text";
     h.set_doc(cx, "- Parent item text\n  - Child item text\n");
-    let expected = h.flat_text(cx, 0).find(child).expect("child text in flat block text");
+    let expected = h
+        .flat_text(cx, 0)
+        .find(child)
+        .expect("child text in flat block text");
     let b = bounds_of(child);
-    let got = h.click(cx, point_at(b, 3.0, b.3 / 2.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, 3.0, b.3 / 2.0))
+        .expect("click must produce a selection");
     println!(
         "B1-LOCK nested list (this shape already maps correctly): child_container=({:.0},{:.0}) flat_offset_of_child={} click first glyph => got={:?}",
         b.0, b.1, expected, got
@@ -295,10 +333,18 @@ async fn lock_nested_list_child_offset(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn red_table_second_column(cx: &mut TestAppContext) {
     let (h, cx) = open(cx);
-    h.set_doc(cx, "| Name | Description |\n| --- | --- |\n| Alpha | Beta gamma |\n");
-    let expected = h.flat_text(cx, 0).find("Description").expect("col2 in flat text");
+    h.set_doc(
+        cx,
+        "| Name | Description |\n| --- | --- |\n| Alpha | Beta gamma |\n",
+    );
+    let expected = h
+        .flat_text(cx, 0)
+        .find("Description")
+        .expect("col2 in flat text");
     let b = bounds_of("Description");
-    let got = h.click(cx, point_at(b, 3.0, b.3 / 2.0)).expect("click must produce a selection");
+    let got = h
+        .click(cx, point_at(b, 3.0, b.3 / 2.0))
+        .expect("click must produce a selection");
     println!(
         "B1-RED table col2: col2_container=({:.0},{:.0}) flat_offset_of_col2={} click first glyph => got={:?}",
         b.0, b.1, expected, got
@@ -334,7 +380,10 @@ async fn red_code_block_line_drift(cx: &mut TestAppContext) {
     let big = bounds_of(&code_block(30).replace("```rust\n", "").replace("```\n", ""));
     println!("B1 code heights: small={:?} big={:?}", small, big);
     let line_h = (big.3 - small.3) / 10.0;
-    assert!((line_h - 16.0 * 1.75).abs() < 1.0, "Code line height must match body: {line_h}");
+    assert!(
+        (line_h - 16.0 * 1.75).abs() < 1.0,
+        "Code line height must match body: {line_h}"
+    );
     let pad = (small.3 - 20.0 * line_h) / 2.0;
 
     h.set_doc(cx, &code_block(30));
@@ -342,7 +391,13 @@ async fn red_code_block_line_drift(cx: &mut TestAppContext) {
     let target_line = 25usize;
     let click_y = b.1 + pad + (target_line as f32 + 0.5) * line_h;
     let got = h
-        .click(cx, Point { x: px(b.0 + 3.0), y: px(click_y) })
+        .click(
+            cx,
+            Point {
+                x: px(b.0 + 3.0),
+                y: px(click_y),
+            },
+        )
         .expect("click must produce a selection");
     let got_line = got.1 / CHARS_PER_CODE_LINE;
     println!(

@@ -545,10 +545,7 @@ fn desugar_edges(line: &str) -> Vec<String> {
     }
     raw_groups.push(&content[prev_end..]);
 
-    let node_groups: Vec<Vec<String>> = raw_groups
-        .into_iter()
-        .map(split_node_group)
-        .collect();
+    let node_groups: Vec<Vec<String>> = raw_groups.into_iter().map(split_node_group).collect();
 
     let mut result = Vec::new();
     let default_empty = vec!["".to_string()];
@@ -594,7 +591,10 @@ fn desugar_edges(line: &str) -> Vec<String> {
 pub fn sanitize_mermaid(code: &str) -> String {
     let kind = rusty_mermaid::detect(code);
     // Mindmap indentation defines parentage. Never stitch labels as flowchart edges.
-    if matches!(kind, Some(rusty_mermaid::DiagramKind::Sequence | rusty_mermaid::DiagramKind::Mindmap)) {
+    if matches!(
+        kind,
+        Some(rusty_mermaid::DiagramKind::Sequence | rusty_mermaid::DiagramKind::Mindmap)
+    ) {
         let mut out = String::with_capacity(code.len());
         for line in code.lines() {
             let line = strip_statement_terminator(line);

@@ -83,7 +83,9 @@ pub fn ui_font() -> &'static str {
 /// user keeps the default UI font. `Standard` / `Compact` (and any user-selected custom
 /// body font) return `None` so GPUI inherits the window root font instead of passing the
 /// unparsed `DEFAULT_UI_FONT` string to CoreText/DirectWrite.
-pub fn preview_reading_font_override(mode: zmark_core::config::ReadingMode) -> Option<&'static str> {
+pub fn preview_reading_font_override(
+    mode: zmark_core::config::ReadingMode,
+) -> Option<&'static str> {
     if mode.uses_serif_by_default() && ui_font() == DEFAULT_UI_FONT {
         Some(DEFAULT_SERIF_FONT)
     } else {
@@ -112,7 +114,8 @@ pub fn set_fonts(body: &str, code: &str) -> bool {
 
 /// Preview body line height. Stored as f32 bits; 1.75 matches the default
 /// `line_height` preference of 1.6 plus [`PREVIEW_LINE_HEIGHT_OFFSET`].
-static PREVIEW_LINE_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3FE0_0000);
+static PREVIEW_LINE_HEIGHT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0x3FE0_0000);
 
 /// Preview text sits looser than the source editor by this much.
 pub const PREVIEW_LINE_HEIGHT_OFFSET: f32 = 0.15;
@@ -278,7 +281,6 @@ pub fn auxiliary_titlebar_options(title: &str, traffic_light_y: f32) -> Option<T
     }
 }
 
-
 /// Sets the packaged icon explicitly, so a Dock launch also uses the application
 /// icon even if LaunchServices has an older cached entry.
 #[cfg(target_os = "macos")]
@@ -361,8 +363,7 @@ mod tests {
     #[test]
     fn titlebar_policy_never_adds_a_second_bar() {
         if cfg!(any(target_os = "macos", target_os = "windows")) {
-            let titlebar =
-                titlebar_options("ZMark", 12.0).expect("custom chrome on macOS/Windows");
+            let titlebar = titlebar_options("ZMark", 12.0).expect("custom chrome on macOS/Windows");
             assert!(titlebar.appears_transparent);
             if cfg!(target_os = "macos") {
                 assert_eq!(
@@ -384,13 +385,27 @@ mod tests {
         let client = Decorations::Client {
             tiling: gpui::Tiling::default(),
         };
-        assert!(!should_render_client_window_controls(true, false, server, false));
-        assert!(!should_render_client_window_controls(true, false, client, false));
-        assert!(should_render_client_window_controls(false, true, server, false));
-        assert!(!should_render_client_window_controls(false, true, server, true));
-        assert!(!should_render_client_window_controls(false, false, server, false));
-        assert!(should_render_client_window_controls(false, false, client, false));
-        assert!(!should_render_client_window_controls(false, false, client, true));
+        assert!(!should_render_client_window_controls(
+            true, false, server, false
+        ));
+        assert!(!should_render_client_window_controls(
+            true, false, client, false
+        ));
+        assert!(should_render_client_window_controls(
+            false, true, server, false
+        ));
+        assert!(!should_render_client_window_controls(
+            false, true, server, true
+        ));
+        assert!(!should_render_client_window_controls(
+            false, false, server, false
+        ));
+        assert!(should_render_client_window_controls(
+            false, false, client, false
+        ));
+        assert!(!should_render_client_window_controls(
+            false, false, client, true
+        ));
     }
 }
 
@@ -412,7 +427,11 @@ pub fn move_file_to_trash(path: &std::path::Path) -> std::io::Result<()> {
             Ok(())
         } else if error != nil {
             let description: id = msg_send![error, localizedDescription];
-            Err(std::io::Error::other(std::ffi::CStr::from_ptr(description.UTF8String()).to_string_lossy().into_owned()))
+            Err(std::io::Error::other(
+                std::ffi::CStr::from_ptr(description.UTF8String())
+                    .to_string_lossy()
+                    .into_owned(),
+            ))
         } else {
             Err(std::io::Error::other("Unable to move file to Trash"))
         };
@@ -428,11 +447,16 @@ pub fn move_file_to_trash(path: &std::path::Path) -> std::io::Result<()> {
         .args(["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Add-Type -AssemblyName Microsoft.VisualBasic; if (Test-Path -LiteralPath $env:ZMARK_TRASH_PATH -PathType Container) { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:ZMARK_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin') } else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($env:ZMARK_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin') }"])
         .env("ZMARK_TRASH_PATH", path).output()?;
     #[cfg(not(target_os = "windows"))]
-    let output = std::process::Command::new("gio").args(["trash", "--"]).arg(path).output()?;
+    let output = std::process::Command::new("gio")
+        .args(["trash", "--"])
+        .arg(path)
+        .output()?;
     if output.status.success() {
         Ok(())
     } else {
-        Err(std::io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_string()))
+        Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ))
     }
 }
 
@@ -481,7 +505,10 @@ mod reveal_tests {
     #[test]
     fn strips_verbatim_prefixes() {
         assert_eq!(windows_display_path(r"\\?\C:\a b\x.md"), r"C:\a b\x.md");
-        assert_eq!(windows_display_path(r"\\?\UNC\srv\share\x.md"), r"\\srv\share\x.md");
+        assert_eq!(
+            windows_display_path(r"\\?\UNC\srv\share\x.md"),
+            r"\\srv\share\x.md"
+        );
         assert_eq!(windows_display_path(r"C:\x.md"), r"C:\x.md");
     }
 }
@@ -495,20 +522,40 @@ pub fn text_selection_colors(dark: bool, active: bool) -> Option<(gpui::Hsla, gp
     unsafe {
         let pool: id = msg_send![class!(NSAutoreleasePool), new];
         let previous: id = msg_send![class!(NSAppearance), currentAppearance];
-        let name = NSString::alloc(nil).init_str(if dark { "NSAppearanceNameDarkAqua" } else { "NSAppearanceNameAqua" });
+        let name = NSString::alloc(nil).init_str(if dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        });
         let appearance: id = msg_send![class!(NSAppearance), appearanceNamed: name];
         let _: () = msg_send![class!(NSAppearance), setCurrentAppearance: appearance];
-        let background: id = if active { msg_send![class!(NSColor), selectedTextBackgroundColor] }
-            else { msg_send![class!(NSColor), unemphasizedSelectedTextBackgroundColor] };
-        let foreground: id = if active { msg_send![class!(NSColor), selectedTextColor] }
-            else { msg_send![class!(NSColor), unemphasizedSelectedTextColor] };
+        let background: id = if active {
+            msg_send![class!(NSColor), selectedTextBackgroundColor]
+        } else {
+            msg_send![class!(NSColor), unemphasizedSelectedTextBackgroundColor]
+        };
+        let foreground: id = if active {
+            msg_send![class!(NSColor), selectedTextColor]
+        } else {
+            msg_send![class!(NSColor), unemphasizedSelectedTextColor]
+        };
         let space: id = msg_send![class!(NSColorSpace), sRGBColorSpace];
         let convert = |color: id| -> Option<gpui::Hsla> {
             let color: id = msg_send![color, colorUsingColorSpace: space];
-            if color == nil { return None; }
+            if color == nil {
+                return None;
+            }
             let (mut r, mut g, mut b, mut a) = (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
             let _: () = msg_send![color, getRed: &mut r green: &mut g blue: &mut b alpha: &mut a];
-            Some(gpui::Rgba { r: r as f32, g: g as f32, b: b as f32, a: a as f32 }.into())
+            Some(
+                gpui::Rgba {
+                    r: r as f32,
+                    g: g as f32,
+                    b: b as f32,
+                    a: a as f32,
+                }
+                .into(),
+            )
         };
         let result = convert(background).zip(convert(foreground));
         let _: () = msg_send![class!(NSAppearance), setCurrentAppearance: previous];
@@ -519,7 +566,9 @@ pub fn text_selection_colors(dark: bool, active: bool) -> Option<(gpui::Hsla, gp
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn text_selection_colors(_dark: bool, _active: bool) -> Option<(gpui::Hsla, gpui::Hsla)> { None }
+pub fn text_selection_colors(_dark: bool, _active: bool) -> Option<(gpui::Hsla, gpui::Hsla)> {
+    None
+}
 
 /// Folder holding ZMark's licenses and THIRD-PARTY-NOTICES.html in an installed
 /// build: `Contents/Resources/licenses` on macOS, `licenses` beside the exe on
@@ -533,7 +582,9 @@ pub fn licenses_dir() -> Option<std::path::PathBuf> {
     } else {
         std::path::PathBuf::from("/usr/share/doc/zmark")
     };
-    dir.join("THIRD-PARTY-NOTICES.html").is_file().then_some(dir)
+    dir.join("THIRD-PARTY-NOTICES.html")
+        .is_file()
+        .then_some(dir)
 }
 
 /// Whether macOS "natural scrolling" is on, i.e. scroll deltas are already
@@ -568,7 +619,11 @@ pub fn paths_from_open_urls(urls: &[String]) -> Vec<std::path::PathBuf> {
     urls.iter()
         .filter_map(|url| url.strip_prefix("file://"))
         .map(|rest| rest.strip_prefix("localhost").unwrap_or(rest))
-        .filter_map(|path| percent_encoding::percent_decode_str(path).decode_utf8().ok())
+        .filter_map(|path| {
+            percent_encoding::percent_decode_str(path)
+                .decode_utf8()
+                .ok()
+        })
         .map(|path| std::path::PathBuf::from(path.into_owned()))
         .collect()
 }
@@ -587,7 +642,10 @@ mod open_url_tests {
         ];
         assert_eq!(
             paths_from_open_urls(&urls),
-            vec![PathBuf::from("/Users/a/笔记 one.md"), PathBuf::from("/tmp/b.md")]
+            vec![
+                PathBuf::from("/Users/a/笔记 one.md"),
+                PathBuf::from("/tmp/b.md")
+            ]
         );
     }
 }

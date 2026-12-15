@@ -1,10 +1,10 @@
-use zmark_app::state::AppState;
-use zmark_app::views::lightbox::TEST_DROP_IMAGE_COUNT;
-use zmark_app::views::workspace::WorkspaceView;
 use gpui::{Asset, ImageAssetLoader, ImgResourceLoader, Resource, TestAppContext};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use zmark_app::state::AppState;
+use zmark_app::views::lightbox::TEST_DROP_IMAGE_COUNT;
+use zmark_app::views::workspace::WorkspaceView;
 
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -57,9 +57,17 @@ async fn test_lightbox_matches_preview_bgra_pixels_opaque_and_alpha(cx: &mut Tes
     std::fs::write(&reference_svg_path, test_svg_content()).unwrap();
 
     let reference_resource = Resource::Path(Arc::from(reference_svg_path.as_path()));
-    let reference_future = cx.update(|_window, app| -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>> + Send>> {
-        Box::pin(ImageAssetLoader::load(reference_resource, app))
-    });
+    let reference_future = cx.update(
+        |_window,
+         app|
+         -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<Arc<gpui::RenderImage>, gpui::ImageCacheError>,
+                    > + Send,
+            >,
+        > { Box::pin(ImageAssetLoader::load(reference_resource, app)) },
+    );
     let reference_render_image = reference_future
         .await
         .expect("reference SVG decode must succeed");
@@ -108,7 +116,9 @@ async fn test_lightbox_matches_preview_bgra_pixels_opaque_and_alpha(cx: &mut Tes
         .update(|window, app| {
             let _ = window.draw(app);
             assert!(
-                window.get_asset::<ImgResourceLoader>(&target_res, app).is_none(),
+                window
+                    .get_asset::<ImgResourceLoader>(&target_res, app)
+                    .is_none(),
                 "SVG lightbox must not trigger ImgResourceLoader duplicate rasterization"
             );
             retrieve_lightbox_render_image(view.read(app))
@@ -180,7 +190,8 @@ async fn test_lightbox_dark_and_light_theme_variants(cx: &mut TestAppContext) {
     // 1. Light Mode: open_lightbox uses light SVG variant and decodes with purple BGRA
     cx.update(|window, app| {
         view.update(app, |ws, cx| {
-            ws.state.set_theme_mode(zmark_core::config::ThemeMode::Light);
+            ws.state
+                .set_theme_mode(zmark_core::config::ThemeMode::Light);
             assert!(!ws.theme(cx).is_dark, "theme must be light");
             ws.open_lightbox(light_svg_path.clone(), code_hash, window, cx);
             cx.notify();
@@ -472,7 +483,9 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
 
     // Shared preview RenderImage (held outside lightbox, simulating Preview's RasterAsset).
     let shared_pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
-    let shared_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(shared_pixels)]));
+    let shared_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+        shared_pixels,
+    )]));
 
     cx.update(|window, app| {
         view.update(app, |ws, cx| {
@@ -504,7 +517,9 @@ async fn test_fallback_shared_asset_not_dropped_on_lightbox_close(cx: &mut TestA
     // Contrast: when lightbox_fallback is the last owner (strong_count == 1), close drops both.
     cx.update(|window, app| {
         let unique_pixels = image::RgbaImage::from_pixel(4, 4, image::Rgba([40, 50, 60, 255]));
-        let unique_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(unique_pixels)]));
+        let unique_render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+            unique_pixels,
+        )]));
         view.update(app, |ws, cx| {
             ws.open_lightbox(shared_svg.clone(), 8888, window, cx);
             ws.lightbox_fallback = Some(unique_render);
@@ -559,21 +574,31 @@ async fn test_zoomed_crop_does_not_load_full_svg_into_img_resource_loader(cx: &m
         });
         let _ = window.draw(app);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
 
     cx.update(|window, app| {
         let _ = window.draw(app);
         let ws = view.read(app);
-        assert!(ws.lightbox_sharp_crop.is_some(), "4x zoom on 1000x800 enters sharp_crop");
-        let (img, px_size) = ws.lightbox_sharp.as_ref().expect("cropped sharp image ready");
         assert!(
-            px_size.0.max(px_size.1) <= 2560 && (px_size.0 as u64) * (px_size.1 as u64) <= 3_000_000,
+            ws.lightbox_sharp_crop.is_some(),
+            "4x zoom on 1000x800 enters sharp_crop"
+        );
+        let (img, px_size) = ws
+            .lightbox_sharp
+            .as_ref()
+            .expect("cropped sharp image ready");
+        assert!(
+            px_size.0.max(px_size.1) <= 2560
+                && (px_size.0 as u64) * (px_size.1 as u64) <= 3_000_000,
             "cropped sharp image obeys 3MP / 2560px budget: {px_size:?}"
         );
         assert!(window.has_image_atlas_entry(img));
         assert!(
-            window.get_asset::<ImgResourceLoader>(&svg_res, app).is_none(),
+            window
+                .get_asset::<ImgResourceLoader>(&svg_res, app)
+                .is_none(),
             "crop fallback must NEVER decode the full SVG into ImgResourceLoader"
         );
         view.update(app, |ws, cx| ws.close_lightbox(window, cx));
@@ -614,13 +639,17 @@ async fn test_clip_path_svg_cropped_render_preserves_clip_mask_pixels(cx: &mut T
         });
         let _ = window.draw(app);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
 
     cx.update(|window, app| {
         let _ = window.draw(app);
         let ws = view.read(app);
-        let (img, _) = ws.lightbox_sharp.as_ref().expect("cropped clipped sharp image ready");
+        let (img, _) = ws
+            .lightbox_sharp
+            .as_ref()
+            .expect("cropped clipped sharp image ready");
         let w = img.size(0).width.0 as usize;
         let h = img.size(0).height.0 as usize;
         let bytes = img.as_bytes(0).expect("BGRA bytes available");
@@ -640,7 +669,9 @@ async fn test_clip_path_svg_cropped_render_preserves_clip_mask_pixels(cx: &mut T
 fn svg_crop_matches_full_image_with_letterboxing_and_percentage_geometry() {
     let renderer = gpui::SvgRenderer::new(Arc::new(()));
     for alignment in ["xMidYMid meet", "xMaxYMin slice", "none"] {
-        let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 100" preserveAspectRatio="{alignment}"><rect width="50%" height="100%" fill="red"/></svg>"##);
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 100" preserveAspectRatio="{alignment}"><rect width="50%" height="100%" fill="red"/></svg>"##
+        );
         let crop = zmark_core::mermaid::crop_svg_to_region(&svg, (100., 50.), (10., 5., 40., 20.));
         let full = renderer.render_single_frame(svg.as_bytes(), 0.5).unwrap();
         let part = renderer.render_single_frame(crop.as_bytes(), 0.5).unwrap();
@@ -648,7 +679,11 @@ fn svg_crop_matches_full_image_with_letterboxing_and_percentage_geometry() {
         let part = part.as_bytes(0).unwrap();
         for y in 0..20 {
             let offset = ((y + 5) * 100 + 10) * 4;
-            assert_eq!(&full[offset..offset + 160], &part[y * 160..(y + 1) * 160], "{alignment}, row {y}");
+            assert_eq!(
+                &full[offset..offset + 160],
+                &part[y * 160..(y + 1) * 160],
+                "{alignment}, row {y}"
+            );
         }
     }
 }
@@ -659,5 +694,8 @@ fn filter_can_move_an_offscreen_shape_into_the_viewport() {
     let renderer = gpui::SvgRenderer::new(Arc::new(()));
     let image = renderer.render_single_frame(svg, 0.5).unwrap();
     let center = (10 * 100 + 20) * 4;
-    assert_eq!(&image.as_bytes(0).unwrap()[center..center + 4], &[0, 0, 255, 255]);
+    assert_eq!(
+        &image.as_bytes(0).unwrap()[center..center + 4],
+        &[0, 0, 255, 255]
+    );
 }

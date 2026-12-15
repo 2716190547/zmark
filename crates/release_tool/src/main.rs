@@ -76,8 +76,8 @@ fn run() -> Result<(), String> {
         "sign" => {
             let key = load_key(&required(&args, "--key")?)?;
             let payload_path = required(&args, "--payload-file")?;
-            let payload = fs::read(&payload_path)
-                .map_err(|error| format!("read payload: {error}"))?;
+            let payload =
+                fs::read(&payload_path).map_err(|error| format!("read payload: {error}"))?;
             println!("{}", hex::encode(key.sign(&payload).as_ref()));
         }
         "verify" => {
@@ -86,8 +86,8 @@ fn run() -> Result<(), String> {
             let signature = hex::decode(required(&args, "--sig")?)
                 .map_err(|_| "invalid signature hex".to_string())?;
             let payload_path = required(&args, "--payload-file")?;
-            let payload = fs::read(&payload_path)
-                .map_err(|error| format!("read payload: {error}"))?;
+            let payload =
+                fs::read(&payload_path).map_err(|error| format!("read payload: {error}"))?;
             UnparsedPublicKey::new(&ED25519, public_key)
                 .verify(&payload, &signature)
                 .map_err(|_| "signature verification failed".to_string())?;

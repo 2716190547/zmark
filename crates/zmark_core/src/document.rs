@@ -1,7 +1,7 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use serde::{Deserialize, Serialize};
 
 use crate::ast::{parse_markdown, ParsedDocument};
 
@@ -18,8 +18,11 @@ fn parse_document(buffer: &str, path: Option<&std::path::Path>) -> ParsedDocumen
     };
     let set = crate::syntax::init_syntax_set();
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let syntax = set.find_syntax_by_extension(name)
-        .or_else(|| path.extension().and_then(|s| s.to_str()).and_then(|ext| set.find_syntax_by_extension(&ext.to_ascii_lowercase())));
+    let syntax = set.find_syntax_by_extension(name).or_else(|| {
+        path.extension()
+            .and_then(|s| s.to_str())
+            .and_then(|ext| set.find_syntax_by_extension(&ext.to_ascii_lowercase()))
+    });
     let language = syntax.map(|syntax| syntax.name.as_str());
     let mut offset = 0;
     let mut blocks = Vec::new();
@@ -27,35 +30,56 @@ fn parse_document(buffer: &str, path: Option<&std::path::Path>) -> ParsedDocumen
     let mut first_line = 0;
     let mut mappings = Vec::new();
     for (source_line_idx, line) in buffer.split_inclusive('\n').enumerate() {
-        if !mappings.is_empty() && (offset - start + line.len() > 32 * 1024 || mappings.len() >= 32) {
+        if !mappings.is_empty() && (offset - start + line.len() > 32 * 1024 || mappings.len() >= 32)
+        {
             blocks.push(crate::ast::ParsedCodeBlock {
                 key: crate::syntax::CodeKey::new(language, Arc::from(&buffer[start..offset])),
-                raw_info: language.map(str::to_owned), fence_open_line: first_line,
-                fence_close_line: None, lines: std::mem::take(&mut mappings),
-                child_path: "source-file".into(), is_valid: true,
+                raw_info: language.map(str::to_owned),
+                fence_open_line: first_line,
+                fence_close_line: None,
+                lines: std::mem::take(&mut mappings),
+                child_path: "source-file".into(),
+                is_valid: true,
             });
             start = offset;
             first_line = source_line_idx;
         }
-        let eol_len = if line.ends_with("\r\n") { 2 } else { usize::from(line.ends_with('\n')) };
+        let eol_len = if line.ends_with("\r\n") {
+            2
+        } else {
+            usize::from(line.ends_with('\n'))
+        };
         let local = offset - start;
         offset += line.len();
         mappings.push(crate::ast::CodeLineMapping {
-            payload_range: local..offset - start, source_line_idx, prefix_len: 0,
-            content_len: line.len() - eol_len, eol_len, is_synthetic_lf: false,
+            payload_range: local..offset - start,
+            source_line_idx,
+            prefix_len: 0,
+            content_len: line.len() - eol_len,
+            eol_len,
+            is_synthetic_lf: false,
         });
     }
     blocks.push(crate::ast::ParsedCodeBlock {
         key: crate::syntax::CodeKey::new(language, Arc::from(&buffer[start..])),
-        raw_info: language.map(str::to_owned), fence_open_line: first_line, fence_close_line: None,
-        lines: mappings, child_path: "source-file".into(), is_valid: true,
+        raw_info: language.map(str::to_owned),
+        fence_open_line: first_line,
+        fence_close_line: None,
+        lines: mappings,
+        child_path: "source-file".into(),
+        is_valid: true,
     });
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     buffer.hash(&mut hash);
     let context = hash.finish();
-    for block in &mut blocks { block.key.source_context = Some((context, block.fence_open_line)); }
-    ParsedDocument { code_blocks: Arc::new(blocks), ..ParsedDocument::default() }
+    for block in &mut blocks {
+        block.key.source_context = Some((context, block.fence_open_line));
+    }
+    ParsedDocument {
+        code_blocks: Arc::new(blocks),
+        ..ParsedDocument::default()
+    }
 }
 
 /// Document dirty and synchronization status.
@@ -123,15 +147,24 @@ impl Document {
         const MAX_TEXT_BYTES: u64 = 32 * 1024 * 1024;
         let file = fs::File::open(&path)?;
         if !file.metadata()?.is_file() {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Text path must be a regular file"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Text path must be a regular file",
+            ));
         }
         let mut buffer = String::new();
         file.take(MAX_TEXT_BYTES + 1).read_to_string(&mut buffer)?;
         if buffer.len() as u64 > MAX_TEXT_BYTES {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Text file exceeds 32MiB"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Text file exceeds 32MiB",
+            ));
         }
         if buffer.contains('\0') {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Binary files cannot be edited as text"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Binary files cannot be edited as text",
+            ));
         }
         let parsed = Arc::new(parse_document(&buffer, Some(&path)));
         Ok(Self {
@@ -239,13 +272,23 @@ impl Document {
 
     /// Checks the current disk version while keeping unsaved local edits intact.
     pub fn check_disk_change(&mut self) -> std::io::Result<bool> {
-        let Some(path) = &self.path else { return Ok(false); };
+        let Some(path) = &self.path else {
+            return Ok(false);
+        };
         let disk = fs::read_to_string(path)?;
         if disk.contains('\0') {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Disk file is no longer text"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Disk file is no longer text",
+            ));
         }
-        let expected = self.observed_disk_content.as_ref().unwrap_or(&self.last_saved_content);
-        if &disk == expected { return Ok(false); }
+        let expected = self
+            .observed_disk_content
+            .as_ref()
+            .unwrap_or(&self.last_saved_content);
+        if &disk == expected {
+            return Ok(false);
+        }
         let reload = self.status == DocumentStatus::Clean && disk != self.buffer;
         self.handle_disk_change(disk);
         Ok(reload)
@@ -253,12 +296,20 @@ impl Document {
 
     /// Save must not replace or recreate an external version it did not validate.
     pub fn save(&mut self) -> Result<(), std::io::Error> {
-        let path = self.path.clone().ok_or_else(|| std::io::Error::new(
-            std::io::ErrorKind::NotFound, "Cannot save untitled document without destination path",
-        ))?;
-        if self.check_disk_change()? { return Ok(()); }
+        let path = self.path.clone().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot save untitled document without destination path",
+            )
+        })?;
+        if self.check_disk_change()? {
+            return Ok(());
+        }
         if self.status == DocumentStatus::ConflictOnDisk {
-            return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "File changed on disk; resolve the conflict before saving"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "File changed on disk; resolve the conflict before saving",
+            ));
         }
         // Save must never silently recreate a deleted file.
         crate::file_ops::atomic_write(&path.canonicalize()?, self.buffer.as_bytes(), true)?;
@@ -270,7 +321,14 @@ impl Document {
 
     /// Updates draft identity only after the destination was written completely.
     pub fn save_to(&mut self, path: PathBuf) -> Result<(), std::io::Error> {
-        if self.path.as_ref().is_some_and(|old| old == &path || old.canonicalize().ok().zip(path.canonicalize().ok()).is_some_and(|(a, b)| a == b)) {
+        if self.path.as_ref().is_some_and(|old| {
+            old == &path
+                || old
+                    .canonicalize()
+                    .ok()
+                    .zip(path.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b)
+        }) {
             return self.save();
         }
         crate::file_ops::atomic_write(&path, self.buffer.as_bytes(), false)?;

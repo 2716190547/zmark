@@ -212,13 +212,18 @@ impl LightboxState {
         let old_zoom = self.zoom;
         let pan_before = (self.pan_x, self.pan_y);
         self.set_zoom(new_zoom);
-        let Some((x, y)) = cursor.filter(|(x, y)| x.is_finite() && y.is_finite()) else { return; };
+        let Some((x, y)) = cursor.filter(|(x, y)| x.is_finite() && y.is_finite()) else {
+            return;
+        };
         if self.viewport.0 <= 0.0 || old_zoom <= 0.0 || self.is_dragging {
             return;
         }
         let ratio = self.zoom / old_zoom;
         // The card rests centered in the area above the HUD; pan moves that center.
-        let rest = (self.viewport.0 / 2.0, (self.viewport.1 - LIGHTBOX_HUD_SPACE) / 2.0);
+        let rest = (
+            self.viewport.0 / 2.0,
+            (self.viewport.1 - LIGHTBOX_HUD_SPACE) / 2.0,
+        );
         let from_center = (x - rest.0 - pan_before.0, y - rest.1 - pan_before.1);
         self.pan_x = x - rest.0 - from_center.0 * ratio;
         self.pan_y = y - rest.1 - from_center.1 * ratio;
@@ -359,7 +364,10 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let (full_w, full_h) = (disp_w * scale_factor, disp_h * scale_factor);
     if !(full_w.is_finite() && full_h.is_finite())
         || (full_w.max(full_h) <= SHARP_MAX_SIDE && full_w * full_h <= SHARP_MAX_PIXELS)
-        || (visible_x.0 <= 0.0 && visible_y.0 <= 0.0 && visible_x.1 >= disp_w && visible_y.1 >= disp_h)
+        || (visible_x.0 <= 0.0
+            && visible_y.0 <= 0.0
+            && visible_x.1 >= disp_w
+            && visible_y.1 >= disp_h)
     {
         return None;
     }
@@ -387,11 +395,16 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     }
 
     let (w, h) = ((x1 - x0) * scale_factor, (y1 - y0) * scale_factor);
-    let shrink = (SHARP_MAX_SIDE / w.max(h)).min((SHARP_MAX_PIXELS / (w * h)).sqrt()).min(1.0);
+    let shrink = (SHARP_MAX_SIDE / w.max(h))
+        .min((SHARP_MAX_PIXELS / (w * h)).sqrt())
+        .min(1.0);
     Some(SharpCrop {
         region: (x0 / zoom, y0 / zoom, (x1 - x0) / zoom, (y1 - y0) / zoom),
         // Floor so rounding never lifts the slice past the pixel budget.
-        px: (((w * shrink).floor() as u32).max(1), ((h * shrink).floor() as u32).max(1)),
+        px: (
+            ((w * shrink).floor() as u32).max(1),
+            ((h * shrink).floor() as u32).max(1),
+        ),
     })
 }
 
@@ -541,8 +554,15 @@ impl LightboxEffects {
             return false;
         }
         let duration = if self.exit_from.is_some() { 0.15 } else { 0.20 };
-        let elapsed = cx.background_executor().now().saturating_duration_since(self.started);
-        let t = if reduce_motion { 1. } else { (elapsed.as_secs_f32() / duration).min(1.) };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.started);
+        let t = if reduce_motion {
+            1.
+        } else {
+            (elapsed.as_secs_f32() / duration).min(1.)
+        };
         self.opacity = match self.exit_from {
             Some(from) => from * (1. - t * t),
             None => 1. - (1. - t).powi(3),
@@ -631,7 +651,8 @@ impl Render for LightboxOverlayView {
                     ws.close_lightbox(window, ws_cx);
                 }
             }
-            if ws.lightbox.is_open || (ws.lightbox_effects.is_none() && ws.lightbox_sharp.is_some()) {
+            if ws.lightbox.is_open || (ws.lightbox_effects.is_none() && ws.lightbox_sharp.is_some())
+            {
                 ws.lightbox.update_viewport(window.viewport_size());
                 ws.schedule_lightbox_sharp(window, ws_cx);
             }
@@ -705,7 +726,11 @@ pub(crate) fn render_lightbox(
     let left = (vw - image_width * zoom) / 2. - LIGHTBOX_PADDING + pan_x;
     let top = (vh - LIGHTBOX_HUD_SPACE - image_height * zoom) / 2. - LIGHTBOX_PADDING + pan_y;
     let is_dragging = state.is_dragging;
-    let card_bg = if state.diagram_palette.is_some() { theme.diagram_surface() } else { theme.surface };
+    let card_bg = if state.diagram_palette.is_some() {
+        theme.diagram_surface()
+    } else {
+        theme.surface
+    };
     let tooltip_colors = theme.tooltip_colors();
     let button = |id: &'static str, label: String| {
         gpui_base::Button::new(id)
@@ -718,11 +743,18 @@ pub(crate) fn render_lightbox(
             .hover(|s| s.bg(white().opacity(0.12)))
             .active(|s| s.bg(white().opacity(0.20)))
             .tooltip(move |_, cx| {
-                cx.new(|_| crate::views::TooltipView::new(label.clone(), tooltip_colors)).into()
+                cx.new(|_| crate::views::TooltipView::new(label.clone(), tooltip_colors))
+                    .into()
             })
     };
     let icon = |path: &'static str| svg().path(path).size(px(16.)).text_color(rgb(0xf4f4f5));
-    let divider = || div().w(px(1.)).h(px(14.)).mx(px(3.)).bg(white().opacity(0.16));
+    let divider = || {
+        div()
+            .w(px(1.))
+            .h(px(14.))
+            .mx(px(3.))
+            .bg(white().opacity(0.16))
+    };
 
     let backdrop = div()
         .id("diagram_lightbox_backdrop")
@@ -754,8 +786,10 @@ pub(crate) fn render_lightbox(
                 ws.update(cx, |ws, _| {
                     if ws.lightbox.is_dragging {
                         if event.pressed_button == Some(MouseButton::Left) {
-                            ws.lightbox
-                                .update_drag(f32::from(event.position.x), f32::from(event.position.y));
+                            ws.lightbox.update_drag(
+                                f32::from(event.position.x),
+                                f32::from(event.position.y),
+                            );
                         } else {
                             ws.lightbox.end_drag();
                         }
@@ -785,13 +819,18 @@ pub(crate) fn render_lightbox(
             }),
         )
         .on_scroll(cx.listener(|this, event: &ScrollEvent, _window, cx| {
-            let Some(ws) = this.workspace.upgrade() else { return; };
+            let Some(ws) = this.workspace.upgrade() else {
+                return;
+            };
             let cursor = Some((f32::from(event.position.x), f32::from(event.position.y)));
             // A macOS trackpad (precise pixel deltas) pans with two fingers and zooms
             // by pinching or with Cmd held; a mouse wheel keeps zooming.
             ws.update(cx, |ws, _| {
                 if let ScrollDelta::Pixels(p) = event.delta {
-                    if cfg!(target_os = "macos") && !event.modifiers.platform && !event.modifiers.control {
+                    if cfg!(target_os = "macos")
+                        && !event.modifiers.platform
+                        && !event.modifiers.control
+                    {
                         ws.lightbox.pan_by(f32::from(p.x), f32::from(p.y));
                         return;
                     }
@@ -802,7 +841,11 @@ pub(crate) fn render_lightbox(
                 };
                 // Zoom in when the wheel or fingers move up. With macOS natural scrolling
                 // the system has already inverted the delta, so undo that first.
-                let delta = if crate::platform::scroll_direction_inverted() { -delta } else { delta };
+                let delta = if crate::platform::scroll_direction_inverted() {
+                    -delta
+                } else {
+                    delta
+                };
                 ws.lightbox.apply_scroll_zoom_at(delta, cursor);
             });
             cx.stop_propagation();
@@ -854,74 +897,81 @@ pub(crate) fn render_lightbox(
                         }
                     }),
                 )
-                .children(match (sharp, sharp_region, fallback_image, state.svg_path.as_ref()) {
-                    // Cropped: the sharp image covers only the visible slice; reuse an
-                    // already-decoded RenderImage underneath instead of loading the full
-                    // SVG through GPUI's ImgResourceLoader.
-                    (Some(image), Some((rx, ry, rw, rh)), fallback, _) => {
-                        let crop_covers_all = rx <= 0.0
-                            && ry <= 0.0
-                            && rx + rw >= image_width
-                            && ry + rh >= image_height;
-                        Some(
-                            div()
-                                .relative()
+                .children(
+                    match (sharp, sharp_region, fallback_image, state.svg_path.as_ref()) {
+                        // Cropped: the sharp image covers only the visible slice; reuse an
+                        // already-decoded RenderImage underneath instead of loading the full
+                        // SVG through GPUI's ImgResourceLoader.
+                        (Some(image), Some((rx, ry, rw, rh)), fallback, _) => {
+                            let crop_covers_all = rx <= 0.0
+                                && ry <= 0.0
+                                && rx + rw >= image_width
+                                && ry + rh >= image_height;
+                            Some(
+                                div()
+                                    .relative()
+                                    .w(px(image_width * zoom))
+                                    .h(px(image_height * zoom))
+                                    .children(
+                                        (!crop_covers_all && opacity >= 1.0)
+                                            .then_some(fallback)
+                                            .flatten()
+                                            .map(|fb| {
+                                                img(fb)
+                                                    .absolute()
+                                                    .top_0()
+                                                    .left_0()
+                                                    .w(px(image_width * zoom))
+                                                    .h(px(image_height * zoom))
+                                                    .object_fit(ObjectFit::Contain)
+                                            }),
+                                    )
+                                    .child(
+                                        img(image)
+                                            .absolute()
+                                            .left(px(rx * zoom))
+                                            .top(px(ry * zoom))
+                                            .w(px(rw * zoom))
+                                            .h(px(rh * zoom))
+                                            // Transparent edges must composite onto paper, not a magnified preview.
+                                            .bg(card_bg)
+                                            .object_fit(ObjectFit::Fill),
+                                    )
+                                    .into_any_element(),
+                            )
+                        }
+                        (Some(image), None, _, _) => Some(
+                            img(image)
                                 .w(px(image_width * zoom))
                                 .h(px(image_height * zoom))
-                                .children((!crop_covers_all && opacity >= 1.0).then_some(fallback).flatten().map(|fb| {
-                                    img(fb)
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .w(px(image_width * zoom))
-                                        .h(px(image_height * zoom))
-                                        .object_fit(ObjectFit::Contain)
-                                }))
-                                .child(
-                                    img(image)
-                                        .absolute()
-                                        .left(px(rx * zoom))
-                                        .top(px(ry * zoom))
-                                        .w(px(rw * zoom))
-                                        .h(px(rh * zoom))
-                                        // Transparent edges must composite onto paper, not a magnified preview.
-                                        .bg(card_bg)
-                                        .object_fit(ObjectFit::Fill),
-                                )
+                                .object_fit(ObjectFit::Contain)
                                 .into_any_element(),
-                        )
-                    }
-                    (Some(image), None, _, _) => Some(
-                        img(image)
-                            .w(px(image_width * zoom))
-                            .h(px(image_height * zoom))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                    ),
-                    (None, _, Some(fb), _) => Some(
-                        img(fb)
-                            .w(px(image_width * zoom))
-                            .h(px(image_height * zoom))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                    ),
-                    // Non-SVG raster fallback when no decoded LocalImage is attached.
-                    // SVGs wait for `lightbox_sharp` rather than triggering 2x ImgResourceLoader.
-                    (None, _, None, Some(path)) if !is_svg_path(path) => Some(
-                        img(path.clone())
-                            .w(px(image_width * zoom))
-                            .h(px(image_height * zoom))
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                    ),
-                    (None, _, None, Some(_)) => Some(
-                        div()
-                            .w(px(image_width * zoom))
-                            .h(px(image_height * zoom))
-                            .into_any_element(),
-                    ),
-                    _ => None,
-                }),
+                        ),
+                        (None, _, Some(fb), _) => Some(
+                            img(fb)
+                                .w(px(image_width * zoom))
+                                .h(px(image_height * zoom))
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                        ),
+                        // Non-SVG raster fallback when no decoded LocalImage is attached.
+                        // SVGs wait for `lightbox_sharp` rather than triggering 2x ImgResourceLoader.
+                        (None, _, None, Some(path)) if !is_svg_path(path) => Some(
+                            img(path.clone())
+                                .w(px(image_width * zoom))
+                                .h(px(image_height * zoom))
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element(),
+                        ),
+                        (None, _, None, Some(_)) => Some(
+                            div()
+                                .w(px(image_width * zoom))
+                                .h(px(image_height * zoom))
+                                .into_any_element(),
+                        ),
+                        _ => None,
+                    },
+                ),
         )
         // Floating bottom HUD pill: [ - ] [ Current % ] [ + ] | [ 适应窗口 ] | [ 关闭 (Esc) ]
         .child(
@@ -1009,7 +1059,9 @@ pub(crate) fn render_lightbox(
                         ),
                 ),
         )
-        .when(is_exiting, |el| el.child(div().absolute().inset_0().occlude()))
+        .when(is_exiting, |el| {
+            el.child(div().absolute().inset_0().occlude())
+        })
 }
 
 #[cfg(test)]
@@ -1024,12 +1076,20 @@ mod pan_tests {
         state.set_zoom(1.0);
         // Rest center is (600, 400). A cursor 100px right of center, 50px below.
         let cursor = (700.0, 450.0);
-        let image_point = |s: &LightboxState| ((cursor.0 - 600.0 - s.pan_x) / s.zoom, (cursor.1 - 400.0 - s.pan_y) / s.zoom);
+        let image_point = |s: &LightboxState| {
+            (
+                (cursor.0 - 600.0 - s.pan_x) / s.zoom,
+                (cursor.1 - 400.0 - s.pan_y) / s.zoom,
+            )
+        };
         let before = image_point(&state);
         state.apply_pinch_zoom_at(1.0, Some(cursor));
         let after = image_point(&state);
         assert!((state.zoom - 2.0).abs() < 1e-4);
-        assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3, "{before:?} -> {after:?}");
+        assert!(
+            (before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3,
+            "{before:?} -> {after:?}"
+        );
         assert!((state.pan_x + 100.0).abs() < 1e-3 && (state.pan_y + 50.0).abs() < 1e-3);
     }
 

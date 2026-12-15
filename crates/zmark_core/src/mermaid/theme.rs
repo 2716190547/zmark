@@ -11,7 +11,11 @@ pub(super) fn diagram_theme(is_dark: bool) -> rusty_mermaid::Theme {
 }
 
 pub(super) fn mermaid_theme(dark: bool) -> rusty_mermaid::Theme {
-    let mut theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
+    let mut theme = if dark {
+        rusty_mermaid::Theme::dark()
+    } else {
+        rusty_mermaid::Theme::light()
+    };
     // Edges are painted first. Solid default nodes hide routes crossing behind labels.
     theme.node_fill.a = 255;
     theme.edge_label_bg.a = 255;
@@ -263,7 +267,8 @@ pub(super) fn parse_init_directive(code: &str) -> Option<MermaidInit> {
             let after_ws = after_kw.trim_start();
             if let Some(after_colon) = after_ws.strip_prefix(':') {
                 if let Some(obj_str) = find_balanced_braces(after_colon.trim_start()) {
-                    if let Some(serde_json::Value::Object(map)) = parse_lenient_json_object(obj_str) {
+                    if let Some(serde_json::Value::Object(map)) = parse_lenient_json_object(obj_str)
+                    {
                         let theme = map
                             .get("theme")
                             .and_then(|v| v.as_str())
@@ -271,11 +276,7 @@ pub(super) fn parse_init_directive(code: &str) -> Option<MermaidInit> {
                         let theme_variables = map
                             .get("themeVariables")
                             .and_then(|v| v.as_object())
-                            .map(|vars| {
-                                vars.iter()
-                                    .map(|(k, v)| (k.clone(), v.clone()))
-                                    .collect()
-                            })
+                            .map(|vars| vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
                             .unwrap_or_default();
                         return Some(MermaidInit {
                             theme,

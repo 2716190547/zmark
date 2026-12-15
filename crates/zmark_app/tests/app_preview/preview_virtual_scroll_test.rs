@@ -2,14 +2,14 @@
 //! all the way through an unmeasured long document, and editor scrolling to the
 //! bottom must not pull the preview back into the measured region.
 
+use gpui::{
+    point, px, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, ScrollSource,
+    TestAppContext, TouchPhase,
+};
+use gpui_component::scroll::ScrollbarHandle as _;
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{
-    point, px, Modifiers, MouseButton, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext,
-    TouchPhase,
-};
-use gpui_component::scroll::ScrollbarHandle as _;
 
 fn long_doc() -> String {
     (0..180)

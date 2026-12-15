@@ -13,7 +13,9 @@ fn source_session_keeps_context_across_scroll_and_does_not_reuse_other_documents
     for block in blocks.iter() {
         let result = session.parse_visible(blocks, &[block.key.clone()], &cancel);
         assert_eq!(result.len(), 1);
-        let ParseResult::Ready(spans) = &result[0].1 else { panic!("visible chunk should highlight"); };
+        let ParseResult::Ready(spans) = &result[0].1 else {
+            panic!("visible chunk should highlight");
+        };
         assert_eq!(spans[0].role, SyntaxRole::Comment);
     }
     // Backward scrolling can rebuild grammar, while identical local bytes in another document cannot share cached tokens.
@@ -22,15 +24,23 @@ fn source_session_keeps_context_across_scroll_and_does_not_reuse_other_documents
     std::fs::write(&path, source.replacen("/*", "//", 1)).unwrap();
     let other = zmark_core::document::Document::from_file(path).unwrap();
     assert_ne!(blocks[1].key, other.parsed.code_blocks[1].key);
-    let other_result = session.parse_visible(&other.parsed.code_blocks, &[other.parsed.code_blocks[1].key.clone()], &cancel);
+    let other_result = session.parse_visible(
+        &other.parsed.code_blocks,
+        &[other.parsed.code_blocks[1].key.clone()],
+        &cancel,
+    );
     assert!(other_result[0].1.is_ready());
-    assert_eq!(CodeKey::new(Some("Rust"), "x".into()), CodeKey::new(Some("Rust"), "x".into()));
+    assert_eq!(
+        CodeKey::new(Some("Rust"), "x".into()),
+        CodeKey::new(Some("Rust"), "x".into())
+    );
 }
 
 #[test]
 fn explicit_open_accepts_utf8_text_and_unknown_extensions_but_not_binary() {
     let dir = tempfile::tempdir().unwrap();
-    let mut state = zmark_app::state::AppState::new_isolated(zmark_core::document::Document::new_scratch());
+    let mut state =
+        zmark_app::state::AppState::new_isolated(zmark_core::document::Document::new_scratch());
     for name in ["notes.text", "LICENSE", "notes.custom"] {
         let path = dir.path().join(name);
         std::fs::write(&path, "中文🙂\r\ntext").unwrap();
@@ -53,16 +63,32 @@ fn explicit_open_accepts_utf8_text_and_unknown_extensions_but_not_binary() {
 #[gpui::test]
 fn settings_click_persists_only_the_workspace_owned_preferences(cx: &mut gpui::TestAppContext) {
     use gpui::{AppContext, Modifiers};
-    use zmark_app::{state::{AppState, SettingsTab}, views::{settings::SettingsWindowView, workspace::WorkspaceView}};
-    use zmark_core::{config::{Preferences, ThemeMode}, document::Document};
+    use zmark_app::{
+        state::{AppState, SettingsTab},
+        views::{settings::SettingsWindowView, workspace::WorkspaceView},
+    };
+    use zmark_core::{
+        config::{Preferences, ThemeMode},
+        document::Document,
+    };
     let mut fixture = None;
     let (_root, cx) = cx.add_window_view(|window, cx| {
-        let workspace = cx.new(|cx| WorkspaceView::new(AppState::new_isolated(Document::new_scratch()), cx));
+        let workspace =
+            cx.new(|cx| WorkspaceView::new(AppState::new_isolated(Document::new_scratch()), cx));
         let state = &workspace.read(cx).state;
         let preferences = state.preferences.clone();
         let theme = state.theme.clone();
         let strings = state.strings;
-        let settings = cx.new(|cx| SettingsWindowView::new(workspace.downgrade(), SettingsTab::Appearance, preferences, theme, strings, cx));
+        let settings = cx.new(|cx| {
+            SettingsWindowView::new(
+                workspace.downgrade(),
+                SettingsTab::Appearance,
+                preferences,
+                theme,
+                strings,
+                cx,
+            )
+        });
         let root = gpui_component::Root::new(settings.clone(), window, cx);
         fixture = Some((workspace, settings, strings.theme_dark));
         root
@@ -73,15 +99,24 @@ fn settings_click_persists_only_the_workspace_owned_preferences(cx: &mut gpui::T
     let button = cx.debug_bounds(label).expect("real theme button").center();
     cx.simulate_click(button, Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(workspace.read_with(cx, |ws, _| ws.state.preferences.theme), ThemeMode::Dark);
-    assert_eq!(settings.read_with(cx, |settings, _| settings.preferences.theme), ThemeMode::Dark);
-    assert_eq!(Preferences::load_or_default_from_path(&path).theme, ThemeMode::Dark);
+    assert_eq!(
+        workspace.read_with(cx, |ws, _| ws.state.preferences.theme),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        settings.read_with(cx, |settings, _| settings.preferences.theme),
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        Preferences::load_or_default_from_path(&path).theme,
+        ThemeMode::Dark
+    );
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn native_source_worker_keeps_multiline_state_across_calling_threads() {
-    use std::sync::{Arc, atomic::AtomicBool};
+    use std::sync::{atomic::AtomicBool, Arc};
     use zmark_app::syntax::SourceSyntaxWorker;
     use zmark_core::syntax::{ParseResult, SyntaxRole};
     let dir = tempfile::tempdir().unwrap();
@@ -191,12 +226,26 @@ fn toggle_sidebar_tab_expands_and_cycles_via_default_and_custom_shortcut(
             s.recording_shortcut = Some(ShortcutActionId::ToggleSidebarTab);
             assert!(s.handle_recorded_keystroke(&Keystroke::parse("k").unwrap(), os, cx));
             assert!(s.shortcut_notice.is_some());
-            assert_eq!(s.recording_shortcut, Some(ShortcutActionId::ToggleSidebarTab));
+            assert_eq!(
+                s.recording_shortcut,
+                Some(ShortcutActionId::ToggleSidebarTab)
+            );
 
-            assert!(s.handle_recorded_keystroke(&Keystroke::parse("secondary-s").unwrap_or_else(|_| Keystroke::parse_with_os("secondary-s", os).unwrap()), os, cx));
+            assert!(s.handle_recorded_keystroke(
+                &Keystroke::parse("secondary-s").unwrap_or_else(|_| Keystroke::parse_with_os(
+                    "secondary-s",
+                    os
+                )
+                .unwrap()),
+                os,
+                cx
+            ));
             assert_eq!(
                 s.shortcut_conflict.as_ref().map(|(a, _, c)| (*a, *c)),
-                Some((ShortcutActionId::ToggleSidebarTab, ShortcutActionId::SaveFile))
+                Some((
+                    ShortcutActionId::ToggleSidebarTab,
+                    ShortcutActionId::SaveFile
+                ))
             );
 
             s.recording_shortcut = Some(ShortcutActionId::ToggleSidebarTab);
@@ -228,9 +277,12 @@ fn toggle_sidebar_tab_expands_and_cycles_via_default_and_custom_shortcut(
     // Verify conflict replacement and unbind + reset all.
     cx.update(|_, cx| {
         let os = cx.platform_info().os;
-        let conflict_spec =
-            actions::recordable_shortcut_spec(&Keystroke::parse_with_os("secondary-s", os).unwrap(), ShortcutActionId::ToggleSidebarTab.default_spec(), os)
-                .unwrap();
+        let conflict_spec = actions::recordable_shortcut_spec(
+            &Keystroke::parse_with_os("secondary-s", os).unwrap(),
+            ShortcutActionId::ToggleSidebarTab.default_spec(),
+            os,
+        )
+        .unwrap();
         settings.update(cx, |s, cx| {
             s.replace_shortcut_conflict(
                 ShortcutActionId::ToggleSidebarTab,
@@ -244,7 +296,9 @@ fn toggle_sidebar_tab_expands_and_cycles_via_default_and_custom_shortcut(
         });
     });
     cx.run_until_parked();
-    assert!(Preferences::load_or_default_from_path(&prefs_path).shortcuts.is_empty());
+    assert!(Preferences::load_or_default_from_path(&prefs_path)
+        .shortcuts
+        .is_empty());
 }
 
 #[test]
@@ -252,6 +306,9 @@ fn welcome_document_keeps_clean_status_with_localized_title() {
     use zmark_core::i18n::SupportedLocale;
 
     let welcome = zmark_app::welcome::initial_document(None, SupportedLocale::ZhCn);
-    assert_eq!(welcome.display_name_with_fallback("未命名"), "欢迎使用 ZMark.md");
+    assert_eq!(
+        welcome.display_name_with_fallback("未命名"),
+        "欢迎使用 ZMark.md"
+    );
     assert_eq!(welcome.status, zmark_core::document::DocumentStatus::Clean);
 }

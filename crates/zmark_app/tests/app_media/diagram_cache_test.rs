@@ -32,7 +32,11 @@ fn test_diagram_cache_lru_cap_and_eviction() {
     assert_eq!(cache.get(&(3, palette)), Some(file3.clone()));
 
     let evicted = cache.take_evicted();
-    assert_eq!(evicted, vec![file2.clone()], "evicted path must be queued for texture release");
+    assert_eq!(
+        evicted,
+        vec![file2.clone()],
+        "evicted path must be queued for texture release"
+    );
     assert!(!cache.has_pending_release());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -86,9 +90,11 @@ fn visible_diagrams_over_budget_are_kept_and_not_rerendered_every_frame() {
     let temp_dir = std::env::temp_dir().join("zmark_test_cache_visible");
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).unwrap();
-    let files: Vec<_> = (1..=3).map(|i| temp_dir.join(format!("t{i}.svg"))).collect();
+    let files: Vec<_> = (1..=3)
+        .map(|i| temp_dir.join(format!("t{i}.svg")))
+        .collect();
     let svg = r#"<svg width="500" height="500"></svg>"#; // 4 MB decoded each
-    // Budget fits two; all three are on screen.
+                                                         // Budget fits two; all three are on screen.
     let mut cache = DiagramCache::with_byte_budget(10, 8_500_000);
     let mut renders = 0;
     for _ in 0..6 {
@@ -104,13 +110,21 @@ fn visible_diagrams_over_budget_are_kept_and_not_rerendered_every_frame() {
         }
         cache.finish_frame(None);
     }
-    assert_eq!(renders, 3, "each visible diagram renders once, not once per frame");
-    assert!(files.iter().all(|f| f.exists()), "visible diagram files must survive");
+    assert_eq!(
+        renders, 3,
+        "each visible diagram renders once, not once per frame"
+    );
+    assert!(
+        files.iter().all(|f| f.exists()),
+        "visible diagram files must survive"
+    );
 
     // No insertion is needed: a completed frame that no longer uses the third
     // diagram must bring the cache back under budget.
     cache.begin_frame();
-    for i in 0..2 { cache.get(&(i as u64 + 1, palette)); }
+    for i in 0..2 {
+        cache.get(&(i as u64 + 1, palette));
+    }
     cache.finish_frame(None);
     assert_eq!(cache.len(), 2);
     assert_eq!(cache.take_evicted(), vec![files[2].clone()]);
@@ -124,7 +138,9 @@ fn offscreen_lightbox_source_stays_pinned_until_close() {
     let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let dir = tempfile::tempdir().unwrap();
     let svg = r#"<svg width="500" height="500"></svg>"#;
-    let paths: Vec<_> = (0..2).map(|i| dir.path().join(format!("{i}.svg"))).collect();
+    let paths: Vec<_> = (0..2)
+        .map(|i| dir.path().join(format!("{i}.svg")))
+        .collect();
     let mut cache = DiagramCache::with_byte_budget(10, 1);
     for (i, path) in paths.iter().enumerate() {
         std::fs::write(path, svg).unwrap();
@@ -146,7 +162,9 @@ fn offscreen_lightbox_source_stays_pinned_until_close() {
 fn hidden_decoded_assets_are_released_once_without_deleting_svg_sources() {
     let palette = zmark_app::theme::ThemeColors::default_palette(false).diagram_style();
     let dir = tempfile::tempdir().unwrap();
-    let paths: Vec<_> = (0..3).map(|i| dir.path().join(format!("{i}.svg"))).collect();
+    let paths: Vec<_> = (0..3)
+        .map(|i| dir.path().join(format!("{i}.svg")))
+        .collect();
     let mut cache = DiagramCache::new(16);
     for (index, path) in paths.iter().enumerate() {
         std::fs::write(path, r#"<svg width="20" height="20"></svg>"#).unwrap();
@@ -155,17 +173,31 @@ fn hidden_decoded_assets_are_released_once_without_deleting_svg_sources() {
     cache.begin_frame();
     cache.get(&(0, palette)); // visible in the new document
     cache.finish_frame(Some(&paths[1])); // the lightbox still owns this one
-    assert_eq!(cache.take_hidden_images(Some(&paths[1])), vec![paths[2].clone()]);
+    assert_eq!(
+        cache.take_hidden_images(Some(&paths[1])),
+        vec![paths[2].clone()]
+    );
     assert!(cache.take_hidden_images(Some(&paths[1])).is_empty());
     assert!(paths.iter().all(|path| path.exists()));
-    assert!(cache.take_evicted().is_empty(), "keep SVG assets and Mermaid layout results");
+    assert!(
+        cache.take_evicted().is_empty(),
+        "keep SVG assets and Mermaid layout results"
+    );
 
     cache.begin_frame(); // pure source, no lightbox or preview
     let mut released = cache.take_hidden_images(None);
     released.sort();
     assert_eq!(released, paths[..2]);
     assert!(cache.take_hidden_images(None).is_empty());
-    assert_eq!(cache.get(&(2, palette)), Some(paths[2].clone()), "returning to preview reuses the same SVG");
+    assert_eq!(
+        cache.get(&(2, palette)),
+        Some(paths[2].clone()),
+        "returning to preview reuses the same SVG"
+    );
     cache.begin_frame();
-    assert_eq!(cache.take_hidden_images(None), vec![paths[2].clone()], "a reloaded bitmap may be released again");
+    assert_eq!(
+        cache.take_hidden_images(None),
+        vec![paths[2].clone()],
+        "a reloaded bitmap may be released again"
+    );
 }

@@ -91,7 +91,9 @@ impl SyncScrollMap {
             .unwrap_or_else(|| &self.anchors[self.anchors.len() - 1]);
 
         let p = progress.clamp(0.0, 1.0);
-        let span = (anchor.source_line_end.saturating_sub(anchor.source_line_start)) as f32;
+        let span = (anchor
+            .source_line_end
+            .saturating_sub(anchor.source_line_start)) as f32;
         anchor.source_line_start + (span * p).round() as usize
     }
 

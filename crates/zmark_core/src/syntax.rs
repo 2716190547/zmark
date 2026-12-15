@@ -4,12 +4,12 @@
 //! semantic model (`SyntaxRole`), strictly guaranteeing contiguous byte-range coverage,
 //! multi-line statefulness, input thresholds, and bounded LRU caching.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "test-observation")]
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::collections::HashSet;
 use std::time::Instant;
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 
@@ -62,7 +62,9 @@ pub struct CodeKey {
 
 impl PartialEq for CodeKey {
     fn eq(&self, other: &Self) -> bool {
-        self.language == other.language && self.source_context == other.source_context && *self.payload == *other.payload
+        self.language == other.language
+            && self.source_context == other.source_context
+            && *self.payload == *other.payload
     }
 }
 
@@ -78,12 +80,20 @@ impl std::hash::Hash for CodeKey {
 
 impl CodeKey {
     pub fn new(language: Option<&'static str>, payload: Arc<str>) -> Self {
-        Self { language, payload, source_context: None }
+        Self {
+            language,
+            payload,
+            source_context: None,
+        }
     }
 
     pub fn from_raw(raw_info: Option<&str>, payload: Arc<str>) -> Self {
         let language = resolve_canonical_language(raw_info);
-        Self { language, payload, source_context: None }
+        Self {
+            language,
+            payload,
+            source_context: None,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -246,9 +256,14 @@ pub fn validate_language_warm(canonical_lang: &'static str) -> bool {
     let Some(sample) = get_representative_warm_sample(canonical_lang) else {
         return false;
     };
-    if !ensure_language_compiled(canonical_lang) { return false; }
+    if !ensure_language_compiled(canonical_lang) {
+        return false;
+    }
     match parse_code_spans_bounded(sample, Some(canonical_lang), None) {
-        ParseResult::Ready(spans) => !SUPPORTED_CANONICAL_LANGUAGES.contains(&canonical_lang) || spans.iter().any(|s| s.role != SyntaxRole::Plain),
+        ParseResult::Ready(spans) => {
+            !SUPPORTED_CANONICAL_LANGUAGES.contains(&canonical_lang)
+                || spans.iter().any(|s| s.role != SyntaxRole::Plain)
+        }
         _ => false,
     }
 }
@@ -257,15 +272,23 @@ static WARMED_LANGUAGES: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new(
 
 /// Compiles only the requested language's regexes once, outside the per-block parse budget.
 fn ensure_language_compiled(canonical_lang: &'static str) -> bool {
-    let Some(sample) = get_representative_warm_sample(canonical_lang) else { return false; };
+    let Some(sample) = get_representative_warm_sample(canonical_lang) else {
+        return false;
+    };
     let warmed = WARMED_LANGUAGES.get_or_init(|| Mutex::new(HashSet::new()));
     let mut warmed = warmed.lock().unwrap_or_else(|error| error.into_inner());
-    if warmed.contains(canonical_lang) { return true; }
+    if warmed.contains(canonical_lang) {
+        return true;
+    }
     let syntax_set = init_syntax_set();
-    let Some(syntax) = find_syntax_for_canonical(canonical_lang) else { return false; };
+    let Some(syntax) = find_syntax_for_canonical(canonical_lang) else {
+        return false;
+    };
     let mut parse_state = ParseState::new(syntax);
     for line in sample.split_inclusive('\n') {
-        if parse_state.parse_line(line, syntax_set).is_err() { return false; }
+        if parse_state.parse_line(line, syntax_set).is_err() {
+            return false;
+        }
     }
     warmed.insert(canonical_lang);
     true
@@ -323,7 +346,8 @@ pub fn resolve_canonical_language(raw_info: Option<&str>) -> Option<&'static str
         "rust" | "rs" => Some("Rust"),
         // Unhighlighted aliases
         "" | "text" | "txt" | "plain" | "plaintext" => None,
-        _ => init_syntax_set().find_syntax_by_token(token)
+        _ => init_syntax_set()
+            .find_syntax_by_token(token)
             .or_else(|| init_syntax_set().find_syntax_by_name(trimmed))
             .map(|syntax| syntax.name.as_str()),
     }
@@ -341,9 +365,13 @@ fn find_syntax_for_canonical(canonical: &str) -> Option<&'static SyntaxReference
         "JSON" => ss.find_syntax_by_name("JSON"),
         "YAML" => ss.find_syntax_by_name("YAML"),
         "SQL" => ss.find_syntax_by_name("SQL"),
-        "Bourne Again Shell (bash)" => ss.find_syntax_by_name("Bourne Again Shell (bash)").or_else(|| ss.find_syntax_by_token("sh")),
+        "Bourne Again Shell (bash)" => ss
+            .find_syntax_by_name("Bourne Again Shell (bash)")
+            .or_else(|| ss.find_syntax_by_token("sh")),
         "Rust" => ss.find_syntax_by_name("Rust"),
-        _ => ss.find_syntax_by_name(canonical).or_else(|| ss.find_syntax_by_token(canonical)),
+        _ => ss
+            .find_syntax_by_name(canonical)
+            .or_else(|| ss.find_syntax_by_token(canonical)),
     }
 }
 
@@ -535,26 +563,48 @@ pub fn parse_code_spans_bounded(
 }
 
 /// Retains multiline grammar state between bounded code-file chunks.
-pub struct SourceSyntax { language: &'static str, state: ParseState, stack: ScopeStack }
+pub struct SourceSyntax {
+    language: &'static str,
+    state: ParseState,
+    stack: ScopeStack,
+}
 impl SourceSyntax {
     pub fn new(language: Option<&str>) -> Option<Self> {
         let language = resolve_canonical_language(language)?;
-        if !ensure_language_compiled(language) { return None; }
-        Some(Self { language, state: ParseState::new(find_syntax_for_canonical(language)?), stack: ScopeStack::new() })
+        if !ensure_language_compiled(language) {
+            return None;
+        }
+        Some(Self {
+            language,
+            state: ParseState::new(find_syntax_for_canonical(language)?),
+            stack: ScopeStack::new(),
+        })
     }
     pub fn parse_chunk(&mut self, code: &str, cancel: Option<&AtomicBool>) -> ParseResult {
-        parse_spans(code, Some(self.language), cancel, Some((&mut self.state, &mut self.stack)))
+        parse_spans(
+            code,
+            Some(self.language),
+            cancel,
+            Some((&mut self.state, &mut self.stack)),
+        )
     }
 }
 
-fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBool>,
-    source: Option<(&mut ParseState, &mut ScopeStack)>) -> ParseResult {
+fn parse_spans(
+    code: &str,
+    raw_lang: Option<&str>,
+    cancel_flag: Option<&AtomicBool>,
+    source: Option<(&mut ParseState, &mut ScopeStack)>,
+) -> ParseResult {
     let is_source = source.is_some();
     if code.is_empty() {
         return ParseResult::Ready(Arc::from([]));
     }
 
-    if cancel_flag.map(|f| f.load(Ordering::Relaxed)).unwrap_or(false) {
+    if cancel_flag
+        .map(|f| f.load(Ordering::Relaxed))
+        .unwrap_or(false)
+    {
         return ParseResult::Cancelled;
     }
 
@@ -580,9 +630,17 @@ fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBo
     if is_source {
         let mut regex_bytes = 0;
         for line in code.split_inclusive('\n') {
-            if line.trim_end_matches(['\r', '\n']).chars().take(MAX_LINE_UNICODE_SCALARS + 1).count() <= MAX_LINE_UNICODE_SCALARS {
+            if line
+                .trim_end_matches(['\r', '\n'])
+                .chars()
+                .take(MAX_LINE_UNICODE_SCALARS + 1)
+                .count()
+                <= MAX_LINE_UNICODE_SCALARS
+            {
                 regex_bytes += line.len();
-                if regex_bytes > MAX_CODE_BLOCK_BYTES { return ParseResult::HardLimit; }
+                if regex_bytes > MAX_CODE_BLOCK_BYTES {
+                    return ParseResult::HardLimit;
+                }
             }
         }
     }
@@ -592,7 +650,9 @@ fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBo
         None => return ParseResult::UnsupportedLanguage,
     };
 
-    if !ensure_language_compiled(canonical) { return ParseResult::InitFailed; }
+    if !ensure_language_compiled(canonical) {
+        return ParseResult::InitFailed;
+    }
     let ss = init_syntax_set();
     let syntax = match find_syntax_for_canonical(canonical) {
         Some(s) => s,
@@ -620,7 +680,10 @@ fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBo
     let mut remaining = code;
     while !remaining.is_empty() {
         // Cancellation check between lines
-        if cancel_flag.map(|f| f.load(Ordering::Relaxed)).unwrap_or(false) {
+        if cancel_flag
+            .map(|f| f.load(Ordering::Relaxed))
+            .unwrap_or(false)
+        {
             return ParseResult::Cancelled;
         }
 
@@ -636,8 +699,18 @@ fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBo
             None => (remaining, ""),
         };
 
-        if is_source && line_with_end.trim_end_matches(['\r', '\n']).chars().take(MAX_LINE_UNICODE_SCALARS + 1).count() > MAX_LINE_UNICODE_SCALARS {
-            raw_spans.push(SyntaxSpan { range: line_start_byte..line_start_byte + line_with_end.len(), role: SyntaxRole::Plain });
+        if is_source
+            && line_with_end
+                .trim_end_matches(['\r', '\n'])
+                .chars()
+                .take(MAX_LINE_UNICODE_SCALARS + 1)
+                .count()
+                > MAX_LINE_UNICODE_SCALARS
+        {
+            raw_spans.push(SyntaxSpan {
+                range: line_start_byte..line_start_byte + line_with_end.len(),
+                role: SyntaxRole::Plain,
+            });
             // Unknown syntax inside an oversized line cannot safely update the grammar.
             *state = ParseState::new(syntax);
             *stack = ScopeStack::new();
@@ -701,7 +774,11 @@ fn parse_spans(code: &str, raw_lang: Option<&str>, cancel_flag: Option<&AtomicBo
 }
 
 /// Code-file chunks keep bounded regex work; an oversized physical line alone stays plain.
-pub fn parse_source_spans_bounded(code: &str, language: Option<&str>, cancel: Option<&AtomicBool>) -> ParseResult {
+pub fn parse_source_spans_bounded(
+    code: &str,
+    language: Option<&str>,
+    cancel: Option<&AtomicBool>,
+) -> ParseResult {
     match SourceSyntax::new(language) {
         Some(mut source) => source.parse_chunk(code, cancel),
         None => ParseResult::UnsupportedLanguage,
@@ -810,7 +887,8 @@ impl SyntaxCache {
         retained_keys: &std::collections::HashSet<CodeKey>,
     ) -> bool {
         let needed_entry_heap = Self::entry_heap_bytes(&key, &spans);
-        let min_entry_size = needed_entry_heap + heap_usable_size(std::mem::size_of::<CacheEntry>());
+        let min_entry_size =
+            needed_entry_heap + heap_usable_size(std::mem::size_of::<CacheEntry>());
 
         if min_entry_size > self.max_bytes {
             return false;
@@ -828,7 +906,8 @@ impl SyntaxCache {
                 self.entries.capacity()
             };
 
-            let container_bytes = heap_usable_size(prospective_cap * std::mem::size_of::<CacheEntry>());
+            let container_bytes =
+                heap_usable_size(prospective_cap * std::mem::size_of::<CacheEntry>());
             let current_heap: usize = self
                 .entries
                 .iter()
@@ -884,9 +963,15 @@ mod tests {
         assert_eq!(resolve_canonical_language(Some("python")), Some("Python"));
         assert_eq!(resolve_canonical_language(Some("py")), Some("Python"));
         assert_eq!(resolve_canonical_language(Some("Python")), Some("Python"));
-        assert_eq!(resolve_canonical_language(Some("javascript")), Some("JavaScript"));
+        assert_eq!(
+            resolve_canonical_language(Some("javascript")),
+            Some("JavaScript")
+        );
         assert_eq!(resolve_canonical_language(Some("js")), Some("JavaScript"));
-        assert_eq!(resolve_canonical_language(Some("JavaScript")), Some("JavaScript"));
+        assert_eq!(
+            resolve_canonical_language(Some("JavaScript")),
+            Some("JavaScript")
+        );
         assert_eq!(resolve_canonical_language(Some("json")), Some("JSON"));
         assert_eq!(resolve_canonical_language(Some("JSON")), Some("JSON"));
         assert_eq!(resolve_canonical_language(Some("yaml")), Some("YAML"));
@@ -894,19 +979,43 @@ mod tests {
         assert_eq!(resolve_canonical_language(Some("YAML")), Some("YAML"));
         assert_eq!(resolve_canonical_language(Some("sql")), Some("SQL"));
         assert_eq!(resolve_canonical_language(Some("SQL")), Some("SQL"));
-        assert_eq!(resolve_canonical_language(Some("shell")), Some("Bourne Again Shell (bash)"));
-        assert_eq!(resolve_canonical_language(Some("sh")), Some("Bourne Again Shell (bash)"));
-        assert_eq!(resolve_canonical_language(Some("bash")), Some("Bourne Again Shell (bash)"));
-        assert_eq!(resolve_canonical_language(Some("Bourne Again Shell (bash)")), Some("Bourne Again Shell (bash)"));
-        assert_eq!(resolve_canonical_language(Some("Bourne Again Shell (bash),editable")), Some("Bourne Again Shell (bash)"));
-        assert_eq!(resolve_canonical_language(Some("Bourne Again Shell (bash) {1-3}")), Some("Bourne Again Shell (bash)"));
+        assert_eq!(
+            resolve_canonical_language(Some("shell")),
+            Some("Bourne Again Shell (bash)")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("sh")),
+            Some("Bourne Again Shell (bash)")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("bash")),
+            Some("Bourne Again Shell (bash)")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("Bourne Again Shell (bash)")),
+            Some("Bourne Again Shell (bash)")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("Bourne Again Shell (bash),editable")),
+            Some("Bourne Again Shell (bash)")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("Bourne Again Shell (bash) {1-3}")),
+            Some("Bourne Again Shell (bash)")
+        );
         assert_eq!(resolve_canonical_language(Some("rust")), Some("Rust"));
         assert_eq!(resolve_canonical_language(Some("rs")), Some("Rust"));
         assert_eq!(resolve_canonical_language(Some("Rust")), Some("Rust"));
 
         // With extra info tags: e.g. "rust,editable" or "python {1-3}"
-        assert_eq!(resolve_canonical_language(Some("python {1-3}")), Some("Python"));
-        assert_eq!(resolve_canonical_language(Some("  js  ")), Some("JavaScript"));
+        assert_eq!(
+            resolve_canonical_language(Some("python {1-3}")),
+            Some("Python")
+        );
+        assert_eq!(
+            resolve_canonical_language(Some("  js  ")),
+            Some("JavaScript")
+        );
 
         // Fallbacks
         assert_eq!(resolve_canonical_language(None), None);
@@ -925,13 +1034,28 @@ mod tests {
         let cases = [
             ("XML", "<root attr=\"val\">text</root>"),
             ("HTML", "<div class=\"foo\">hello</div>"),
-            ("Java", "public class Main { public static void main(String[] args) {} }"),
-            ("Python", "def hello(name: str) -> str:\n    return f'hi {name}'"),
+            (
+                "Java",
+                "public class Main { public static void main(String[] args) {} }",
+            ),
+            (
+                "Python",
+                "def hello(name: str) -> str:\n    return f'hi {name}'",
+            ),
             ("JavaScript", "function test() { const x = 42; return x; }"),
-            ("JSON", "{\n  \"key\": 123,\n  \"arr\": [true, false, null]\n}"),
+            (
+                "JSON",
+                "{\n  \"key\": 123,\n  \"arr\": [true, false, null]\n}",
+            ),
             ("YAML", "key: value\nlist:\n  - item1\n  - 42"),
-            ("SQL", "SELECT id, name FROM users WHERE age > 18 ORDER BY id DESC;"),
-            ("Bourne Again Shell (bash)", "#!/bin/bash\necho \"Hello $USER\"\nexit 0"),
+            (
+                "SQL",
+                "SELECT id, name FROM users WHERE age > 18 ORDER BY id DESC;",
+            ),
+            (
+                "Bourne Again Shell (bash)",
+                "#!/bin/bash\necho \"Hello $USER\"\nexit 0",
+            ),
             ("Rust", "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}"),
         ];
 
@@ -964,7 +1088,10 @@ mod tests {
         assert_eq!(spans_canonical, spans_alias);
         // Ensure not downgraded to single Plain span
         let has_non_plain = spans_canonical.iter().any(|s| s.role != SyntaxRole::Plain);
-        assert!(has_non_plain, "Bourne Again Shell (bash) must have syntax highlighted tokens");
+        assert!(
+            has_non_plain,
+            "Bourne Again Shell (bash) must have syntax highlighted tokens"
+        );
     }
 
     #[test]
@@ -976,15 +1103,33 @@ mod tests {
 </project>"#;
 
         let spans = parse_code_spans(xml, Some("xml"));
-        let has_comment = spans.iter().any(|s| s.role == SyntaxRole::Comment && xml[s.range.clone()].contains("Project config"));
-        let has_keyword_tag = spans.iter().any(|s| s.role == SyntaxRole::Keyword && (&xml[s.range.clone()] == "project" || &xml[s.range.clone()] == "groupId"));
-        let has_attribute = spans.iter().any(|s| s.role == SyntaxRole::Attribute && &xml[s.range.clone()] == "xmlns");
-        let has_string = spans.iter().any(|s| s.role == SyntaxRole::String && xml[s.range.clone()].contains("http://maven.apache.org"));
+        let has_comment = spans.iter().any(|s| {
+            s.role == SyntaxRole::Comment && xml[s.range.clone()].contains("Project config")
+        });
+        let has_keyword_tag = spans.iter().any(|s| {
+            s.role == SyntaxRole::Keyword
+                && (&xml[s.range.clone()] == "project" || &xml[s.range.clone()] == "groupId")
+        });
+        let has_attribute = spans
+            .iter()
+            .any(|s| s.role == SyntaxRole::Attribute && &xml[s.range.clone()] == "xmlns");
+        let has_string = spans.iter().any(|s| {
+            s.role == SyntaxRole::String && xml[s.range.clone()].contains("http://maven.apache.org")
+        });
 
         assert!(has_comment, "XML comments must be recognized as Comment");
-        assert!(has_keyword_tag, "XML tag names must be recognized as Keyword");
-        assert!(has_attribute, "XML attributes must be recognized as Attribute");
-        assert!(has_string, "XML attribute values must be recognized as String");
+        assert!(
+            has_keyword_tag,
+            "XML tag names must be recognized as Keyword"
+        );
+        assert!(
+            has_attribute,
+            "XML attributes must be recognized as Attribute"
+        );
+        assert!(
+            has_string,
+            "XML attribute values must be recognized as String"
+        );
     }
 
     #[test]
@@ -992,14 +1137,26 @@ mod tests {
         let rust_code = "/* multi-line\n   comment\n   continues */\nfn main() {}";
         let spans = parse_code_spans(rust_code, Some("rust"));
 
-        let comment_parts: Vec<&SyntaxSpan> = spans.iter().filter(|s| s.role == SyntaxRole::Comment).collect();
+        let comment_parts: Vec<&SyntaxSpan> = spans
+            .iter()
+            .filter(|s| s.role == SyntaxRole::Comment)
+            .collect();
         assert!(!comment_parts.is_empty(), "must have comment spans");
         for cp in &comment_parts {
-            assert!(rust_code[cp.range.clone()].contains("comment") || rust_code[cp.range.clone()].contains("multi-line") || rust_code[cp.range.clone()].contains("continues"));
+            assert!(
+                rust_code[cp.range.clone()].contains("comment")
+                    || rust_code[cp.range.clone()].contains("multi-line")
+                    || rust_code[cp.range.clone()].contains("continues")
+            );
         }
 
-        let kw = spans.iter().find(|s| s.role == SyntaxRole::Keyword && &rust_code[s.range.clone()] == "fn");
-        assert!(kw.is_some(), "fn must still be Keyword after multiline comment");
+        let kw = spans
+            .iter()
+            .find(|s| s.role == SyntaxRole::Keyword && &rust_code[s.range.clone()] == "fn");
+        assert!(
+            kw.is_some(),
+            "fn must still be Keyword after multiline comment"
+        );
     }
 
     #[test]
@@ -1040,7 +1197,9 @@ mod tests {
         let cached = cache.get(&key).expect("must be in cache");
         assert!(Arc::ptr_eq(&cached, &spans));
 
-        let cached_str = cache.get_by_str("let x = 1;", Some("rust")).expect("get_by_str must work");
+        let cached_str = cache
+            .get_by_str("let x = 1;", Some("rust"))
+            .expect("get_by_str must work");
         assert!(Arc::ptr_eq(&cached_str, &spans));
     }
 
@@ -1057,19 +1216,34 @@ mod tests {
     #[test]
     fn test_parse_code_spans_bounded_results() {
         // Empty
-        assert_eq!(parse_code_spans_bounded("", Some("rust"), None), ParseResult::Ready(Arc::from([])));
+        assert_eq!(
+            parse_code_spans_bounded("", Some("rust"), None),
+            ParseResult::Ready(Arc::from([]))
+        );
 
         // HardLimit - byte size
         let huge = "a".repeat(MAX_CODE_BLOCK_BYTES + 1);
-        assert_eq!(parse_code_spans_bounded(&huge, Some("rust"), None), ParseResult::HardLimit);
+        assert_eq!(
+            parse_code_spans_bounded(&huge, Some("rust"), None),
+            ParseResult::HardLimit
+        );
 
         // HardLimit - line length
         let long_line = "a".repeat(MAX_LINE_UNICODE_SCALARS + 1);
-        assert_eq!(parse_code_spans_bounded(&long_line, Some("rust"), None), ParseResult::HardLimit);
+        assert_eq!(
+            parse_code_spans_bounded(&long_line, Some("rust"), None),
+            ParseResult::HardLimit
+        );
 
         // UnsupportedLanguage
-        assert_eq!(parse_code_spans_bounded("code", Some("unknown_xyz"), None), ParseResult::UnsupportedLanguage);
-        assert_eq!(parse_code_spans_bounded("code", None, None), ParseResult::UnsupportedLanguage);
+        assert_eq!(
+            parse_code_spans_bounded("code", Some("unknown_xyz"), None),
+            ParseResult::UnsupportedLanguage
+        );
+        assert_eq!(
+            parse_code_spans_bounded("code", None, None),
+            ParseResult::UnsupportedLanguage
+        );
 
         // Ready
         let ready_res = parse_code_spans_bounded("fn test() {}", Some("rust"), None);
@@ -1109,9 +1283,18 @@ mod tests {
 
         assert!(cache.insert(key_c.clone(), sample_spans.clone(), &retained));
         assert_eq!(cache.entries.len(), 2);
-        assert!(cache.entries.iter().any(|e| e.key == key_a), "A must be retained in cache");
-        assert!(!cache.entries.iter().any(|e| e.key == key_b), "B must have been evicted");
-        assert!(cache.entries.iter().any(|e| e.key == key_c), "C must be present");
+        assert!(
+            cache.entries.iter().any(|e| e.key == key_a),
+            "A must be retained in cache"
+        );
+        assert!(
+            !cache.entries.iter().any(|e| e.key == key_b),
+            "B must have been evicted"
+        );
+        assert!(
+            cache.entries.iter().any(|e| e.key == key_c),
+            "C must be present"
+        );
 
         // Clear resets everything and zeroes bytes
         cache.clear();
@@ -1136,7 +1319,11 @@ mod tests {
         k1.hash(&mut h1);
         let mut h2 = DefaultHasher::new();
         k2.hash(&mut h2);
-        assert_eq!(h1.finish(), h2.finish(), "CodeKey hash must be content-based");
+        assert_eq!(
+            h1.finish(),
+            h2.finish(),
+            "CodeKey hash must be content-based"
+        );
     }
 
     #[test]

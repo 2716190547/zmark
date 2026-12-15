@@ -5,18 +5,46 @@ use zmark_core::export::{export_html, export_html_with_column_width, export_html
 #[test]
 fn exported_links_reject_active_protocols_but_keep_web_mail_and_relative_urls() {
     use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
-    for url in ["javascript:alert(1)", "JaVaScRiPt:alert(1)", " javaScript:alert(1)", "java\tscript:alert(1)", "data:text/html,<script>alert(1)</script>", "vbscript:msgbox(1)"] {
-        let doc = ParsedDocument { blocks: vec![BlockElement::Paragraph(InlineGroup(vec![InlineItem::Link {
-            text: "safe text".into(), url: url.into(), title: None,
-        }]))], ..Default::default() };
+    for url in [
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        " javaScript:alert(1)",
+        "java\tscript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+    ] {
+        let doc = ParsedDocument {
+            blocks: vec![BlockElement::Paragraph(InlineGroup(vec![
+                InlineItem::Link {
+                    text: "safe text".into(),
+                    url: url.into(),
+                    title: None,
+                },
+            ]))],
+            ..Default::default()
+        };
         let html = export_html(&doc, "test");
         assert!(!html.contains("<a href="), "{url:?}");
         assert!(html.contains("safe text"));
     }
-    for url in ["https://example.com/a?x=1&y=2", "http://example.com", "mailto:user@example.com", "#heading", "notes/file.md", "../other.md"] {
-        let doc = ParsedDocument { blocks: vec![BlockElement::Paragraph(InlineGroup(vec![InlineItem::Link {
-            text: "link".into(), url: url.into(), title: None,
-        }]))], ..Default::default() };
+    for url in [
+        "https://example.com/a?x=1&y=2",
+        "http://example.com",
+        "mailto:user@example.com",
+        "#heading",
+        "notes/file.md",
+        "../other.md",
+    ] {
+        let doc = ParsedDocument {
+            blocks: vec![BlockElement::Paragraph(InlineGroup(vec![
+                InlineItem::Link {
+                    text: "link".into(),
+                    url: url.into(),
+                    title: None,
+                },
+            ]))],
+            ..Default::default()
+        };
         assert!(export_html(&doc, "test").contains("<a href="), "{url}");
     }
 }
@@ -66,7 +94,8 @@ fn test_export_html_respects_column_width_and_reading_modes() {
     assert!(centered.contains("max-width: 960px;"));
     assert!(centered.contains("margin: 0 auto;"));
 
-    let newsprint = export_html_with_options(&doc, "Newsprint", Some(760.0), ReadingMode::Newsprint);
+    let newsprint =
+        export_html_with_options(&doc, "Newsprint", Some(760.0), ReadingMode::Newsprint);
     assert!(newsprint.contains("text-align: center;"));
     assert!(newsprint.contains("width: 48px;"));
     assert!(newsprint.contains("Songti SC"));

@@ -242,7 +242,11 @@ impl std::fmt::Display for RootAddError {
             }
             RootAddError::SaveFailed(msg) => write!(f, "Failed to save preferences: {}", msg),
             RootAddError::NestedInExisting(p) => {
-                write!(f, "Directory is nested within existing root: {}", p.display())
+                write!(
+                    f,
+                    "Directory is nested within existing root: {}",
+                    p.display()
+                )
             }
             RootAddError::ContainsExisting(p) => {
                 write!(f, "Directory contains existing root: {}", p.display())
@@ -312,9 +316,10 @@ pub fn normalize_loaded_roots(paths: &[PathBuf]) -> NormalizedRoots {
         let path_cmp = resolve_cmp_path(&path);
 
         // Deduplication
-        if roots.iter().any(|r| {
-            r.path == path || &r.path == raw_path || resolve_cmp_path(&r.path) == path_cmp
-        }) {
+        if roots
+            .iter()
+            .any(|r| r.path == path || &r.path == raw_path || resolve_cmp_path(&r.path) == path_cmp)
+        {
             discarded.push((raw_path.clone(), "Duplicate path".to_string()));
             continue;
         }
@@ -382,7 +387,9 @@ pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
         })
     } else {
         roots.iter().enumerate().any(|(i, r)| {
-            i != idx && !r.is_missing && r.path.file_name().and_then(|n| n.to_str()).unwrap_or("/") == folder_name
+            i != idx
+                && !r.is_missing
+                && r.path.file_name().and_then(|n| n.to_str()).unwrap_or("/") == folder_name
         })
     };
 
@@ -451,23 +458,44 @@ pub struct AppState {
     /// the whole buffer on each keystroke. Cleared when the buffer is synced.
     editor_dirty: bool,
     pub search_query: String,
-    pub search_original_expanded: Option<std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<std::path::PathBuf>>>,
+    pub search_original_expanded: Option<
+        std::collections::HashMap<
+            std::path::PathBuf,
+            std::collections::HashSet<std::path::PathBuf>,
+        >,
+    >,
     pub search_generation: u64,
     pub search_in_progress: bool,
     pub search_truncated: bool,
 }
 
 impl AppState {
-    pub fn open_documents(&self) -> &[OpenDoc] { &self.open_docs }
+    pub fn open_documents(&self) -> &[OpenDoc] {
+        &self.open_docs
+    }
     pub fn doc(&self) -> &Document {
         match &self.active {
-            Some(key) => &self.open_docs.iter().find(|d| &d.key == key).expect("active document missing").doc,
+            Some(key) => {
+                &self
+                    .open_docs
+                    .iter()
+                    .find(|d| &d.key == key)
+                    .expect("active document missing")
+                    .doc
+            }
             None => &self.empty_doc,
         }
     }
     pub(crate) fn doc_mut(&mut self) -> &mut Document {
         match &self.active {
-            Some(key) => &mut self.open_docs.iter_mut().find(|d| &d.key == key).expect("active document missing").doc,
+            Some(key) => {
+                &mut self
+                    .open_docs
+                    .iter_mut()
+                    .find(|d| &d.key == key)
+                    .expect("active document missing")
+                    .doc
+            }
             None => &mut self.empty_doc,
         }
     }
@@ -478,7 +506,9 @@ impl AppState {
     pub fn new_isolated(doc: Document) -> Self {
         let directory = tempfile::tempdir().expect("create isolated preferences directory");
         let mut state = Self::new_with_preferences_at(
-            doc, Preferences::default(), directory.path().join("config.toml"),
+            doc,
+            Preferences::default(),
+            directory.path().join("config.toml"),
         );
         state._isolated_preferences_dir = Some(directory);
         state
@@ -496,7 +526,9 @@ impl AppState {
             let _ = preferences.save_to_path(&preferences_path);
         }
         crate::platform::set_fonts(&preferences.font_family, &preferences.code_font_family);
-        crate::platform::set_preview_line_height(Preferences::sanitize_line_height(preferences.line_height));
+        crate::platform::set_preview_line_height(Preferences::sanitize_line_height(
+            preferences.line_height,
+        ));
         let is_dark = match preferences.theme {
             ThemeMode::Light => false,
             ThemeMode::Dark => true,
@@ -572,7 +604,10 @@ impl AppState {
             search_in_progress: false,
             search_truncated: false,
         };
-        state.refresh_all_roots_with_budget_and_expanded(ScanBudget::default(), initial_expanded.as_ref());
+        state.refresh_all_roots_with_budget_and_expanded(
+            ScanBudget::default(),
+            initial_expanded.as_ref(),
+        );
         state
     }
 
@@ -688,14 +723,20 @@ impl AppState {
     /// Sets the body/interface font (`""` = platform default) and saves it.
     pub fn set_body_font(&mut self, family: &str) {
         self.preferences.font_family = family.to_string();
-        crate::platform::set_fonts(&self.preferences.font_family, &self.preferences.code_font_family);
+        crate::platform::set_fonts(
+            &self.preferences.font_family,
+            &self.preferences.code_font_family,
+        );
         self.save_preferences();
     }
 
     /// Sets the code block and source editor font (`""` = platform default) and saves it.
     pub fn set_code_font(&mut self, family: &str) {
         self.preferences.code_font_family = family.to_string();
-        crate::platform::set_fonts(&self.preferences.font_family, &self.preferences.code_font_family);
+        crate::platform::set_fonts(
+            &self.preferences.font_family,
+            &self.preferences.code_font_family,
+        );
         self.save_preferences();
     }
 
@@ -823,15 +864,24 @@ impl AppState {
     }
 
     pub fn reload_active_document(&mut self) -> std::io::Result<()> {
-        let path = self.doc().path.as_ref().ok_or_else(|| std::io::Error::new(
-            std::io::ErrorKind::NotFound, "Draft has no disk file",
-        ))?;
+        let path = self.doc().path.as_ref().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "Draft has no disk file")
+        })?;
         let text = fs::read_to_string(path)?;
         if text.contains('\0') {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Disk file is no longer text"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Disk file is no longer text",
+            ));
         }
         self.doc_mut().resolve_conflict_reload_disk(text);
-        let buffer = &self.open_docs.iter().find(|open| self.active.as_ref() == Some(&open.key)).unwrap().doc.buffer;
+        let buffer = &self
+            .open_docs
+            .iter()
+            .find(|open| self.active.as_ref() == Some(&open.key))
+            .unwrap()
+            .doc
+            .buffer;
         self.editor.reset_text(buffer);
         self.editor_dirty = false;
         Ok(())
@@ -849,17 +899,29 @@ impl AppState {
                     open.doc.unload_parsed();
                     // Reloaded from disk: like the active document, undo must not
                     // bring back text that no longer matches the file.
-                    if let Some(session) = open.session.as_mut() { session.clear_history(); }
+                    if let Some(session) = open.session.as_mut() {
+                        session.clear_history();
+                    }
                 }
                 Ok(false) => {}
-                Err(error) => { failure.get_or_insert(error); }
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
             }
         }
         if active_reloaded {
-            let buffer = &self.open_docs.iter().find(|open| self.active.as_ref() == Some(&open.key)).unwrap().doc.buffer;
+            let buffer = &self
+                .open_docs
+                .iter()
+                .find(|open| self.active.as_ref() == Some(&open.key))
+                .unwrap()
+                .doc
+                .buffer;
             self.editor.reset_text(buffer);
         }
-        if let Some(error) = failure { return Err(error); }
+        if let Some(error) = failure {
+            return Err(error);
+        }
         Ok(active_reloaded)
     }
 
@@ -902,7 +964,9 @@ impl AppState {
 
     pub fn expand_to_file(&mut self, file_path: &std::path::Path) {
         if let Some(root_idx) = self.find_root_index_for_path(file_path) {
-            if self.workspace_roots[root_idx].deferred && self.workspace_roots[root_idx].tree.is_empty() {
+            if self.workspace_roots[root_idx].deferred
+                && self.workspace_roots[root_idx].tree.is_empty()
+            {
                 self.refresh_root(root_idx);
             }
             self.workspace_roots[root_idx].is_expanded = true;
@@ -923,7 +987,9 @@ impl AppState {
                 let mut found = false;
                 for node in nodes.iter_mut() {
                     let node_cmp = resolve_cmp_path(&node.path);
-                    if node.is_dir && (target.starts_with(&node.path) || target_cmp.starts_with(&node_cmp)) {
+                    if node.is_dir
+                        && (target.starts_with(&node.path) || target_cmp.starts_with(&node_cmp))
+                    {
                         node.is_expanded = true;
                         if node.children.is_empty() {
                             if avail_entries == 0 || avail_files == 0 {
@@ -932,7 +998,8 @@ impl AppState {
                             let empty_set = HashSet::new();
                             let prev_e = budget.entries_left;
                             let prev_f = budget.files_left;
-                            let (children, child_trunc) = scan_root_layer(&node.path, depth + 1, budget, &empty_set, 4);
+                            let (children, child_trunc) =
+                                scan_root_layer(&node.path, depth + 1, budget, &empty_set, 4);
                             *entries_used += prev_e.saturating_sub(budget.entries_left);
                             *files_used += prev_f.saturating_sub(budget.files_left);
                             node.children = children;
@@ -959,10 +1026,10 @@ impl AppState {
                 found
             }
 
-            let root_rem_entries =
-                ScanBudget::PER_ROOT_ENTRY_CAP.saturating_sub(self.workspace_roots[root_idx].entries_used);
-            let root_rem_files =
-                ScanBudget::PER_ROOT_FILE_CAP.saturating_sub(self.workspace_roots[root_idx].files_used);
+            let root_rem_entries = ScanBudget::PER_ROOT_ENTRY_CAP
+                .saturating_sub(self.workspace_roots[root_idx].entries_used);
+            let root_rem_files = ScanBudget::PER_ROOT_FILE_CAP
+                .saturating_sub(self.workspace_roots[root_idx].files_used);
             let avail_entries = root_rem_entries.min(self.scan_budget.entries_left);
             let avail_files = root_rem_files.min(self.scan_budget.files_left);
             let mut budget = ScanBudget::new(avail_entries, avail_files);
@@ -1003,16 +1070,22 @@ impl AppState {
         };
 
         // Check if already in workspace_roots
-        let existing_match = self.workspace_roots.iter().enumerate().find_map(|(idx, r)| {
-            let matches = r.path == canonical
-                || r.path == path
-                || std::fs::canonicalize(&r.path).map(|c| c == canonical).unwrap_or(false);
-            if matches {
-                Some((idx, r.is_missing))
-            } else {
-                None
-            }
-        });
+        let existing_match = self
+            .workspace_roots
+            .iter()
+            .enumerate()
+            .find_map(|(idx, r)| {
+                let matches = r.path == canonical
+                    || r.path == path
+                    || std::fs::canonicalize(&r.path)
+                        .map(|c| c == canonical)
+                        .unwrap_or(false);
+                if matches {
+                    Some((idx, r.is_missing))
+                } else {
+                    None
+                }
+            });
 
         if let Some((idx, is_missing)) = existing_match {
             if is_missing {
@@ -1020,15 +1093,21 @@ impl AppState {
                 self.workspace_roots[idx].path = canonical.clone();
                 self.workspace_roots[idx].is_missing = false;
                 self.workspace_roots[idx].is_expanded = false;
-                self.preferences.workspace_roots =
-                    self.workspace_roots.iter().map(|root| root.path.clone()).collect();
+                self.preferences.workspace_roots = self
+                    .workspace_roots
+                    .iter()
+                    .map(|root| root.path.clone())
+                    .collect();
                 if let Err(e) = self.preferences.save_to_path(&self.preferences_path) {
                     // Atomic rollback
                     self.workspace_roots[idx].path = old_path;
                     self.workspace_roots[idx].is_missing = true;
                     self.workspace_roots[idx].is_expanded = false;
-                    self.preferences.workspace_roots =
-                        self.workspace_roots.iter().map(|root| root.path.clone()).collect();
+                    self.preferences.workspace_roots = self
+                        .workspace_roots
+                        .iter()
+                        .map(|root| root.path.clone())
+                        .collect();
                     return Err(RootAddError::SaveFailed(e.to_string()));
                 }
                 self.refresh_root(idx);
@@ -1104,8 +1183,11 @@ impl AppState {
                 mtime,
             },
         );
-        self.preferences.workspace_roots =
-            self.workspace_roots.iter().map(|root| root.path.clone()).collect();
+        self.preferences.workspace_roots = self
+            .workspace_roots
+            .iter()
+            .map(|root| root.path.clone())
+            .collect();
         if let Err(e) = self.preferences.save_to_path(&self.preferences_path) {
             // Atomic rollback
             if let Some((roots, pref_roots, budget, search_expanded)) = rollback_snapshot {
@@ -1115,8 +1197,11 @@ impl AppState {
                 self.search_original_expanded = search_expanded;
             } else {
                 self.workspace_roots.remove(insert_idx);
-                self.preferences.workspace_roots =
-                    self.workspace_roots.iter().map(|root| root.path.clone()).collect();
+                self.preferences.workspace_roots = self
+                    .workspace_roots
+                    .iter()
+                    .map(|root| root.path.clone())
+                    .collect();
             }
             return Err(RootAddError::SaveFailed(e.to_string()));
         }
@@ -1138,7 +1223,8 @@ impl AppState {
         let refund_e = self.workspace_roots[root_idx].entries_used;
         let refund_f = self.workspace_roots[root_idx].files_used;
 
-        let total_e = (self.scan_budget.entries_left + refund_e).min(ScanBudget::MAX_GLOBAL_ENTRIES);
+        let total_e =
+            (self.scan_budget.entries_left + refund_e).min(ScanBudget::MAX_GLOBAL_ENTRIES);
         let total_f = (self.scan_budget.files_left + refund_f).min(ScanBudget::MAX_GLOBAL_FILES);
 
         if total_f == 0 {
@@ -1154,22 +1240,32 @@ impl AppState {
         self.workspace_roots[root_idx].files_used = 0;
         self.workspace_roots[root_idx].deferred = false;
 
-        let root_entries = self.scan_budget.entries_left.min(ScanBudget::PER_ROOT_ENTRY_CAP);
-        let root_files = self.scan_budget.files_left.min(ScanBudget::PER_ROOT_FILE_CAP);
+        let root_entries = self
+            .scan_budget
+            .entries_left
+            .min(ScanBudget::PER_ROOT_ENTRY_CAP);
+        let root_files = self
+            .scan_budget
+            .files_left
+            .min(ScanBudget::PER_ROOT_FILE_CAP);
 
         let mut root_budget = ScanBudget::new(root_entries, root_files);
         let mut expanded_paths = HashSet::new();
         collect_expanded_paths(&self.workspace_roots[root_idx].tree, &mut expanded_paths);
 
         let root_path = self.workspace_roots[root_idx].path.clone();
-        let (tree, truncated) = scan_root_layer(&root_path, 0, &mut root_budget, &expanded_paths, 4);
+        let (tree, truncated) =
+            scan_root_layer(&root_path, 0, &mut root_budget, &expanded_paths, 4);
 
         let consumed_entries = root_entries.saturating_sub(root_budget.entries_left);
         let consumed_files = root_files.saturating_sub(root_budget.files_left);
 
         self.workspace_roots[root_idx].entries_used = consumed_entries;
         self.workspace_roots[root_idx].files_used = consumed_files;
-        self.scan_budget.entries_left = self.scan_budget.entries_left.saturating_sub(consumed_entries);
+        self.scan_budget.entries_left = self
+            .scan_budget
+            .entries_left
+            .saturating_sub(consumed_entries);
         self.scan_budget.files_left = self.scan_budget.files_left.saturating_sub(consumed_files);
 
         self.workspace_roots[root_idx].deferred = false;
@@ -1190,7 +1286,11 @@ impl AppState {
         mut global_budget: ScanBudget,
         initial_expanded: Option<&HashSet<PathBuf>>,
     ) {
-        let non_missing_count = self.workspace_roots.iter().filter(|r| !r.is_missing).count();
+        let non_missing_count = self
+            .workspace_roots
+            .iter()
+            .filter(|r| !r.is_missing)
+            .count();
         let mut non_missing_seen = 0;
 
         for idx in 0..self.workspace_roots.len() {
@@ -1244,7 +1344,8 @@ impl AppState {
             self.workspace_roots[idx].truncated = truncated;
             self.workspace_roots[idx].mtime = path_mtime(&root_path);
 
-            global_budget.entries_left = global_budget.entries_left.saturating_sub(consumed_entries);
+            global_budget.entries_left =
+                global_budget.entries_left.saturating_sub(consumed_entries);
             global_budget.files_left = global_budget.files_left.saturating_sub(consumed_files);
         }
         self.scan_budget = global_budget;
@@ -1253,11 +1354,19 @@ impl AppState {
     pub fn folder_expanded(&self, path: &Path) -> Option<bool> {
         fn find(nodes: &[FileTreeNode], path: &Path) -> Option<bool> {
             nodes.iter().find_map(|n| {
-                if n.path == path && n.is_dir { Some(n.is_expanded) } else { find(&n.children, path) }
+                if n.path == path && n.is_dir {
+                    Some(n.is_expanded)
+                } else {
+                    find(&n.children, path)
+                }
             })
         }
         self.workspace_roots.iter().find_map(|r| {
-            if r.path == path { Some(r.is_expanded) } else { find(&r.tree, path) }
+            if r.path == path {
+                Some(r.is_expanded)
+            } else {
+                find(&r.tree, path)
+            }
         })
     }
     pub fn toggle_root_folder(&mut self, root_idx: usize, target: &Path) -> bool {
@@ -1269,12 +1378,13 @@ impl AppState {
         }
 
         if self.workspace_roots[root_idx].path == target {
-            self.workspace_roots[root_idx].is_expanded = !self.workspace_roots[root_idx].is_expanded;
+            self.workspace_roots[root_idx].is_expanded =
+                !self.workspace_roots[root_idx].is_expanded;
             return true;
         }
 
-        let root_rem_entries =
-            ScanBudget::PER_ROOT_ENTRY_CAP.saturating_sub(self.workspace_roots[root_idx].entries_used);
+        let root_rem_entries = ScanBudget::PER_ROOT_ENTRY_CAP
+            .saturating_sub(self.workspace_roots[root_idx].entries_used);
         let root_rem_files =
             ScanBudget::PER_ROOT_FILE_CAP.saturating_sub(self.workspace_roots[root_idx].files_used);
         let avail_entries = root_rem_entries.min(self.scan_budget.entries_left);
@@ -1349,12 +1459,18 @@ impl AppState {
             if did_expand {
                 let consumed_entries = avail_entries.saturating_sub(budget.entries_left);
                 let consumed_files = avail_files.saturating_sub(budget.files_left);
-                self.workspace_roots[root_idx].entries_used =
-                    self.workspace_roots[root_idx].entries_used.saturating_add(consumed_entries);
-                self.workspace_roots[root_idx].files_used =
-                    self.workspace_roots[root_idx].files_used.saturating_add(consumed_files);
-                self.scan_budget.entries_left = self.scan_budget.entries_left.saturating_sub(consumed_entries);
-                self.scan_budget.files_left = self.scan_budget.files_left.saturating_sub(consumed_files);
+                self.workspace_roots[root_idx].entries_used = self.workspace_roots[root_idx]
+                    .entries_used
+                    .saturating_add(consumed_entries);
+                self.workspace_roots[root_idx].files_used = self.workspace_roots[root_idx]
+                    .files_used
+                    .saturating_add(consumed_files);
+                self.scan_budget.entries_left = self
+                    .scan_budget
+                    .entries_left
+                    .saturating_sub(consumed_entries);
+                self.scan_budget.files_left =
+                    self.scan_budget.files_left.saturating_sub(consumed_files);
             }
         }
 
@@ -1405,25 +1521,35 @@ impl AppState {
         if let Some(ref mut expanded) = self.preferences.sidebar_expanded_folders {
             expanded.retain(|p| !p.starts_with(&removed.path));
         }
-        self.preferences.workspace_roots =
-            self.workspace_roots.iter().map(|r| r.path.clone()).collect();
+        self.preferences.workspace_roots = self
+            .workspace_roots
+            .iter()
+            .map(|r| r.path.clone())
+            .collect();
         if let Err(e) = self.preferences.save_to_path(&self.preferences_path) {
             // 原子回滚
             self.workspace_roots.insert(idx, removed);
-            self.preferences.workspace_roots =
-                self.workspace_roots.iter().map(|r| r.path.clone()).collect();
+            self.preferences.workspace_roots = self
+                .workspace_roots
+                .iter()
+                .map(|r| r.path.clone())
+                .collect();
             self.preferences.sidebar_expanded_folders = prev_expanded;
             return Err(format!("Failed to save preferences: {}", e));
         }
         if let Some(ref mut saved) = self.search_original_expanded {
             saved.remove(&removed.path);
         }
-        self.scan_budget.entries_left =
-            (self.scan_budget.entries_left.saturating_add(removed.entries_used))
-                .min(ScanBudget::MAX_GLOBAL_ENTRIES);
-        self.scan_budget.files_left =
-            (self.scan_budget.files_left.saturating_add(removed.files_used))
-                .min(ScanBudget::MAX_GLOBAL_FILES);
+        self.scan_budget.entries_left = (self
+            .scan_budget
+            .entries_left
+            .saturating_add(removed.entries_used))
+        .min(ScanBudget::MAX_GLOBAL_ENTRIES);
+        self.scan_budget.files_left = (self
+            .scan_budget
+            .files_left
+            .saturating_add(removed.files_used))
+        .min(ScanBudget::MAX_GLOBAL_FILES);
         Ok(Some(removed))
     }
 
@@ -1452,7 +1578,11 @@ impl AppState {
         self.open_file_inner(path, true)
     }
 
-    fn open_file_inner(&mut self, path: PathBuf, expand_sidebar: bool) -> Result<(), std::io::Error> {
+    fn open_file_inner(
+        &mut self,
+        path: PathBuf,
+        expand_sidebar: bool,
+    ) -> Result<(), std::io::Error> {
         let path = path.canonicalize()?;
         self.sync_from_editor();
 
@@ -1508,7 +1638,9 @@ impl AppState {
 
     /// Stores the active document's editor session before another one is loaded.
     fn park_editor_session(&mut self) {
-        let Some(active) = self.active.clone() else { return; };
+        let Some(active) = self.active.clone() else {
+            return;
+        };
         let session = self.editor.take_session();
         if let Some(open) = self.open_docs.iter_mut().find(|d| d.key == active) {
             open.session = Some(session);
@@ -1517,19 +1649,35 @@ impl AppState {
         // documents keep in total by dropping the largest histories first.
         const BACKGROUND_HISTORY_BUDGET: usize = 32 * 1024 * 1024;
         loop {
-            let total: usize = self.open_docs.iter().filter_map(|d| d.session.as_ref()).map(|s| s.history_bytes()).sum();
-            if total <= BACKGROUND_HISTORY_BUDGET { break; }
-            let Some(largest) = self.open_docs.iter_mut()
+            let total: usize = self
+                .open_docs
+                .iter()
+                .filter_map(|d| d.session.as_ref())
+                .map(|s| s.history_bytes())
+                .sum();
+            if total <= BACKGROUND_HISTORY_BUDGET {
+                break;
+            }
+            let Some(largest) = self
+                .open_docs
+                .iter_mut()
                 .filter_map(|d| d.session.as_mut())
-                .max_by_key(|s| s.history_bytes()) else { break; };
+                .max_by_key(|s| s.history_bytes())
+            else {
+                break;
+            };
             largest.clear_history();
         }
     }
 
     /// Loads the active document into the editor with its saved session.
     fn load_active_into_editor(&mut self) {
-        let Some(active) = self.active.clone() else { return; };
-        let Some(open) = self.open_docs.iter_mut().find(|d| d.key == active) else { return; };
+        let Some(active) = self.active.clone() else {
+            return;
+        };
+        let Some(open) = self.open_docs.iter_mut().find(|d| d.key == active) else {
+            return;
+        };
         let session = open.session.take();
         let buffer = open.doc.buffer.clone();
         self.editor.restore_session(&buffer, session);
@@ -1571,21 +1719,33 @@ impl AppState {
         if len < 2 {
             return None;
         }
-        let current = self.active.as_ref()
+        let current = self
+            .active
+            .as_ref()
             .and_then(|key| self.open_docs.iter().position(|d| &d.key == key))
             .unwrap_or(0) as isize;
-        Some(self.open_docs[(current + step).rem_euclid(len) as usize].key.clone())
+        Some(
+            self.open_docs[(current + step).rem_euclid(len) as usize]
+                .key
+                .clone(),
+        )
     }
 
     /// The document for a `Ctrl+1…9` jump: 0–7 pick by position, 8 is always the last.
     pub fn document_for_jump(&self, slot: usize) -> Option<DocKey> {
-        let idx = if slot >= 8 { self.open_docs.len().checked_sub(1)? } else { slot };
+        let idx = if slot >= 8 {
+            self.open_docs.len().checked_sub(1)?
+        } else {
+            slot
+        };
         self.open_docs.get(idx).map(|d| d.key.clone())
     }
 
     /// Moves `key` to position `to` in tab order (the order the session restores).
     pub fn move_document(&mut self, key: &DocKey, to: usize) -> bool {
-        let Some(from) = self.open_docs.iter().position(|d| &d.key == key) else { return false; };
+        let Some(from) = self.open_docs.iter().position(|d| &d.key == key) else {
+            return false;
+        };
         let to = to.min(self.open_docs.len() - 1);
         if from == to {
             return false;
@@ -1623,8 +1783,7 @@ impl AppState {
         let od = self.open_docs.iter().find(|d| &d.key == key)?;
         let is_active = self.active.as_ref() == Some(key);
         let is_dirty = if is_active {
-            self.doc().status != DocumentStatus::Clean
-                || self.editor.to_text() != self.doc().buffer
+            self.doc().status != DocumentStatus::Clean || self.editor.to_text() != self.doc().buffer
         } else {
             od.doc.status != DocumentStatus::Clean
         };
@@ -1632,7 +1791,9 @@ impl AppState {
         if is_dirty {
             Some(CloseDecision::PromptDirty {
                 key: key.clone(),
-                title: od.doc.display_name_with_fallback(self.strings.untitled_file),
+                title: od
+                    .doc
+                    .display_name_with_fallback(self.strings.untitled_file),
                 has_path: od.doc.path.is_some(),
             })
         } else {
@@ -1648,7 +1809,11 @@ impl AppState {
         };
 
         match &decision {
-            CloseDecision::PromptDirty { key, title, has_path } => {
+            CloseDecision::PromptDirty {
+                key,
+                title,
+                has_path,
+            } => {
                 // If closing a background dirty document, switch to it first so user sees what is being closed
                 if self.active.as_ref() != Some(key) {
                     self.switch_document(key);
@@ -1672,9 +1837,10 @@ impl AppState {
         if self.is_dirty() {
             return self.active.clone();
         }
-        self.open_docs.iter().find(|od| {
-            od.doc.status != DocumentStatus::Clean
-        }).map(|od| od.key.clone())
+        self.open_docs
+            .iter()
+            .find(|od| od.doc.status != DocumentStatus::Clean)
+            .map(|od| od.key.clone())
     }
 
     /// Evaluates window exit strategy:
@@ -1704,7 +1870,9 @@ impl AppState {
     }
 
     pub fn confirm_close_save(&mut self, key: &DocKey) -> Result<bool, std::io::Error> {
-        if self.active.as_ref() == Some(key) { self.sync_from_editor(); }
+        if self.active.as_ref() == Some(key) {
+            self.sync_from_editor();
+        }
         if let Some(od) = self.open_docs.iter_mut().find(|d| &d.key == key) {
             if od.doc.path.is_some() {
                 od.doc.save()?;
@@ -1768,7 +1936,11 @@ impl AppState {
         self.preferences.welcome_dismissed = false;
         self.preferences.save_to_path(&self.preferences_path)?;
         self.sync_from_editor();
-        if let Some(key) = self.welcome_key.clone().filter(|k| self.open_docs.iter().any(|d| &d.key == k)) {
+        if let Some(key) = self
+            .welcome_key
+            .clone()
+            .filter(|k| self.open_docs.iter().any(|d| &d.key == k))
+        {
             self.switch_document(&key);
             return Ok(());
         }
@@ -1777,7 +1949,11 @@ impl AppState {
         let doc = crate::welcome::document(self.preferences.locale);
         self.park_editor_session();
         self.editor.reset_text(&doc.buffer);
-        self.open_docs.push(OpenDoc { key: key.clone(), doc, session: None });
+        self.open_docs.push(OpenDoc {
+            key: key.clone(),
+            doc,
+            session: None,
+        });
         self.active = Some(key.clone());
         self.welcome_key = Some(key);
         Ok(())
@@ -1787,7 +1963,11 @@ impl AppState {
     /// plain launch can restore them. Drafts without a path are skipped;
     /// auto-save and the close flow handle those.
     pub fn remember_session(&mut self) -> Result<(), zmark_core::config::ConfigError> {
-        let files: Vec<PathBuf> = self.open_docs.iter().filter_map(|d| d.doc.path.clone()).collect();
+        let files: Vec<PathBuf> = self
+            .open_docs
+            .iter()
+            .filter_map(|d| d.doc.path.clone())
+            .collect();
         let active = self.doc().path.clone();
         let expanded = Some(self.collect_persisted_expanded_folders());
         if files == self.preferences.last_session_files
@@ -1805,13 +1985,24 @@ impl AppState {
     /// Reopen the files recorded by [`Self::remember_session`] that still exist,
     /// then switch to the one that was active. Returns whether anything opened.
     pub fn restore_session(&mut self) -> bool {
-        let files: Vec<PathBuf> = self.preferences.last_session_files.iter().filter(|p| p.is_file()).cloned().collect();
+        let files: Vec<PathBuf> = self
+            .preferences
+            .last_session_files
+            .iter()
+            .filter(|p| p.is_file())
+            .cloned()
+            .collect();
         let expand_sidebar = self.preferences.sidebar_expanded_folders.is_none();
         let mut opened = false;
         for path in &files {
             opened |= self.open_file_inner(path.clone(), expand_sidebar).is_ok();
         }
-        if let Some(active) = self.preferences.last_active_file.clone().filter(|p| p.is_file()) {
+        if let Some(active) = self
+            .preferences
+            .last_active_file
+            .clone()
+            .filter(|p| p.is_file())
+        {
             let _ = self.open_file_inner(active, expand_sidebar);
         }
         opened
@@ -1819,7 +2010,9 @@ impl AppState {
 
     /// True when `path` is the active document, comparing canonical paths.
     pub fn is_active_path(&self, path: &std::path::Path) -> bool {
-        let Some(DocKey::Path(active)) = &self.active else { return false; };
+        let Some(DocKey::Path(active)) = &self.active else {
+            return false;
+        };
         active == path || path.canonicalize().is_ok_and(|p| &p == active)
     }
 
@@ -1827,7 +2020,10 @@ impl AppState {
         self.open_file(path)
     }
 
-    pub fn create_file_in_dir(&mut self, dir: &std::path::Path) -> Result<std::path::PathBuf, std::io::Error> {
+    pub fn create_file_in_dir(
+        &mut self,
+        dir: &std::path::Path,
+    ) -> Result<std::path::PathBuf, std::io::Error> {
         if !dir.is_dir() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -1838,7 +2034,11 @@ impl AppState {
         let mut candidate = dir.join("Untitled.md");
         let mut counter = 1;
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
                 Ok(_) => break,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     candidate = dir.join(format!("Untitled {}.md", counter));
@@ -1852,9 +2052,16 @@ impl AppState {
     }
 
     /// Creates an empty `name`, `name 1`, ... folder inside `dir` and reveals it in the tree.
-    pub fn create_folder_in_dir(&mut self, dir: &std::path::Path, name: &str) -> Result<std::path::PathBuf, std::io::Error> {
+    pub fn create_folder_in_dir(
+        &mut self,
+        dir: &std::path::Path,
+        name: &str,
+    ) -> Result<std::path::PathBuf, std::io::Error> {
         if !dir.is_dir() {
-            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "Target directory does not exist"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Target directory does not exist",
+            ));
         }
         let mut candidate = dir.join(name);
         let mut counter = 1;
@@ -1877,7 +2084,9 @@ impl AppState {
     }
 
     pub fn rename_file(&mut self, new_name: &str) -> Result<(), std::io::Error> {
-        let Some(key) = self.active.clone() else { return Ok(()); };
+        let Some(key) = self.active.clone() else {
+            return Ok(());
+        };
         self.rename_document(&key, new_name).map(|_| ())
     }
 
@@ -1885,8 +2094,13 @@ impl AppState {
         if let DocKey::Path(path) = key {
             return self.rename_path(path, name);
         }
-        let doc = self.open_docs.iter_mut().find(|d| &d.key == key)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Document is no longer open"))?;
+        let doc = self
+            .open_docs
+            .iter_mut()
+            .find(|d| &d.key == key)
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "Document is no longer open")
+            })?;
         doc.doc.rename_scratch(name)?;
         Ok(None)
     }
@@ -1897,12 +2111,23 @@ impl AppState {
         validate_name(name)?;
         let metadata = fs::symlink_metadata(old)?;
         let is_dir = metadata.is_dir();
-        let parent = old.parent().filter(|_| old.file_name().is_some())
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Cannot rename a filesystem root"))?;
+        let parent = old
+            .parent()
+            .filter(|_| old.file_name().is_some())
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Cannot rename a filesystem root",
+                )
+            })?;
         let new = parent.join(if is_dir || !zmark_core::file_ops::is_markdown(old) {
             name.to_owned()
-        } else { markdown_name(name) });
-        if new == old { return Ok(None); }
+        } else {
+            markdown_name(name)
+        });
+        if new == old {
+            return Ok(None);
+        }
         let map = |p: &Path| remap_path(p, old, &new).unwrap_or_else(|| p.to_path_buf());
         let map_key = |key: &DocKey| match key {
             DocKey::Path(p) => DocKey::Path(map(p)),
@@ -1911,7 +2136,10 @@ impl AppState {
         let mut keys = HashSet::new();
         for doc in &self.open_docs {
             if !keys.insert(map_key(&doc.key)) {
-                return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "Target document is already open"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "Target document is already open",
+                ));
             }
         }
         let root_paths: Vec<PathBuf> = self.workspace_roots.iter().map(|r| map(&r.path)).collect();
@@ -1921,17 +2149,34 @@ impl AppState {
                 let other = resolve_cmp_path(other);
                 path.starts_with(&other) || other.starts_with(&path)
             }) {
-                return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "Target overlaps another workspace root"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "Target overlaps another workspace root",
+                ));
             }
         }
         self.sync_from_editor();
         rename_noreplace(old, &new)?;
         let mut warning = None;
         let preferences_path = map(&self.preferences_path);
-        let hidden_paths: Vec<_> = self.preferences.sidebar_hidden_paths.iter().map(|p| map(p)).collect();
-        let pinned_paths: Vec<_> = self.preferences.sidebar_pinned_paths.iter().map(|p| map(p)).collect();
+        let hidden_paths: Vec<_> = self
+            .preferences
+            .sidebar_hidden_paths
+            .iter()
+            .map(|p| map(p))
+            .collect();
+        let pinned_paths: Vec<_> = self
+            .preferences
+            .sidebar_pinned_paths
+            .iter()
+            .map(|p| map(p))
+            .collect();
         let changes_config = hidden_paths != self.preferences.sidebar_hidden_paths
-            || pinned_paths != self.preferences.sidebar_pinned_paths || root_paths.iter().zip(&self.workspace_roots).any(|(p, r)| p != &r.path)
+            || pinned_paths != self.preferences.sidebar_pinned_paths
+            || root_paths
+                .iter()
+                .zip(&self.workspace_roots)
+                .any(|(p, r)| p != &r.path)
             || preferences_path != self.preferences_path;
         if changes_config {
             let mut preferences = self.preferences.clone();
@@ -1963,7 +2208,9 @@ impl AppState {
             if let Some(path) = &mut doc.doc.path {
                 if let Some(mapped) = remap_path(path, old, &new) {
                     *path = mapped;
-                    if !path.is_file() { doc.doc.status = DocumentStatus::ConflictOnDisk; }
+                    if !path.is_file() {
+                        doc.doc.status = DocumentStatus::ConflictOnDisk;
+                    }
                 }
             }
         }
@@ -1971,14 +2218,23 @@ impl AppState {
         if let Some(pending) = &mut self.pending_close {
             pending.key = map_key(&pending.key);
             if let DocKey::Path(p) = &pending.key {
-                pending.title = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                pending.title = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
             }
         }
         fn migrate_tree(nodes: &mut [FileTreeNode], old: &Path, new: &Path) {
             for node in nodes {
                 if let Some(path) = zmark_core::file_ops::remap_path(&node.path, old, new) {
                     node.path = path;
-                    node.name = node.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    node.name = node
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
                 }
                 migrate_tree(&mut node.children, old, new);
             }
@@ -1991,9 +2247,12 @@ impl AppState {
             migrate_tree(&mut root.tree, old, &new);
         }
         if let Some(saved) = self.search_original_expanded.take() {
-            self.search_original_expanded = Some(saved.into_iter().map(|(root, paths)| {
-                (map(&root), paths.into_iter().map(|p| map(&p)).collect())
-            }).collect());
+            self.search_original_expanded = Some(
+                saved
+                    .into_iter()
+                    .map(|(root, paths)| (map(&root), paths.into_iter().map(|p| map(&p)).collect()))
+                    .collect(),
+            );
         }
         self.search_generation = self.search_generation.wrapping_add(1);
         self.search_in_progress = false;
@@ -2007,7 +2266,13 @@ impl AppState {
         self.sync_from_editor();
         let result = self.doc_mut().save();
         if result.is_ok() && self.editor.to_text() != self.doc().buffer {
-            let buffer = &self.open_docs.iter().find(|open| self.active.as_ref() == Some(&open.key)).unwrap().doc.buffer;
+            let buffer = &self
+                .open_docs
+                .iter()
+                .find(|open| self.active.as_ref() == Some(&open.key))
+                .unwrap()
+                .doc
+                .buffer;
             self.editor.reset_text(buffer);
         }
         result
@@ -2028,7 +2293,11 @@ impl AppState {
         let new_key = DocKey::Path(path.clone());
 
         // Check if destination path is already open in another document
-        if self.open_docs.iter().any(|d| d.key != *key && d.key == new_key) {
+        if self
+            .open_docs
+            .iter()
+            .any(|d| d.key != *key && d.key == new_key)
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 "A document with this path is already open in workspace",
@@ -2170,14 +2439,22 @@ impl AppState {
         let query_lower = self.search_query.to_lowercase();
 
         for res_root in result.roots {
-            if let Some(existing) = self.workspace_roots.iter_mut().find(|r| r.path == res_root.path) {
+            if let Some(existing) = self
+                .workspace_roots
+                .iter_mut()
+                .find(|r| r.path == res_root.path)
+            {
                 if existing.tree.is_empty() {
                     existing.tree = res_root.tree;
                     existing.deferred = res_root.deferred;
                     existing.is_expanded = res_root.is_expanded;
                     apply_expanded_paths(&mut existing.tree, &res_root.matching_expanded_paths);
                 } else {
-                    merge_node_trees(&mut existing.tree, res_root.tree, &res_root.matching_expanded_paths);
+                    merge_node_trees(
+                        &mut existing.tree,
+                        res_root.tree,
+                        &res_root.matching_expanded_paths,
+                    );
                     if res_root.is_expanded {
                         existing.is_expanded = true;
                     }
@@ -2197,7 +2474,8 @@ impl AppState {
         }
 
         self.scan_budget = result.scan_budget;
-        self.search_truncated = result.search_truncated || self.workspace_roots.iter().any(|r| r.truncated);
+        self.search_truncated =
+            result.search_truncated || self.workspace_roots.iter().any(|r| r.truncated);
         self.search_in_progress = false;
         true
     }
@@ -2226,7 +2504,9 @@ impl AppState {
         if self.search_query.is_empty() {
             return true;
         }
-        filename.to_lowercase().contains(&self.search_query.to_lowercase())
+        filename
+            .to_lowercase()
+            .contains(&self.search_query.to_lowercase())
     }
 
     pub fn has_search_matches(&self) -> bool {
@@ -2250,7 +2530,9 @@ impl AppState {
         }
         for open_doc in &self.open_docs {
             if open_doc.key.is_scratch() {
-                let title = open_doc.doc.display_name_with_fallback(self.strings.untitled_file);
+                let title = open_doc
+                    .doc
+                    .display_name_with_fallback(self.strings.untitled_file);
                 if title.to_lowercase().contains(&q) {
                     return true;
                 }
@@ -2362,7 +2644,8 @@ impl SearchJob {
 
             let total_entries = root.entries_used + entries_used;
             let total_files = root.files_used + files_used;
-            self.scan_budget.entries_left = self.scan_budget.entries_left.saturating_sub(entries_used);
+            self.scan_budget.entries_left =
+                self.scan_budget.entries_left.saturating_sub(entries_used);
             self.scan_budget.files_left = self.scan_budget.files_left.saturating_sub(files_used);
 
             if is_truncated {
@@ -2427,12 +2710,10 @@ pub fn scan_dir_for_search(
         dir_entries.push((p, name, file_type));
     }
 
-    dir_entries.sort_by(|a, b| {
-        match (a.2.is_dir(), b.2.is_dir()) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
-        }
+    dir_entries.sort_by(|a, b| match (a.2.is_dir(), b.2.is_dir()) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
     });
 
     let mut nodes = Vec::new();
@@ -2548,13 +2829,24 @@ fn merge_node_trees(
                     }
                     existing_node.children = children;
                 } else if !scanned_node.children.is_empty() {
-                    merge_node_trees(&mut existing_node.children, scanned_node.children, expanded_paths);
+                    merge_node_trees(
+                        &mut existing_node.children,
+                        scanned_node.children,
+                        expanded_paths,
+                    );
                 }
                 existing_node.has_notes = scanned_node.has_notes
-                    || existing_node.children.iter().any(|c| !c.is_dir || c.has_notes);
+                    || existing_node
+                        .children
+                        .iter()
+                        .any(|c| !c.is_dir || c.has_notes);
             }
         } else {
-            let parent_exists = scanned_node.path.parent().map(|p| p.exists()).unwrap_or(false);
+            let parent_exists = scanned_node
+                .path
+                .parent()
+                .map(|p| p.exists())
+                .unwrap_or(false);
             if scanned_node.path.exists() || !parent_exists {
                 let mut new_node = scanned_node;
                 if new_node.is_dir && expanded_paths.contains(&new_node.path) {
@@ -2629,7 +2921,10 @@ fn path_mtime(path: &Path) -> Option<String> {
     format_mtime(raw_mtime, std::time::SystemTime::now())
 }
 
-pub fn format_mtime(mtime: Option<std::time::SystemTime>, now: std::time::SystemTime) -> Option<String> {
+pub fn format_mtime(
+    mtime: Option<std::time::SystemTime>,
+    now: std::time::SystemTime,
+) -> Option<String> {
     use std::time::UNIX_EPOCH;
     let time = mtime?;
     let effective_time = if time > now { now } else { time };
@@ -2688,10 +2983,7 @@ pub fn format_mtime(mtime: Option<std::time::SystemTime>, now: std::time::System
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
 
-    Some(format!(
-        "{:04}/{:02}/{:02} {:02}:{:02}",
-        y, m, d, hour, min
-    ))
+    Some(format!("{:04}/{:02}/{:02} {:02}:{:02}", y, m, d, hour, min))
 }
 
 fn is_ignored_dir_entry_name(name: &str) -> bool {
@@ -2748,7 +3040,11 @@ fn dir_contains_supported_text(dir: &Path, max_depth: usize, probe_budget: &mut 
 
 fn tree_node_sort_group(node: &FileTreeNode) -> u8 {
     if node.is_dir {
-        if node.has_notes { 0 } else { 2 }
+        if node.has_notes {
+            0
+        } else {
+            2
+        }
     } else {
         1
     }
@@ -2795,12 +3091,10 @@ pub fn scan_root_layer(
         dir_entries.push((p, name, file_type));
     }
 
-    dir_entries.sort_by(|a, b| {
-        match (a.2.is_dir(), b.2.is_dir()) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
-        }
+    dir_entries.sort_by(|a, b| match (a.2.is_dir(), b.2.is_dir()) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
     });
 
     let mut nodes = Vec::new();
@@ -2844,9 +3138,7 @@ pub fn scan_root_layer(
                     truncated = true;
                     break;
                 }
-                let raw_mtime = fs::metadata(&p)
-                    .ok()
-                    .and_then(|m| m.modified().ok());
+                let raw_mtime = fs::metadata(&p).ok().and_then(|m| m.modified().ok());
                 let mtime = format_mtime(raw_mtime, std::time::SystemTime::now());
                 nodes.push(FileTreeNode {
                     path: p,
@@ -2950,7 +3242,10 @@ mod background_search_decoupling_tests {
             .tree
             .iter()
             .any(|n| n.name == "user_concurrent.md");
-        assert!(has_user_file, "Concurrent user file must NOT be lost when search result is applied");
+        assert!(
+            has_user_file,
+            "Concurrent user file must NOT be lost when search result is applied"
+        );
     }
 
     #[test]
@@ -2972,7 +3267,9 @@ mod background_search_decoupling_tests {
         // Simulate rename on disk and in state tree while search was running
         let file_b = root_dir.join("file_b.md");
         fs::rename(&file_a, &file_b).unwrap();
-        state.workspace_roots[0].tree.retain(|n| n.name != "file_a.md");
+        state.workspace_roots[0]
+            .tree
+            .retain(|n| n.name != "file_a.md");
         state.workspace_roots[0].tree.push(FileTreeNode {
             path: file_b.clone(),
             name: "file_b.md".to_string(),
@@ -2987,8 +3284,14 @@ mod background_search_decoupling_tests {
         assert!(applied);
 
         // file_a should NOT be resurrected because it no longer exists on disk
-        let has_file_a = state.workspace_roots[0].tree.iter().any(|n| n.name == "file_a.md");
-        let has_file_b = state.workspace_roots[0].tree.iter().any(|n| n.name == "file_b.md");
+        let has_file_a = state.workspace_roots[0]
+            .tree
+            .iter()
+            .any(|n| n.name == "file_a.md");
+        let has_file_b = state.workspace_roots[0]
+            .tree
+            .iter()
+            .any(|n| n.name == "file_b.md");
         assert!(!has_file_a, "file_a must not be resurrected after rename");
         assert!(has_file_b, "file_b must remain in workspace tree");
     }
@@ -3014,210 +3317,223 @@ mod background_search_decoupling_tests {
 #[cfg(test)]
 mod document_store_fixture_tests {
     use super::{AppState, DocKey, OpenDoc};
-    use zmark_core::document::{Document, DocumentStatus};
     use std::fs;
     use tempfile::tempdir;
+    use zmark_core::document::{Document, DocumentStatus};
 
-#[test]
-fn test_sidebar_draft_decentralization_lifecycle() {
-    let dir = tempdir().unwrap();
-    let initial_file = dir.path().join("initial_doc.md");
-    fs::write(&initial_file, "# Initial Document\n\nExisting content.").unwrap();
+    #[test]
+    fn test_sidebar_draft_decentralization_lifecycle() {
+        let dir = tempdir().unwrap();
+        let initial_file = dir.path().join("initial_doc.md");
+        fs::write(&initial_file, "# Initial Document\n\nExisting content.").unwrap();
 
-    let doc = Document::from_file(initial_file.clone()).unwrap();
-    let mut state = AppState::new_isolated(doc);
+        let doc = Document::from_file(initial_file.clone()).unwrap();
+        let mut state = AppState::new_isolated(doc);
 
-    // 1. Initial clean state: when user has only opened a file, open_docs has no DocKey::Scratch
-    assert_eq!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        false,
-        "Initial state with opened file document must contain zero Scratch documents"
-    );
+        // 1. Initial clean state: when user has only opened a file, open_docs has no DocKey::Scratch
+        assert_eq!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            false,
+            "Initial state with opened file document must contain zero Scratch documents"
+        );
 
-    // 2. Draft creation with explicit DocKey::Scratch(0)
-    let scratch_doc = Document::new_scratch();
-    let scratch_zero = DocKey::Scratch(0);
-    state.open_docs.push(OpenDoc {
-        key: scratch_zero.clone(),
-        doc: scratch_doc,
-        session: None,
-    });
-    state.active = Some(scratch_zero.clone());
+        // 2. Draft creation with explicit DocKey::Scratch(0)
+        let scratch_doc = Document::new_scratch();
+        let scratch_zero = DocKey::Scratch(0);
+        state.open_docs.push(OpenDoc {
+            key: scratch_zero.clone(),
+            doc: scratch_doc,
+            session: None,
+        });
+        state.active = Some(scratch_zero.clone());
 
-    // Assert scratch item is detected
-    assert!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        "Scratch item must be detected in open_docs after draft creation"
-    );
-    assert!(
-        state.open_docs.iter().any(|d| d.key == scratch_zero),
-        "DocKey::Scratch(0) must exist in open_docs"
-    );
+        // Assert scratch item is detected
+        assert!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            "Scratch item must be detected in open_docs after draft creation"
+        );
+        assert!(
+            state.open_docs.iter().any(|d| d.key == scratch_zero),
+            "DocKey::Scratch(0) must exist in open_docs"
+        );
 
-    // 3. Save as file: state.save_doc_as(&DocKey::Scratch(0), target_path)
-    let target_path = dir.path().join("promoted_draft.md");
-    state
-        .save_doc_as(&scratch_zero, target_path.clone())
-        .expect("save_doc_as should succeed for scratch document");
-
-    // Assert DocKey::Scratch(0) is completely removed from open_docs
-    assert!(
-        !state.open_docs.iter().any(|d| d.key == scratch_zero),
-        "DocKey::Scratch(0) must be completely removed from open_docs after save_doc_as"
-    );
-
-    // Target document exists with DocKey::Path
-    assert!(
+        // 3. Save as file: state.save_doc_as(&DocKey::Scratch(0), target_path)
+        let target_path = dir.path().join("promoted_draft.md");
         state
+            .save_doc_as(&scratch_zero, target_path.clone())
+            .expect("save_doc_as should succeed for scratch document");
+
+        // Assert DocKey::Scratch(0) is completely removed from open_docs
+        assert!(
+            !state.open_docs.iter().any(|d| d.key == scratch_zero),
+            "DocKey::Scratch(0) must be completely removed from open_docs after save_doc_as"
+        );
+
+        // Target document exists with DocKey::Path
+        assert!(
+            state
+                .open_docs
+                .iter()
+                .any(|d| d.key == DocKey::Path(target_path.clone())),
+            "Target document with DocKey::Path must exist in open_docs"
+        );
+
+        // Assert draft no longer appears in draft items list
+        assert_eq!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            false,
+            "No scratch documents should remain in open_docs after saving as file"
+        );
+
+        // 4. Draft closing: state.close_document_forced(&DocKey::Scratch(0))
+        // Create another draft with Scratch(0) to verify forced closure
+        state.open_docs.push(OpenDoc {
+            key: DocKey::Scratch(0),
+            doc: Document::new_scratch(),
+            session: None,
+        });
+        assert!(state.open_docs.iter().any(|d| d.key == DocKey::Scratch(0)));
+
+        state.close_document_forced(&DocKey::Scratch(0));
+        assert!(
+            !state.open_docs.iter().any(|d| d.key == DocKey::Scratch(0)),
+            "DocKey::Scratch(0) must be removed after close_document_forced"
+        );
+        assert_eq!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            false,
+            "Zero-draft state must be fully restored after closing draft"
+        );
+
+        // 5. Dynamic draft lifecycle via state.focus_or_create_draft()
+        state.focus_or_create_draft();
+        assert!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            "focus_or_create_draft must instantiate a scratch document"
+        );
+        let dynamic_scratch_key = state
             .open_docs
             .iter()
-            .any(|d| d.key == DocKey::Path(target_path.clone())),
-        "Target document with DocKey::Path must exist in open_docs"
-    );
+            .find(|d| d.key.is_scratch())
+            .map(|d| d.key.clone())
+            .expect("Dynamic scratch key must exist");
 
-    // Assert draft no longer appears in draft items list
-    assert_eq!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        false,
-        "No scratch documents should remain in open_docs after saving as file"
-    );
+        // Re-focusing does not create duplicates (singleton draft slot)
+        state.focus_or_create_draft();
+        assert_eq!(
+            state
+                .open_docs
+                .iter()
+                .filter(|d| d.key.is_scratch())
+                .count(),
+            1,
+            "Focusing draft again must not spawn duplicate draft items"
+        );
 
-    // 4. Draft closing: state.close_document_forced(&DocKey::Scratch(0))
-    // Create another draft with Scratch(0) to verify forced closure
-    state.open_docs.push(OpenDoc {
-        key: DocKey::Scratch(0),
-        doc: Document::new_scratch(),
-        session: None,
-    });
-    assert!(state.open_docs.iter().any(|d| d.key == DocKey::Scratch(0)));
+        // Closing the dynamic draft recovers zero-draft state
+        state.close_document_forced(&dynamic_scratch_key);
+        assert_eq!(
+            state.open_docs.iter().any(|d| d.key.is_scratch()),
+            false,
+            "Closing dynamic draft must recover zero-draft state"
+        );
+    }
 
-    state.close_document_forced(&DocKey::Scratch(0));
-    assert!(
-        !state.open_docs.iter().any(|d| d.key == DocKey::Scratch(0)),
-        "DocKey::Scratch(0) must be removed after close_document_forced"
-    );
-    assert_eq!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        false,
-        "Zero-draft state must be fully restored after closing draft"
-    );
+    #[test]
+    fn test_matching_across_roots_loose_and_drafts() {
+        let tmp = tempdir().unwrap();
+        let doc_path = tmp.path().join("main.md");
+        fs::write(&doc_path, "# Main Document").unwrap();
 
-    // 5. Dynamic draft lifecycle via state.focus_or_create_draft()
-    state.focus_or_create_draft();
-    assert!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        "focus_or_create_draft must instantiate a scratch document"
-    );
-    let dynamic_scratch_key = state
-        .open_docs
-        .iter()
-        .find(|d| d.key.is_scratch())
-        .map(|d| d.key.clone())
-        .expect("Dynamic scratch key must exist");
+        let doc = Document::from_file(doc_path.clone()).unwrap();
+        let mut state = AppState::new_isolated(doc);
 
-    // Re-focusing does not create duplicates (singleton draft slot)
-    state.focus_or_create_draft();
-    assert_eq!(
-        state.open_docs.iter().filter(|d| d.key.is_scratch()).count(),
-        1,
-        "Focusing draft again must not spawn duplicate draft items"
-    );
+        // 1. Workspace root matching
+        let root_dir = tmp.path().join("workspace");
+        fs::create_dir_all(&root_dir).unwrap();
+        let ws_file = root_dir.join("workspace_notes.md");
+        fs::write(&ws_file, "# Notes").unwrap();
+        state.add_workspace_root(root_dir).unwrap();
 
-    // Closing the dynamic draft recovers zero-draft state
-    state.close_document_forced(&dynamic_scratch_key);
-    assert_eq!(
-        state.open_docs.iter().any(|d| d.key.is_scratch()),
-        false,
-        "Closing dynamic draft must recover zero-draft state"
-    );
-}
+        state.set_search_query("workspace_notes");
+        assert!(
+            state.has_search_matches(),
+            "Should match file in workspace root"
+        );
 
-#[test]
-fn test_matching_across_roots_loose_and_drafts() {
-    let tmp = tempdir().unwrap();
-    let doc_path = tmp.path().join("main.md");
-    fs::write(&doc_path, "# Main Document").unwrap();
+        // 2. Loose docs matching (external file opened)
+        let ext_path = tmp.path().join("external_loose.md");
+        fs::write(&ext_path, "# External").unwrap();
+        let ext_doc = Document::from_file(ext_path.clone()).unwrap();
+        state.open_docs.push(OpenDoc {
+            key: DocKey::Path(ext_path),
+            doc: ext_doc,
+            session: None,
+        });
 
-    let doc = Document::from_file(doc_path.clone()).unwrap();
-    let mut state = AppState::new_isolated(doc);
+        state.set_search_query("external_loose");
+        assert!(state.has_search_matches(), "Should match loose doc");
 
-    // 1. Workspace root matching
-    let root_dir = tmp.path().join("workspace");
-    fs::create_dir_all(&root_dir).unwrap();
-    let ws_file = root_dir.join("workspace_notes.md");
-    fs::write(&ws_file, "# Notes").unwrap();
-    state.add_workspace_root(root_dir).unwrap();
+        // 3. Draft matching: match filenames only; do NOT match draft content's first heading
+        let mut scratch_doc = Document::new_scratch();
+        scratch_doc.update_buffer("# My Daily Scratch\nDraft content".to_string());
+        state.open_docs.push(OpenDoc {
+            key: DocKey::Scratch(99),
+            doc: scratch_doc,
+            session: None,
+        });
 
-    state.set_search_query("workspace_notes");
-    assert!(state.has_search_matches(), "Should match file in workspace root");
+        state.set_search_query("Daily");
+        assert!(
+            !state.has_search_matches(),
+            "Filename search must NOT match scratch draft first heading"
+        );
 
-    // 2. Loose docs matching (external file opened)
-    let ext_path = tmp.path().join("external_loose.md");
-    fs::write(&ext_path, "# External").unwrap();
-    let ext_doc = Document::from_file(ext_path.clone()).unwrap();
-    state.open_docs.push(OpenDoc {
-        key: DocKey::Path(ext_path),
-        doc: ext_doc,
-        session: None,
-    });
+        // A named draft is searchable by filename, never by its first heading.
+        state.focus_or_create_draft();
+        let draft = state.active_key().cloned().unwrap();
+        state.rename_document(&draft, "Daily notes").unwrap();
+        state.set_search_query("Daily notes");
+        assert!(
+            state.has_search_matches(),
+            "Should match the draft filename"
+        );
 
-    state.set_search_query("external_loose");
-    assert!(state.has_search_matches(), "Should match loose doc");
+        // 4. Non-matching query
+        state.set_search_query("completely_nonexistent_token_98765");
+        assert!(
+            !state.has_search_matches(),
+            "Should not match nonexistent file"
+        );
+    }
 
-    // 3. Draft matching: match filenames only; do NOT match draft content's first heading
-    let mut scratch_doc = Document::new_scratch();
-    scratch_doc.update_buffer("# My Daily Scratch\nDraft content".to_string());
-    state.open_docs.push(OpenDoc {
-        key: DocKey::Scratch(99),
-        doc: scratch_doc,
-        session: None,
-    });
-
-    state.set_search_query("Daily");
-    assert!(
-        !state.has_search_matches(),
-        "Filename search must NOT match scratch draft first heading"
-    );
-
-    // A named draft is searchable by filename, never by its first heading.
-    state.focus_or_create_draft();
-    let draft = state.active_key().cloned().unwrap();
-    state.rename_document(&draft, "Daily notes").unwrap();
-    state.set_search_query("Daily notes");
-    assert!(state.has_search_matches(), "Should match the draft filename");
-
-    // 4. Non-matching query
-    state.set_search_query("completely_nonexistent_token_98765");
-    assert!(!state.has_search_matches(), "Should not match nonexistent file");
-}
-
-#[test]
-fn background_disk_conflict_survives_switching_without_losing_local_text() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = dir.path().join("first.md");
-    let second = dir.path().join("second.md");
-    fs::write(&first, "original").unwrap();
-    fs::write(&second, "second").unwrap();
-    let mut state = AppState::new_isolated(Document::from_file(first.clone()).unwrap());
-    state.editor.insert_text(" local");
-    state.sync_from_editor();
-    let local = state.editor.to_text();
-    let key = DocKey::Path(first.clone());
-    state.open_file(second).unwrap();
-    fs::write(&first, "external change").unwrap();
-    let doc = &mut state
-        .open_docs
-        .iter_mut()
-        .find(|doc| doc.key == key)
-        .unwrap()
-        .doc;
-    doc.handle_disk_change(fs::read_to_string(&first).unwrap());
-    assert_eq!(doc.status, DocumentStatus::ConflictOnDisk);
-    state.switch_document(&key);
-    assert!(state.has_conflict());
-    assert_eq!(state.editor.to_text(), local);
-    assert_eq!(fs::read_to_string(first).unwrap(), "external change");
-}
+    #[test]
+    fn background_disk_conflict_survives_switching_without_losing_local_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.md");
+        let second = dir.path().join("second.md");
+        fs::write(&first, "original").unwrap();
+        fs::write(&second, "second").unwrap();
+        let mut state = AppState::new_isolated(Document::from_file(first.clone()).unwrap());
+        state.editor.insert_text(" local");
+        state.sync_from_editor();
+        let local = state.editor.to_text();
+        let key = DocKey::Path(first.clone());
+        state.open_file(second).unwrap();
+        fs::write(&first, "external change").unwrap();
+        let doc = &mut state
+            .open_docs
+            .iter_mut()
+            .find(|doc| doc.key == key)
+            .unwrap()
+            .doc;
+        doc.handle_disk_change(fs::read_to_string(&first).unwrap());
+        assert_eq!(doc.status, DocumentStatus::ConflictOnDisk);
+        state.switch_document(&key);
+        assert!(state.has_conflict());
+        assert_eq!(state.editor.to_text(), local);
+        assert_eq!(fs::read_to_string(first).unwrap(), "external change");
+    }
 }
 
 #[cfg(test)]
@@ -3252,9 +3568,20 @@ mod session_restore_tests {
             prefs_path,
         );
         assert!(next.restore_session());
-        let open: Vec<_> = next.open_documents().iter().filter_map(|d| d.doc.path.clone()).collect();
-        assert_eq!(open, vec![a.canonicalize().unwrap(), b.canonicalize().unwrap()]);
-        assert_eq!(next.open_documents().len(), 3, "the welcome guide stays until the user closes it");
+        let open: Vec<_> = next
+            .open_documents()
+            .iter()
+            .filter_map(|d| d.doc.path.clone())
+            .collect();
+        assert_eq!(
+            open,
+            vec![a.canonicalize().unwrap(), b.canonicalize().unwrap()]
+        );
+        assert_eq!(
+            next.open_documents().len(),
+            3,
+            "the welcome guide stays until the user closes it"
+        );
         assert_eq!(next.doc().path, Some(a.canonicalize().unwrap()));
     }
 
@@ -3263,7 +3590,10 @@ mod session_restore_tests {
         let dir = tempfile::tempdir().unwrap();
         let prefs_path = dir.path().join("config.toml");
         // Pin the locale: `Auto` follows `LANG`, and the restored guide must match.
-        let prefs = Preferences { locale: SupportedLocale::En, ..Preferences::default() };
+        let prefs = Preferences {
+            locale: SupportedLocale::En,
+            ..Preferences::default()
+        };
         let mut state = AppState::new_with_preferences_at(
             crate::welcome::document(SupportedLocale::En),
             prefs,
@@ -3276,6 +3606,9 @@ mod session_restore_tests {
 
         state.restore_welcome().unwrap();
         assert!(!Preferences::load_or_default_from_path(&prefs_path).welcome_dismissed);
-        assert_eq!(state.doc().buffer, crate::welcome::document(SupportedLocale::En).buffer);
+        assert_eq!(
+            state.doc().buffer,
+            crate::welcome::document(SupportedLocale::En).buffer
+        );
     }
 }

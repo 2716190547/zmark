@@ -7,7 +7,6 @@
 //! and derives every scroll position from prefix sums instead of measured-only
 //! offsets. It is intentionally local: no new GPUI version or dependency.
 
-use zmark_core::ast::{flatten_block, BlockElement, ParsedDocument};
 use gpui::{point, px, size, Bounds, ListOffset, Pixels, Point, ScrollHandle, Size};
 use std::{
     cell::{Cell, RefCell},
@@ -15,6 +14,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use zmark_core::ast::{flatten_block, BlockElement, ParsedDocument};
 
 const DEFAULT_ITEM_HEIGHT: f32 = 40.0;
 
@@ -321,11 +321,12 @@ impl PreviewScrollState {
             // change those heights are stale but far closer than an estimate.
             // After `restore` there is no AST to compare; the caller vouched
             // that the source is unchanged, so heights apply one-to-one.
-            self.measured = if self.measured_ast.is_none() && self.measured.len() == parsed.blocks.len() {
-                std::mem::take(&mut self.measured)
-            } else {
-                carry_measured(self.measured_ast.as_deref(), &self.measured, parsed)
-            };
+            self.measured =
+                if self.measured_ast.is_none() && self.measured.len() == parsed.blocks.len() {
+                    std::mem::take(&mut self.measured)
+                } else {
+                    carry_measured(self.measured_ast.as_deref(), &self.measured, parsed)
+                };
             self.last_font_key = font_key;
             self.pending.borrow_mut().clear();
             self.last_parsed_ptr = ptr;
@@ -333,11 +334,18 @@ impl PreviewScrollState {
         }
         self.padding_top = rem * 1.5;
         self.padding_bottom = rem * 1.5;
-        self.sizes = estimate_sizes(parsed, max_width, font_size, line_height, rem, self.reading_mode)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, estimate)| self.measured.get(ix).copied().flatten().unwrap_or(estimate))
-            .collect();
+        self.sizes = estimate_sizes(
+            parsed,
+            max_width,
+            font_size,
+            line_height,
+            rem,
+            self.reading_mode,
+        )
+        .into_iter()
+        .enumerate()
+        .map(|(ix, estimate)| self.measured.get(ix).copied().flatten().unwrap_or(estimate))
+        .collect();
         self.recompute();
         self.layout_key = key;
         let new_offset = if let Some((ix, progress)) = self.pending_restore.take() {
@@ -492,7 +500,8 @@ impl PreviewScrollState {
         let h = self.sizes.get(ix).copied().unwrap_or(0.0).max(1.0);
         let progress = (f32::from(top.offset_in_item) / h).clamp(0.0, 1.0);
         self.set_scroll_offset(self.offset_for_block(ix, progress));
-        self.logical_override.set(Some((self.offset(), ix, progress)));
+        self.logical_override
+            .set(Some((self.offset(), ix, progress)));
     }
 
     pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
@@ -578,14 +587,28 @@ impl gpui_component::scroll::ScrollbarHandle for PreviewScrollState {
 
 /// Maps measured heights from `old` onto `new` for blocks that did not change:
 /// the common prefix and the common suffix. Edited blocks start unmeasured.
-fn carry_measured(old: Option<&ParsedDocument>, measured: &[Option<f32>], new: &ParsedDocument) -> Vec<Option<f32>> {
+fn carry_measured(
+    old: Option<&ParsedDocument>,
+    measured: &[Option<f32>],
+    new: &ParsedDocument,
+) -> Vec<Option<f32>> {
     let mut out = vec![None; new.blocks.len()];
-    let Some(old) = old else { return out; };
-    if old.blocks.len() != measured.len() { return out; }
+    let Some(old) = old else {
+        return out;
+    };
+    if old.blocks.len() != measured.len() {
+        return out;
+    }
     let (a, b) = (&old.blocks, &new.blocks);
     let prefix = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
     let max_suffix = a.len().min(b.len()) - prefix;
-    let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
+    let suffix = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take(max_suffix)
+        .take_while(|(x, y)| x == y)
+        .count();
     out[..prefix].copy_from_slice(&measured[..prefix]);
     for k in 0..suffix {
         out[b.len() - 1 - k] = measured[a.len() - 1 - k];
@@ -713,22 +736,33 @@ mod tests {
         let max = state.max_scroll();
         state.scroll.set_offset(point(px(0.), px(-(max + 500.0))));
         let (range, _) = state.visible_range(32.0);
-        assert!((state.offset() - max).abs() < 0.01, "offset {} not clamped to {max}", state.offset());
+        assert!(
+            (state.offset() - max).abs() < 0.01,
+            "offset {} not clamped to {max}",
+            state.offset()
+        );
         // A unit test has no viewport (height 0), so at the end nothing is visible and the
         // range is empty at the block count; a non-empty range must not start below the top.
         assert!(
-            state.origins.get(range.start).is_none_or(|origin| *origin <= max),
+            state
+                .origins
+                .get(range.start)
+                .is_none_or(|origin| *origin <= max),
             "range {range:?} starts below the viewport top"
         );
     }
 
     #[test]
     fn restore_reuses_heights_and_scroll_position() {
-        let source = (0..30).map(|i| format!("Paragraph {i}\n\n")).collect::<String>();
+        let source = (0..30)
+            .map(|i| format!("Paragraph {i}\n\n"))
+            .collect::<String>();
         let parsed = Arc::new(zmark_core::ast::parse_markdown(&source));
         let mut state = PreviewScrollState::new();
         state.ensure_layout(&parsed, 900.0, 14.0, 1.5, 16.0);
-        for ix in 0..30 { state.measurement_sink().borrow_mut().push((ix, 90.0)); }
+        for ix in 0..30 {
+            state.measurement_sink().borrow_mut().push((ix, 90.0));
+        }
         state.apply_measured(None);
         state.set_scroll_offset(state.offset_for_block(12, 0.5));
         let snapshot = state.snapshot();
@@ -745,13 +779,19 @@ mod tests {
         let old = zmark_core::ast::parse_markdown("a\n\n- [ ] b\n\nc\n\nd\n");
         let new = zmark_core::ast::parse_markdown("a\n\n- [x] b\n\nc\n\nd\n");
         let measured = vec![Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
-        assert_eq!(carry_measured(Some(&old), &measured, &new), vec![Some(10.0), None, Some(30.0), Some(40.0)]);
+        assert_eq!(
+            carry_measured(Some(&old), &measured, &new),
+            vec![Some(10.0), None, Some(30.0), Some(40.0)]
+        );
         assert_eq!(carry_measured(Some(&old), &measured, &old), measured);
         // Inserting before a block keeps the suffix. The old list is not part of it: a task
         // item carries its marker's source byte range, which the insertion shifts, so that
         // block is measured again (harmless: only its own height is re-measured).
         let inserted = zmark_core::ast::parse_markdown("a\n\nnew\n\n- [ ] b\n\nc\n\nd\n");
-        assert_eq!(carry_measured(Some(&old), &measured, &inserted), vec![Some(10.0), None, None, Some(30.0), Some(40.0)]);
+        assert_eq!(
+            carry_measured(Some(&old), &measured, &inserted),
+            vec![Some(10.0), None, None, Some(30.0), Some(40.0)]
+        );
         // Blocks without source ranges survive an insertion before them.
         let plain_old = zmark_core::ast::parse_markdown("a\n\nb\n\nc\n\nd\n");
         let plain_new = zmark_core::ast::parse_markdown("a\n\nnew\n\nb\n\nc\n\nd\n");

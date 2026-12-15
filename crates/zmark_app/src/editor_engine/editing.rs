@@ -102,12 +102,14 @@ impl EditorEngine {
                     self.revision += 1;
                 }
                 self.clear_selection();
-                (self.cursor_line, self.cursor_col) = (start.0, start.1 + replacement.chars().count());
+                (self.cursor_line, self.cursor_col) =
+                    (start.0, start.1 + replacement.chars().count());
                 return Ok(());
             }
         }
         let source = self.to_text();
-        let mut updated = String::with_capacity(source.len().saturating_add(inserted_bytes.unwrap()));
+        let mut updated =
+            String::with_capacity(source.len().saturating_add(inserted_bytes.unwrap()));
         let mut previous_byte = 0;
         let mut carets = Vec::with_capacity(ranges.len());
         let mut delta: isize = 0;

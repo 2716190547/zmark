@@ -64,7 +64,8 @@ pub enum SourceCommand {
 
 fn chars_in_lines(lines: &[String]) -> impl Iterator<Item = char> + '_ {
     lines.iter().enumerate().flat_map(move |(index, line)| {
-        line.chars().chain((index + 1 < lines.len()).then_some('\n'))
+        line.chars()
+            .chain((index + 1 < lines.len()).then_some('\n'))
     })
 }
 
@@ -189,7 +190,11 @@ impl WorkspaceView {
 
     /// Row geometry for hit testing and IME bounds: the block editor's while it is open.
     fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
-        if self.block_edit.is_some() { &self.block_rows } else { &self.source_rows }
+        if self.block_edit.is_some() {
+            &self.block_rows
+        } else {
+            &self.source_rows
+        }
     }
 
     pub fn source_display_lines(&self) -> Arc<Vec<String>> {
@@ -212,7 +217,8 @@ impl WorkspaceView {
         };
         let mut ranges = composition.ranges[..composition.ranges.len() - 1].to_vec();
         if composition.selected.start != composition.selected.end {
-            let start = utf16_to_char(composition.text.chars(), composition.selected.start).unwrap();
+            let start =
+                utf16_to_char(composition.text.chars(), composition.selected.start).unwrap();
             let end = utf16_to_char(composition.text.chars(), composition.selected.end).unwrap();
             ranges.push(composition.active.start + start..composition.active.start + end);
         }
@@ -238,13 +244,13 @@ impl WorkspaceView {
     }
 
     pub fn release_source_drag(&mut self, button: MouseButton) {
-        let click = self
-            .source_click_after_composition
-            .take()
-            .map(|(event, released, in_block)| {
-                let released = released || event.button == button;
-                (event, released, in_block)
-            });
+        let click =
+            self.source_click_after_composition
+                .take()
+                .map(|(event, released, in_block)| {
+                    let released = released || event.button == button;
+                    (event, released, in_block)
+                });
         self.end_source_drag();
         self.source_click_after_composition = click;
     }
@@ -298,7 +304,8 @@ impl WorkspaceView {
                 // only trusted while the lines above it are untouched.
                 if let Some(edit) = &self.block_edit {
                     if self.state.editor.lines.len() <= edit.start_line
-                        || self.state.editor.offset_for_position((edit.start_line, 0)) != edit.start_offset
+                        || self.state.editor.offset_for_position((edit.start_line, 0))
+                            != edit.start_offset
                     {
                         self.discard_block_edit();
                         self.parse_now_and_refresh();
@@ -322,9 +329,16 @@ impl WorkspaceView {
             }
             SourceCommand::SelectAll => match self.block_edit.clone() {
                 Some(edit) => {
-                    let end = edit.end_line(self.state.editor.lines.len()).unwrap_or(edit.start_line);
-                    let stop = self.state.editor.offset_for_position((end, self.state.editor.line_len(end)));
-                    self.state.editor.set_selection_offsets(edit.start_offset, stop, false);
+                    let end = edit
+                        .end_line(self.state.editor.lines.len())
+                        .unwrap_or(edit.start_line);
+                    let stop = self
+                        .state
+                        .editor
+                        .offset_for_position((end, self.state.editor.line_len(end)));
+                    self.state
+                        .editor
+                        .set_selection_offsets(edit.start_offset, stop, false);
                 }
                 None => self.state.editor.select_all(),
             },
@@ -386,12 +400,19 @@ impl WorkspaceView {
         }
         if self.block_edit.is_some() && self.source_composition.is_none() {
             let revision = self.state.editor.revision;
-            let at_start = || self.state.editor.selection().is_none()
-                && self.state.editor.offset_for_position(self.state.editor.cursor())
-                    == self.block_edit.as_ref().map_or(0, |e| e.start_offset);
+            let at_start = || {
+                self.state.editor.selection().is_none()
+                    && self
+                        .state
+                        .editor
+                        .offset_for_position(self.state.editor.cursor())
+                        == self.block_edit.as_ref().map_or(0, |e| e.start_offset)
+            };
             let at_end = || {
                 let edit = self.block_edit.as_ref().unwrap();
-                let end = edit.end_line(self.state.editor.lines.len()).unwrap_or(edit.start_line);
+                let end = edit
+                    .end_line(self.state.editor.lines.len())
+                    .unwrap_or(edit.start_line);
                 self.state.editor.selection().is_none()
                     && self.state.editor.cursor() == (end, self.state.editor.line_len(end))
             };
@@ -1134,14 +1155,18 @@ impl EntityInputHandler for WorkspaceView {
             .selection()
             .map_or(cursor..cursor, |(start, end)| start..end);
         Some(UTF16Selection {
-            range: char_to_utf16(chars_in_lines(&lines), range.start)..char_to_utf16(chars_in_lines(&lines), range.end),
+            range: char_to_utf16(chars_in_lines(&lines), range.start)
+                ..char_to_utf16(chars_in_lines(&lines), range.end),
             reversed: self.state.editor.selection_reversed(),
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let composition = self.source_composition.as_ref()?;
-        let start = char_to_utf16(chars_in_lines(&composition.display), composition.active.start);
+        let start = char_to_utf16(
+            chars_in_lines(&composition.display),
+            composition.active.start,
+        );
         Some(start..start + composition.text.encode_utf16().count())
     }
 
@@ -1434,7 +1459,10 @@ mod source_link_tests {
         // Clicking "and" (col 5) must not match `[b](...)`.
         assert_eq!(source_link_at(line, 5), None);
         // Clicking inside `[b](...)` (col 9) must match.
-        assert_eq!(source_link_at(line, 9).as_deref(), Some("https://example.com"));
+        assert_eq!(
+            source_link_at(line, 9).as_deref(),
+            Some("https://example.com")
+        );
     }
 
     #[test]

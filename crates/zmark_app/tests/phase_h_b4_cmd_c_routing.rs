@@ -6,11 +6,13 @@
 //!
 //! Baseline e939a32: case 1 (Split, editor focused) FAILS; cases 2..4 PASS.
 
+use gpui::{ClipboardItem, Focusable, TestAppContext, VisualTestContext};
 use zmark_app::state::{AppState, ViewMode};
-use zmark_app::views::preview::{PreviewCharPosition, PreviewSelection, serialize_preview_selection};
+use zmark_app::views::preview::{
+    serialize_preview_selection, PreviewCharPosition, PreviewSelection,
+};
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{ClipboardItem, Focusable, TestAppContext, VisualTestContext};
 
 const SENTINEL: &str = "SENTINEL-NOT-COPIED";
 const MD: &str = "# Title one\n\nSecond paragraph text\n";
@@ -55,7 +57,8 @@ impl Harness {
     }
 
     fn seed_clipboard(&self, cx: &mut VisualTestContext) {
-        cx.cx.update(|app| app.write_to_clipboard(ClipboardItem::new_string(SENTINEL.to_string())));
+        cx.cx
+            .update(|app| app.write_to_clipboard(ClipboardItem::new_string(SENTINEL.to_string())));
     }
 
     fn clipboard(&self, cx: &mut VisualTestContext) -> Option<String> {
@@ -114,8 +117,15 @@ async fn green_preview_mode_copies_exact_selection(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("secondary-c");
     cx.run_until_parked();
     let got = h.clipboard(cx);
-    println!("B4-GREEN preview mode: clipboard={:?} (expected \"Title\")", got);
-    assert_eq!(got.as_deref(), Some("Title"), "Preview mode must copy exactly the selected range");
+    println!(
+        "B4-GREEN preview mode: clipboard={:?} (expected \"Title\")",
+        got
+    );
+    assert_eq!(
+        got.as_deref(),
+        Some("Title"),
+        "Preview mode must copy exactly the selected range"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +140,11 @@ async fn green_source_mode_never_copies_preview_selection(cx: &mut TestAppContex
     cx.run_until_parked();
     let got = h.clipboard(cx);
     println!("B4-GREEN source mode: clipboard={:?}", got);
-    assert_ne!(got.as_deref(), Some("Title"), "Source mode must not copy the preview selection");
+    assert_ne!(
+        got.as_deref(),
+        Some("Title"),
+        "Source mode must not copy the preview selection"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +173,9 @@ async fn green_search_focus_copies_query(cx: &mut TestAppContext) {
     h.seed_clipboard(cx);
     cx.simulate_keystrokes("secondary-c");
     cx.run_until_parked();
-    assert_eq!(h.clipboard(cx).as_deref(), Some("query中文"),
-        "the focused file-name input must copy its query, never the stale preview selection");
+    assert_eq!(
+        h.clipboard(cx).as_deref(),
+        Some("query中文"),
+        "the focused file-name input must copy its query, never the stale preview selection"
+    );
 }

@@ -1,21 +1,21 @@
 use gpui::prelude::*;
 use gpui::*;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 use zmark_core::ast::{BlockElement, InlineGroup, InlineItem, ParsedDocument};
 use zmark_core::i18n::I18nStrings;
 use zmark_core::mermaid::DiagramStyle;
-use std::hash::{Hash, Hasher};
-use std::sync::Arc;
 
 use crate::theme::ThemeColors;
 use crate::views::ui_rem;
 
-mod selection;
-mod mermaid;
-mod virtual_list;
 mod measured_blocks;
+mod mermaid;
+mod selection;
+mod virtual_list;
+pub use measured_blocks::HeightMotion;
 pub use selection::*;
 pub use virtual_list::*;
-pub use measured_blocks::HeightMotion;
 
 /// Block-editor transition passed to the preview: the eased height group and
 /// whether the editor is opening (crossfade from the rendered block) or closing
@@ -31,15 +31,28 @@ pub type OnCopyCallback = Arc<dyn Fn(String, u64, &mut Window, &mut App) + Send 
 /// whose callback hash is the diagram source hash).
 pub const LOCAL_IMAGE_LIGHTBOX_HASH: u64 = 0;
 
-pub type OnOpenLightboxCallback = Arc<dyn Fn(std::path::PathBuf, u64, Option<(f32, f32)>, &mut Window, &mut App) + Send + Sync>;
-pub type OnPreviewSelectionCallback = Arc<dyn Fn(Option<PreviewSelection>, bool, &mut Window, &mut App) + Send + Sync>;
+pub type OnOpenLightboxCallback =
+    Arc<dyn Fn(std::path::PathBuf, u64, Option<(f32, f32)>, &mut Window, &mut App) + Send + Sync>;
+pub type OnPreviewSelectionCallback =
+    Arc<dyn Fn(Option<PreviewSelection>, bool, &mut Window, &mut App) + Send + Sync>;
 /// Toggles a task item: marker source range, current checked state.
-pub type OnToggleTaskCallback = Arc<dyn Fn(std::ops::Range<usize>, bool, &mut Window, &mut App) + Send + Sync>;
-pub type OnImageRecoveryCallback = Arc<dyn Fn(std::ops::Range<usize>, String, crate::local_images::RecoveryCandidate, &mut Window, &mut App) + Send + Sync>;
+pub type OnToggleTaskCallback =
+    Arc<dyn Fn(std::ops::Range<usize>, bool, &mut Window, &mut App) + Send + Sync>;
+pub type OnImageRecoveryCallback = Arc<
+    dyn Fn(
+            std::ops::Range<usize>,
+            String,
+            crate::local_images::RecoveryCandidate,
+            &mut Window,
+            &mut App,
+        ) + Send
+        + Sync,
+>;
 pub type OnSelectHeadingCallback = Arc<dyn Fn(usize, &mut Window, &mut App) + Send + Sync>;
 pub type OnPreviewAutoscrollCallback = Arc<dyn Fn(f32, &mut Window, &mut App) + Send + Sync>;
 /// A press on block `ix`: rendered char offset, click count, shift held, window position.
-pub type OnBlockPressCallback = Arc<dyn Fn(usize, usize, usize, bool, Point<Pixels>, &mut Window, &mut App) + Send + Sync>;
+pub type OnBlockPressCallback =
+    Arc<dyn Fn(usize, usize, usize, bool, Point<Pixels>, &mut Window, &mut App) + Send + Sync>;
 pub type OnPreviewWheelCallback = Arc<dyn Fn(&ScrollEvent, &mut Window, &mut App) + Send + Sync>;
 pub type OnOpenLinkCallback = Arc<dyn Fn(String, &mut Window, &mut App) + Send + Sync>;
 /// Right-click in the preview pane: `(block_ix, block_char_offset, position, hit_url)`.
@@ -130,13 +143,16 @@ pub fn render_preview_pane_with_callbacks(
 
     if let Some(on_right_pane) = callbacks.on_right_click.clone() {
         let regions_right = regions.clone();
-        pane = pane.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-            let url = {
-                let reg = regions_right.lock().unwrap();
-                link_at_point(&reg, window.text_system(), event.position)
-            };
-            on_right_pane(None, 0, event.position, url, window, cx);
-        });
+        pane = pane.on_mouse_down(
+            MouseButton::Right,
+            move |event: &MouseDownEvent, window, cx| {
+                let url = {
+                    let reg = regions_right.lock().unwrap();
+                    link_at_point(&reg, window.text_system(), event.position)
+                };
+                on_right_pane(None, 0, event.position, url, window, cx);
+            },
+        );
     }
 
     if let Some(ref on_selection_change) = callbacks.on_selection_change {
@@ -158,16 +174,26 @@ pub fn render_preview_pane_with_callbacks(
         let parsed_down = parsed.clone();
         let parsed_move = parsed.clone();
         pane = pane
-            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                let pos = {
-                    let reg = regions_down.lock().unwrap();
-                    hit_test_point_across_all_regions(&reg, window.text_system(), event.position, &parsed_down.blocks)
-                };
-                match pos {
-                    Some(pos) => on_sel_down(Some(PreviewSelection::new(pos, pos)), true, window, cx),
-                    None => on_sel_down(None, false, window, cx),
-                }
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                move |event: &MouseDownEvent, window, cx| {
+                    let pos = {
+                        let reg = regions_down.lock().unwrap();
+                        hit_test_point_across_all_regions(
+                            &reg,
+                            window.text_system(),
+                            event.position,
+                            &parsed_down.blocks,
+                        )
+                    };
+                    match pos {
+                        Some(pos) => {
+                            on_sel_down(Some(PreviewSelection::new(pos, pos)), true, window, cx)
+                        }
+                        None => on_sel_down(None, false, window, cx),
+                    }
+                },
+            )
             .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                 if !is_selecting {
                     return;
@@ -179,10 +205,20 @@ pub fn render_preview_pane_with_callbacks(
                 let Some(sel) = selection else { return };
                 let head = {
                     let reg = regions_move.lock().unwrap();
-                    hit_test_point_across_all_regions(&reg, window.text_system(), event.position, &parsed_move.blocks)
+                    hit_test_point_across_all_regions(
+                        &reg,
+                        window.text_system(),
+                        event.position,
+                        &parsed_move.blocks,
+                    )
                 };
                 if let Some(head) = head {
-                    on_sel_move(Some(PreviewSelection::new(sel.anchor, head)), true, window, cx);
+                    on_sel_move(
+                        Some(PreviewSelection::new(sel.anchor, head)),
+                        true,
+                        window,
+                        cx,
+                    );
                 }
             });
     }
@@ -203,10 +239,13 @@ pub fn render_preview_pane_with_callbacks(
     let block_scroll_handle = scroll_handle.clone();
     let selection_bg = item_theme.preview_selection_bg(selection_active);
     let render_block = move |ix: usize| -> Option<AnyElement> {
-        let Some(block) = item_parsed.blocks.get(ix) else { return None; };
+        let Some(block) = item_parsed.blocks.get(ix) else {
+            return None;
+        };
         let flat = zmark_core::ast::flatten_block(block, "0");
         let block_char_len = flat.text.chars().count();
-        let selected_char_range = selection.and_then(|s| s.char_range_for_block(ix, block_char_len));
+        let selected_char_range =
+            selection.and_then(|s| s.char_range_for_block(ix, block_char_len));
         let block_extends_past_end = selection.is_some_and(|s| s.normalized().1.block_ix > ix);
         let ctx = PreviewRenderCtx {
             theme: &item_theme,
@@ -273,25 +312,28 @@ pub fn render_preview_pane_with_callbacks(
             let text_for_right: Arc<str> = Arc::from(flat.text.as_str());
             let bounds_cell_right = block_bounds_cell.clone();
             let regions_right = item_regions.clone();
-            item = item.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-                let text_system = window.text_system();
-                let (offset, url) = {
-                    let reg = regions_right.lock().unwrap();
-                    let offset = hit_test_char_offset_in_block(
-                        text_system,
-                        &reg,
-                        ix,
-                        &text_for_right,
-                        event.position,
-                        font_size,
-                        bounds_cell_right.get(),
-                    );
-                    let url = link_at_point(&reg, text_system, event.position);
-                    (offset, url)
-                };
-                cx.stop_propagation();
-                on_right(Some(ix), offset, event.position, url, window, cx);
-            });
+            item = item.on_mouse_down(
+                MouseButton::Right,
+                move |event: &MouseDownEvent, window, cx| {
+                    let text_system = window.text_system();
+                    let (offset, url) = {
+                        let reg = regions_right.lock().unwrap();
+                        let offset = hit_test_char_offset_in_block(
+                            text_system,
+                            &reg,
+                            ix,
+                            &text_for_right,
+                            event.position,
+                            font_size,
+                            bounds_cell_right.get(),
+                        );
+                        let url = link_at_point(&reg, text_system, event.position);
+                        (offset, url)
+                    };
+                    cx.stop_propagation();
+                    on_right(Some(ix), offset, event.position, url, window, cx);
+                },
+            );
         }
 
         if let Some(ref on_selection_change) = item_callbacks.on_selection_change {
@@ -310,80 +352,89 @@ pub fn render_preview_pane_with_callbacks(
             let autoscroll_handle = block_scroll_handle.clone();
 
             item = item
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                    let cmd_held = if cfg!(target_os = "macos") {
-                        event.modifiers.platform
-                    } else {
-                        event.modifiers.control
-                    };
-                    let text_system = window.text_system();
-                    if cmd_held {
-                        let url = {
-                            let reg = regions_down.lock().unwrap();
-                            link_at_point(&reg, text_system, event.position)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, cx| {
+                        let cmd_held = if cfg!(target_os = "macos") {
+                            event.modifiers.platform
+                        } else {
+                            event.modifiers.control
                         };
-                        if let Some(url) = url {
-                            cx.stop_propagation();
-                            if let Some(ref cb) = on_open_link {
-                                cb(url, window, cx);
-                            } else {
-                                cx.open_url(&url);
+                        let text_system = window.text_system();
+                        if cmd_held {
+                            let url = {
+                                let reg = regions_down.lock().unwrap();
+                                link_at_point(&reg, text_system, event.position)
+                            };
+                            if let Some(url) = url {
+                                cx.stop_propagation();
+                                if let Some(ref cb) = on_open_link {
+                                    cb(url, window, cx);
+                                } else {
+                                    cx.open_url(&url);
+                                }
+                                return;
                             }
+                        }
+                        let offset = {
+                            let reg = regions_down.lock().unwrap();
+                            hit_test_char_offset_in_block(
+                                text_system,
+                                &reg,
+                                ix,
+                                &text_for_down,
+                                event.position,
+                                font_size,
+                                bounds_cell_down.get(),
+                            )
+                        };
+                        cx.stop_propagation();
+                        if let Some(ref press) = on_block_press {
+                            press(
+                                ix,
+                                offset,
+                                event.click_count,
+                                event.modifiers.shift,
+                                event.position,
+                                window,
+                                cx,
+                            );
                             return;
                         }
-                    }
-                    let offset = {
-                        let reg = regions_down.lock().unwrap();
-                        hit_test_char_offset_in_block(
-                            text_system,
-                            &reg,
-                            ix,
-                            &text_for_down,
-                            event.position,
-                            font_size,
-                            bounds_cell_down.get(),
-                        )
-                    };
-                    cx.stop_propagation();
-                    if let Some(ref press) = on_block_press {
-                        press(ix, offset, event.click_count, event.modifiers.shift, event.position, window, cx);
-                        return;
-                    }
-                    if event.click_count >= 3 {
-                        let range = preview_paragraph_range_in_block(
-                            &parsed_for_down.blocks[ix],
-                            offset,
-                        );
-                        on_sel_down(
-                            Some(PreviewSelection::new(
-                                PreviewCharPosition::new(ix, range.start),
-                                PreviewCharPosition::new(ix, range.end),
-                            )),
-                            true,
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    if event.click_count == 2 {
-                        let range = preview_word_range_in_block(
-                            &parsed_for_down.blocks[ix],
-                            offset,
-                        );
-                        on_sel_down(
-                            Some(PreviewSelection::new(
-                                PreviewCharPosition::new(ix, range.start),
-                                PreviewCharPosition::new(ix, range.end),
-                            )),
-                            true,
-                            window,
-                            cx,
-                        );
-                        return;
-                    }
-                    let pos = PreviewCharPosition::new(ix, offset);
-                    on_sel_down(Some(PreviewSelection::new(pos, pos)), true, window, cx);
-                })
+                        if event.click_count >= 3 {
+                            let range = preview_paragraph_range_in_block(
+                                &parsed_for_down.blocks[ix],
+                                offset,
+                            );
+                            on_sel_down(
+                                Some(PreviewSelection::new(
+                                    PreviewCharPosition::new(ix, range.start),
+                                    PreviewCharPosition::new(ix, range.end),
+                                )),
+                                true,
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
+                        if event.click_count == 2 {
+                            let range =
+                                preview_word_range_in_block(&parsed_for_down.blocks[ix], offset);
+                            on_sel_down(
+                                Some(PreviewSelection::new(
+                                    PreviewCharPosition::new(ix, range.start),
+                                    PreviewCharPosition::new(ix, range.end),
+                                )),
+                                true,
+                                window,
+                                cx,
+                            );
+                            return;
+                        }
+                        let pos = PreviewCharPosition::new(ix, offset);
+                        on_sel_down(Some(PreviewSelection::new(pos, pos)), true, window, cx);
+                    },
+                )
                 .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                     if is_selecting {
                         if event.pressed_button != Some(MouseButton::Left) {
@@ -408,14 +459,21 @@ pub fn render_preview_pane_with_callbacks(
                         };
                         let head = PreviewCharPosition::new(ix, offset);
                         if let Some(sel) = selection {
-                            on_sel_move(Some(PreviewSelection::new(sel.anchor, head)), true, window, cx);
+                            on_sel_move(
+                                Some(PreviewSelection::new(sel.anchor, head)),
+                                true,
+                                window,
+                                cx,
+                            );
                         }
                         if let Some(ref auto_cb) = on_autoscroll {
                             let bounds = autoscroll_handle.bounds();
                             let height = f32::from(bounds.size.height);
                             if height > 1.0 {
                                 let mouse_y = f32::from(event.position.y);
-                                if let Some(vel) = detect_edge_autoscroll(mouse_y, f32::from(bounds.top()), height) {
+                                if let Some(vel) =
+                                    detect_edge_autoscroll(mouse_y, f32::from(bounds.top()), height)
+                                {
                                     auto_cb(vel, window, cx);
                                 }
                             }
@@ -427,9 +485,14 @@ pub fn render_preview_pane_with_callbacks(
         Some(item.into_any_element())
     };
     let build_block = move |ix: usize| -> Option<AnyElement> {
-        let motion = motion_for_build.iter().find(|m| m.height.range.contains(&ix));
+        let motion = motion_for_build
+            .iter()
+            .find(|m| m.height.range.contains(&ix));
         let progress = motion.map_or(1.0, |m| m.height.progress.clamp(0.0, 1.0));
-        if let Some(slot) = block_editor.as_ref().filter(|slot| slot.blocks.contains(&ix)) {
+        if let Some(slot) = block_editor
+            .as_ref()
+            .filter(|slot| slot.blocks.contains(&ix))
+        {
             if ix != slot.blocks.start {
                 // Later blocks the editor covers measure as empty so the size table stays true.
                 return Some(div().into_any_element());
@@ -443,16 +506,28 @@ pub fn render_preview_pane_with_callbacks(
             let mut stack = div().relative().w_full();
             if let Some(rendered) = render_block(ix) {
                 stack = stack.child(
-                    div().absolute().top_0().left_0().w_full().opacity(1.0 - progress).child(rendered),
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .opacity(1.0 - progress)
+                        .child(rendered),
                 );
             }
-            return Some(stack.child(div().w_full().opacity(progress).child(editor)).into_any_element());
+            return Some(
+                stack
+                    .child(div().w_full().opacity(progress).child(editor))
+                    .into_any_element(),
+            );
         }
         let rendered = render_block(ix)?;
         Some(match motion {
-            Some(m) if !m.opening && progress < 1.0 => {
-                div().w_full().opacity(0.2 + 0.8 * progress).child(rendered).into_any_element()
-            }
+            Some(m) if !m.opening && progress < 1.0 => div()
+                .w_full()
+                .opacity(0.2 + 0.8 * progress)
+                .child(rendered)
+                .into_any_element(),
             _ => rendered,
         })
     };
@@ -488,13 +563,27 @@ pub fn render_preview_pane_with_callbacks(
     if !failures.is_empty() {
         let first = &failures[0];
         let badge_text = if failures.len() == 1 {
-            format!("L{} {} · {}", first.source_line, first.reason, strings.syntax_plain_readable)
+            format!(
+                "L{} {} · {}",
+                first.source_line, first.reason, strings.syntax_plain_readable
+            )
         } else {
-            format!("L{} {} · {} (+{})", first.source_line, first.reason, strings.syntax_plain_readable, failures.len() - 1)
+            format!(
+                "L{} {} · {} (+{})",
+                first.source_line,
+                first.reason,
+                strings.syntax_plain_readable,
+                failures.len() - 1
+            )
         };
         let tooltip_text = failures
             .iter()
-            .map(|f| format!("L{} {} · {}", f.source_line, f.reason, strings.syntax_plain_readable))
+            .map(|f| {
+                format!(
+                    "L{} {} · {}",
+                    f.source_line, f.reason, strings.syntax_plain_readable
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -528,18 +617,27 @@ pub fn render_preview_pane_with_callbacks(
                     let tooltip_colors = theme.tooltip_colors();
                     move |_window, cx| {
                         let t = tooltip_text.clone();
-                        cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+                        cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                            .into()
                     }
                 })
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, window, cx| {
-                    if let Some(ref sel_cb) = on_sel_down {
-                        let text_system = window.text_system();
-                        let reg = regions_down.lock().unwrap();
-                        if let Some(pos) = hit_test_point_across_all_regions(&reg, text_system, event.position, &parsed_down.blocks) {
-                            sel_cb(Some(PreviewSelection::new(pos, pos)), true, window, cx);
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if let Some(ref sel_cb) = on_sel_down {
+                            let text_system = window.text_system();
+                            let reg = regions_down.lock().unwrap();
+                            if let Some(pos) = hit_test_point_across_all_regions(
+                                &reg,
+                                text_system,
+                                event.position,
+                                &parsed_down.blocks,
+                            ) {
+                                sel_cb(Some(PreviewSelection::new(pos, pos)), true, window, cx);
+                            }
                         }
-                    }
-                })
+                    },
+                )
                 .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                     if is_selecting {
                         if let Some(ref sel_cb) = on_sel_move {
@@ -550,8 +648,18 @@ pub fn render_preview_pane_with_callbacks(
                             if let Some(sel) = selection {
                                 let text_system = window.text_system();
                                 let reg = regions_move.lock().unwrap();
-                                if let Some(head) = hit_test_point_across_all_regions(&reg, text_system, event.position, &parsed_move.blocks) {
-                                    sel_cb(Some(PreviewSelection::new(sel.anchor, head)), true, window, cx);
+                                if let Some(head) = hit_test_point_across_all_regions(
+                                    &reg,
+                                    text_system,
+                                    event.position,
+                                    &parsed_move.blocks,
+                                ) {
+                                    sel_cb(
+                                        Some(PreviewSelection::new(sel.anchor, head)),
+                                        true,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             }
                         }
@@ -657,7 +765,12 @@ fn render_toc_block(
                 .text_size(toc_size)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(svg().path("icons/list.svg").size(ui_rem(13.)).text_color(theme.text_muted))
+                .child(
+                    svg()
+                        .path("icons/list.svg")
+                        .size(ui_rem(13.))
+                        .text_color(theme.text_muted),
+                )
                 .child(strings.tab_outline),
         );
 
@@ -679,7 +792,9 @@ fn render_toc_block(
             };
             let target_block = heading.block_index;
             let mut row = div()
-                .id(SharedString::from(format!("preview_toc_item_{block_ix}_{idx}")))
+                .id(SharedString::from(format!(
+                    "preview_toc_item_{block_ix}_{idx}"
+                )))
                 .pl(ui_rem(6.0 + indent))
                 .pr_2()
                 .py_1()
@@ -692,13 +807,12 @@ fn render_toc_block(
 
             if let Some(cb) = on_select_heading {
                 let cb = cb.clone();
-                row = row.cursor_pointer().on_mouse_down(
-                    MouseButton::Left,
-                    move |_, window, cx| {
-                        cx.stop_propagation();
-                        cb(target_block, window, cx);
-                    },
-                );
+                row =
+                    row.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cx.stop_propagation();
+                            cb(target_block, window, cx);
+                        });
             }
             row
         }));
@@ -813,10 +927,9 @@ fn render_block_element(
             let is_centered_heading =
                 reading_mode == ReadingMode::Newsprint && (*level == 1 || *level == 2);
             let show_short_h1_rule = reading_mode == ReadingMode::Newsprint && *level == 1;
-            let show_full_border = matches!(
-                reading_mode,
-                ReadingMode::Standard | ReadingMode::Compact
-            ) && (*level == 1 || *level == 2);
+            let show_full_border =
+                matches!(reading_mode, ReadingMode::Standard | ReadingMode::Compact)
+                    && (*level == 1 || *level == 2);
             let (pt, pb) = heading_spacing_for_mode(*level, reading_mode);
 
             let font_size = base_font_size * size_mult;
@@ -824,11 +937,17 @@ fn render_block_element(
             let seg = flat.segments.iter().find(|s| s.child_path == path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let el_range = seg.and_then(|s| {
-                intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
+                intersect_selection(
+                    selected_char_range.as_ref(),
+                    s.char_range.start,
+                    s.char_range.len(),
+                )
             });
             let seg_extends = el_range.is_some()
                 && (extends_past_end
-                    || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
+                    || selected_char_range
+                        .as_ref()
+                        .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
             let (inlines_el, text_layout) = render_styled_inlines(
                 ctx,
@@ -928,11 +1047,17 @@ fn render_block_element(
             let seg = flat.segments.iter().find(|s| s.child_path == path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let el_range = seg.and_then(|s| {
-                intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
+                intersect_selection(
+                    selected_char_range.as_ref(),
+                    s.char_range.start,
+                    s.char_range.len(),
+                )
             });
             let seg_extends = el_range.is_some()
                 && (extends_past_end
-                    || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
+                    || selected_char_range
+                        .as_ref()
+                        .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
             let (inlines_el, text_layout) = render_styled_inlines(
                 ctx,
@@ -974,7 +1099,11 @@ fn render_block_element(
         BlockElement::FencedCode { lang, code } => {
             let seg = flat.segments.iter().find(|s| s.child_path == path);
             let el_range = seg.and_then(|s| {
-                intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
+                intersect_selection(
+                    selected_char_range.as_ref(),
+                    s.char_range.start,
+                    s.char_range.len(),
+                )
             });
             if lang.as_deref() == Some("mermaid") {
                 {
@@ -985,7 +1114,14 @@ fn render_block_element(
                         hasher.finish()
                     };
                     fade_in_card(
-                        render_mermaid_diagram(code, theme, strings, el_range.is_some(), ctx.callbacks.on_open_lightbox.as_ref(), media_width),
+                        render_mermaid_diagram(
+                            code,
+                            theme,
+                            strings,
+                            el_range.is_some(),
+                            ctx.callbacks.on_open_lightbox.as_ref(),
+                            media_width,
+                        ),
                         reduce_motion,
                         format!("mermaid_fade:{hash:016x}:{}", theme.is_dark),
                     )
@@ -1000,7 +1136,9 @@ fn render_block_element(
                     code,
                     el_range,
                     flat_char_offset,
-                    ctx.code_blocks.iter().find(|b| b.child_path == occurrence_path),
+                    ctx.code_blocks
+                        .iter()
+                        .find(|b| b.child_path == occurrence_path),
                 )
             }
         }
@@ -1090,12 +1228,59 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) = render_styled_inlines(ctx, h, base_font_size * 0.95, cell_range, false, false);
-                header_cells.push(
-                    with_text_probe(
+                let (inlines_el, text_layout) =
+                    render_styled_inlines(ctx, h, base_font_size * 0.95, cell_range, false, false);
+                header_cells.push(with_text_probe(
+                    table_cell_box(div(), min_w, weight)
+                        .p_3()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(ui_rem(base_font_size * 0.95))
+                        .text_color(theme.text_primary)
+                        .child(inlines_el),
+                    TextRegionInfo {
+                        block_ix,
+                        text: text.clone(),
+                        font_name: preview_font,
+                        font_size: base_font_size * 0.95,
+                        line_height_factor: 1.75,
+                        padding_left: 12.0,
+                        padding_top: 12.0,
+                        padding_right: 12.0,
+                        flat_char_offset: cell_start,
+                        content_key: None,
+                        fence_open_line: None,
+                        links: h.link_char_ranges(),
+                    },
+                    text_layout,
+                    regions.clone(),
+                ));
+            }
+
+            let mut row_cells = Vec::new();
+            for (row_index, row) in rows.iter().enumerate() {
+                let mut cells = Vec::new();
+                for (col_idx, cell) in row.iter().enumerate() {
+                    let (min_w, weight) = col_layout
+                        .get(col_idx)
+                        .copied()
+                        .unwrap_or((TABLE_MIN_CELL_WIDTH, 1.0));
+                    let text = cell.plain_text();
+                    let len = text.chars().count();
+                    let cell_start = cur_offset;
+                    let cell_range =
+                        intersect_selection(selected_char_range.as_ref(), cell_start, len);
+                    cur_offset += len + 1;
+                    let (inlines_el, text_layout) = render_styled_inlines(
+                        ctx,
+                        cell,
+                        base_font_size * 0.95,
+                        cell_range,
+                        false,
+                        false,
+                    );
+                    cells.push(with_text_probe(
                         table_cell_box(div(), min_w, weight)
                             .p_3()
-                            .font_weight(FontWeight::SEMIBOLD)
                             .text_size(ui_rem(base_font_size * 0.95))
                             .text_color(theme.text_primary)
                             .child(inlines_el),
@@ -1111,67 +1296,30 @@ fn render_block_element(
                             flat_char_offset: cell_start,
                             content_key: None,
                             fence_open_line: None,
-                            links: h.link_char_ranges(),
+                            links: cell.link_char_ranges(),
                         },
                         text_layout,
                         regions.clone(),
-                    )
-                );
-            }
-
-            let mut row_cells = Vec::new();
-            for (row_index, row) in rows.iter().enumerate() {
-                let mut cells = Vec::new();
-                for (col_idx, cell) in row.iter().enumerate() {
-                    let (min_w, weight) = col_layout
-                        .get(col_idx)
-                        .copied()
-                        .unwrap_or((TABLE_MIN_CELL_WIDTH, 1.0));
-                    let text = cell.plain_text();
-                    let len = text.chars().count();
-                    let cell_start = cur_offset;
-                    let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
-                    cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(ctx, cell, base_font_size * 0.95, cell_range, false, false);
-                    cells.push(
-                        with_text_probe(
-                            table_cell_box(div(), min_w, weight)
-                                .p_3()
-                                .text_size(ui_rem(base_font_size * 0.95))
-                                .text_color(theme.text_primary)
-                                .child(inlines_el),
-                            TextRegionInfo {
-                                block_ix,
-                                text: text.clone(),
-                                font_name: preview_font,
-                                font_size: base_font_size * 0.95,
-                                line_height_factor: 1.75,
-                                padding_left: 12.0,
-                                padding_top: 12.0,
-                                padding_right: 12.0,
-                                flat_char_offset: cell_start,
-                                content_key: None,
-                                fence_open_line: None,
-                                links: cell.link_char_ranges(),
-                            },
-                            text_layout,
-                            regions.clone(),
-                        )
-                    );
+                    ));
                 }
                 row_cells.push(
                     div()
-                        .when(row_index + 1 < rows.len(), |el| el.border_b_1().border_color(theme.table_row_border()))
+                        .when(row_index + 1 < rows.len(), |el| {
+                            el.border_b_1().border_color(theme.table_row_border())
+                        })
                         .flex()
                         .children(cells),
                 );
             }
 
             div()
-                .id(SharedString::from(format!("preview_table_scroll_{block_ix}_{path}")))
+                .id(SharedString::from(format!(
+                    "preview_table_scroll_{block_ix}_{path}"
+                )))
                 .w_full()
                 .min_w(ui_rem(0.))
-                .overflow_x_scroll().restrict_scroll_to_axis()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
                 .my_2()
                 .child(
                     div()
@@ -1247,13 +1395,29 @@ fn render_styled_inlines(
     let on_image_recovery = ctx.callbacks.on_image_recovery.as_ref();
     let on_open_lightbox = ctx.callbacks.on_open_lightbox.as_ref();
     let reduce_motion = ctx.reduce_motion;
-    if !group.0.iter().any(|item| matches!(item, InlineItem::Image { .. })) {
-        let styled = render_styled_text_only(group, theme, font_size, selected_char_range, selection_bg, extends_past_end);
+    if !group
+        .0
+        .iter()
+        .any(|item| matches!(item, InlineItem::Image { .. }))
+    {
+        let styled = render_styled_text_only(
+            group,
+            theme,
+            font_size,
+            selected_char_range,
+            selection_bg,
+            extends_past_end,
+        );
         let layout = styled.layout().clone();
         return (styled.into_any_element(), Some(layout));
     }
     let mut offset = 0;
-    let el = div().w_full().min_w(ui_rem(0.)).flex().flex_col().gap_2()
+    let el = div()
+        .w_full()
+        .min_w(ui_rem(0.))
+        .flex()
+        .flex_col()
+        .gap_2()
         .children(group.0.iter().map(|item| {
             let single = InlineGroup(vec![item.clone()]);
             let len = single.plain_text().chars().count();
@@ -1264,7 +1428,12 @@ fn render_styled_inlines(
             });
             offset += len;
             match item {
-                InlineItem::Image { alt, url, source_range, .. } => {
+                InlineItem::Image {
+                    alt,
+                    url,
+                    source_range,
+                    ..
+                } => {
                     let (state, known_size) = {
                         let mut images = images.lock().unwrap();
                         (images.request(url), images.known_size(url))
@@ -1272,35 +1441,66 @@ fn render_styled_inlines(
                     match state {
                         crate::local_images::ImageState::Ready(image) => {
                             let reference = url.clone();
-                            let (ratio, max_display_width) = image_display_box(image.width, image.height);
+                            let (ratio, max_display_width) =
+                                image_display_box(image.width, image.height);
                             let element = img(image.image_source())
-                                .absolute().inset_0().size_full()
+                                .absolute()
+                                .inset_0()
+                                .size_full()
                                 .object_fit(ObjectFit::Contain)
                                 .debug_selector(|| format!("local_image:{url}"))
-                                .with_fallback(move || div().child(format!("{} · {reference}", strings.image_display_failed)).into_any_element());
-                            let description = if alt.is_empty() { url.clone() } else { format!("{alt} · {url}") };
+                                .with_fallback(move || {
+                                    div()
+                                        .child(format!(
+                                            "{} · {reference}",
+                                            strings.image_display_failed
+                                        ))
+                                        .into_any_element()
+                                });
+                            let description = if alt.is_empty() {
+                                url.clone()
+                            } else {
+                                format!("{alt} · {url}")
+                            };
                             let snapshot = image.path().to_path_buf();
                             let natural_size = image.natural_size;
-                            let mut container = div().id(SharedString::from(format!("local_image_container:{url}")))
+                            let mut container = div()
+                                .id(SharedString::from(format!("local_image_container:{url}")))
                                 .debug_selector(|| format!("local_image_container:{url}"))
-                                .relative().w_full().max_w(ui_rem(max_display_width))
-                                .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
+                                .relative()
+                                .w_full()
+                                .max_w(ui_rem(max_display_width))
+                                .max_h(ui_rem(max_display_width / ratio))
+                                .min_w(ui_rem(0.))
                                 .when(centers_media, |el| el.mx_auto())
                                 .tooltip({
                                     let tooltip_colors = theme.tooltip_colors();
-                                    move |_, cx| cx.new(|_| crate::views::TooltipView::new(description.clone(), tooltip_colors)).into()
+                                    move |_, cx| {
+                                        cx.new(|_| {
+                                            crate::views::TooltipView::new(
+                                                description.clone(),
+                                                tooltip_colors,
+                                            )
+                                        })
+                                        .into()
+                                    }
                                 });
                             // Percentage-sized Img otherwise falls back to intrinsic SVG height.
                             container.style().aspect_ratio = Some(ratio);
                             if let Some(open) = on_open_lightbox {
                                 let open = open.clone();
-                                container = container.cursor(CursorStyle::PointingHand).on_mouse_down(
-                                    MouseButton::Left,
-                                    move |_, window, cx| {
+                                container = container
+                                    .cursor(CursorStyle::PointingHand)
+                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                         cx.stop_propagation();
-                                        open(snapshot.clone(), LOCAL_IMAGE_LIGHTBOX_HASH, Some(natural_size), window, cx)
-                                    },
-                                );
+                                        open(
+                                            snapshot.clone(),
+                                            LOCAL_IMAGE_LIGHTBOX_HASH,
+                                            Some(natural_size),
+                                            window,
+                                            cx,
+                                        )
+                                    });
                             }
                             // Fade in once when the decoded image arrives instead of popping in.
                             crate::views::motion::animated(
@@ -1312,10 +1512,22 @@ fn render_styled_inlines(
                             )
                         }
                         crate::local_images::ImageState::RecoveryCandidates(candidates) => {
-                            let mut status = div().w_full().min_w(ui_rem(0.)).p_3().rounded_md().border_1()
-                                .border_color(theme.border).text_color(theme.text_muted)
-                                .child(format!("{alt} · {} · {url}", strings.image_windows_path_unsupported));
-                            if candidates.is_empty() || source_range.is_none() || on_image_recovery.is_none() {
+                            let mut status = div()
+                                .w_full()
+                                .min_w(ui_rem(0.))
+                                .p_3()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_color(theme.text_muted)
+                                .child(format!(
+                                    "{alt} · {} · {url}",
+                                    strings.image_windows_path_unsupported
+                                ));
+                            if candidates.is_empty()
+                                || source_range.is_none()
+                                || on_image_recovery.is_none()
+                            {
                                 status = status.child(strings.image_fix_path_manually);
                             } else {
                                 for candidate in candidates {
@@ -1323,14 +1535,34 @@ fn render_styled_inlines(
                                     let range = source_range.clone().unwrap();
                                     let reference = url.clone();
                                     let label = candidate.relative.to_string_lossy().into_owned();
-                                    status = status.child(div().id(SharedString::from(format!("recover_image:{}:{label}", range.start)))
-                                        .debug_selector(|| format!("recover_image:{}:{label}", range.start))
-                                        .cursor_pointer().text_color(theme.accent)
-                                        .child(strings.image_use_candidate.replace("{}", &label))
-                                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            callback(range.clone(), reference.clone(), candidate.clone(), window, cx);
-                                        }));
+                                    status = status.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "recover_image:{}:{label}",
+                                                range.start
+                                            )))
+                                            .debug_selector(|| {
+                                                format!("recover_image:{}:{label}", range.start)
+                                            })
+                                            .cursor_pointer()
+                                            .text_color(theme.accent)
+                                            .child(
+                                                strings.image_use_candidate.replace("{}", &label),
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                move |_, window, cx| {
+                                                    cx.stop_propagation();
+                                                    callback(
+                                                        range.clone(),
+                                                        reference.clone(),
+                                                        candidate.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ),
+                                    );
                                 }
                             }
                             status.into_any_element()
@@ -1340,19 +1572,29 @@ fn render_styled_inlines(
                                 // Decoded before: reserve exactly the box the image will take,
                                 // so nothing below moves when it arrives again.
                                 if let Some((width, height)) = known_size {
-                                    let (ratio, max_display_width) = image_display_box(width, height);
-                                    let mut placeholder = div().relative().w_full().max_w(ui_rem(max_display_width))
-                                        .max_h(ui_rem(max_display_width / ratio)).min_w(ui_rem(0.))
+                                    let (ratio, max_display_width) =
+                                        image_display_box(width, height);
+                                    let mut placeholder = div()
+                                        .relative()
+                                        .w_full()
+                                        .max_w(ui_rem(max_display_width))
+                                        .max_h(ui_rem(max_display_width / ratio))
+                                        .min_w(ui_rem(0.))
                                         .when(centers_media, |el| el.mx_auto())
-                                        .rounded_md().bg(theme.hover_bg())
+                                        .rounded_md()
+                                        .bg(theme.hover_bg())
                                         .debug_selector(|| format!("local_image_status:{url}"));
                                     placeholder.style().aspect_ratio = Some(ratio);
                                     return placeholder.into_any_element();
                                 }
                                 // Loading: reserve the space with a quiet block instead of flashing
                                 // a text box that the image then replaces (the "stutter").
-                                return div().w_full().min_w(ui_rem(0.)).h(ui_rem(LOADING_IMAGE_HEIGHT))
-                                    .rounded_md().bg(theme.hover_bg())
+                                return div()
+                                    .w_full()
+                                    .min_w(ui_rem(0.))
+                                    .h(ui_rem(LOADING_IMAGE_HEIGHT))
+                                    .rounded_md()
+                                    .bg(theme.hover_bg())
                                     .debug_selector(|| format!("local_image_status:{url}"))
                                     .into_any_element();
                             }
@@ -1360,16 +1602,32 @@ fn render_styled_inlines(
                                 crate::local_images::ImageState::Failed(reason) => reason,
                                 _ => String::new(),
                             };
-                            div().w_full().min_w(ui_rem(0.)).p_3().rounded_md().border_1()
-                                .border_color(theme.border).text_color(theme.text_muted)
+                            div()
+                                .w_full()
+                                .min_w(ui_rem(0.))
+                                .p_3()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_color(theme.text_muted)
                                 .debug_selector(|| format!("local_image_status:{url}"))
-                                .child(format!("{alt} · {reason} · {url}")).into_any_element()
+                                .child(format!("{alt} · {reason} · {url}"))
+                                .into_any_element()
                         }
                     }
                 }
-                _ => render_styled_text_only(&single, theme, font_size, local_selection, selection_bg, false).into_any_element(),
+                _ => render_styled_text_only(
+                    &single,
+                    theme,
+                    font_size,
+                    local_selection,
+                    selection_bg,
+                    false,
+                )
+                .into_any_element(),
             }
-        })).into_any_element();
+        }))
+        .into_any_element();
     (el, None)
 }
 
@@ -1394,60 +1652,77 @@ pub fn render_styled_text_only(
                 text.push_str(s);
                 let end = text.len();
                 if start < end {
-                    highlights.push((start..end, HighlightStyle {
-                        font_weight: Some(FontWeight::BOLD),
-                        ..Default::default()
-                    }));
+                    highlights.push((
+                        start..end,
+                        HighlightStyle {
+                            font_weight: Some(FontWeight::BOLD),
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
             InlineItem::Italic(s) => {
                 text.push_str(s);
                 let end = text.len();
                 if start < end {
-                    highlights.push((start..end, HighlightStyle {
-                        font_style: Some(FontStyle::Italic),
-                        ..Default::default()
-                    }));
+                    highlights.push((
+                        start..end,
+                        HighlightStyle {
+                            font_style: Some(FontStyle::Italic),
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
             InlineItem::Strikethrough(s) => {
                 text.push_str(s);
                 let end = text.len();
                 if start < end {
-                    highlights.push((start..end, HighlightStyle {
-                        color: Some(theme.text_muted),
-                        strikethrough: Some(StrikethroughStyle {
-                            thickness: px(1.),
+                    highlights.push((
+                        start..end,
+                        HighlightStyle {
                             color: Some(theme.text_muted),
-                        }),
-                        ..Default::default()
-                    }));
+                            strikethrough: Some(StrikethroughStyle {
+                                thickness: px(1.),
+                                color: Some(theme.text_muted),
+                            }),
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
             InlineItem::Code(s) => {
                 text.push_str(s);
                 let end = text.len();
                 if start < end {
-                    highlights.push((start..end, HighlightStyle {
-                        color: Some(theme.syntax_inline_code),
-                        background_color: Some(theme.code_bg),
-                        ..Default::default()
-                    }));
+                    highlights.push((
+                        start..end,
+                        HighlightStyle {
+                            color: Some(theme.syntax_inline_code),
+                            background_color: Some(theme.code_bg),
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
-            InlineItem::Link { text: link_text, .. } => {
+            InlineItem::Link {
+                text: link_text, ..
+            } => {
                 text.push_str(link_text);
                 let end = text.len();
                 if start < end {
-                    highlights.push((start..end, HighlightStyle {
-                        color: Some(theme.syntax_link),
-                        underline: Some(UnderlineStyle {
-                            thickness: px(1.),
+                    highlights.push((
+                        start..end,
+                        HighlightStyle {
                             color: Some(theme.syntax_link),
-                            wavy: false,
-                        }),
-                        ..Default::default()
-                    }));
+                            underline: Some(UnderlineStyle {
+                                thickness: px(1.),
+                                color: Some(theme.syntax_link),
+                                wavy: false,
+                            }),
+                            ..Default::default()
+                        },
+                    ));
                 }
             }
             InlineItem::Image { alt, .. } => {
@@ -1537,14 +1812,20 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub fn text_bounds(key: &str) -> Option<(f32, f32, f32, f32)> {
-        bounds_log().lock().unwrap().iter().rev().find(|(k, _)| k == key).map(|(_, b)| {
-            (
-                f32::from(b.origin.x),
-                f32::from(b.origin.y),
-                f32::from(b.size.width),
-                f32::from(b.size.height),
-            )
-        })
+        bounds_log()
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(k, _)| k == key)
+            .map(|(_, b)| {
+                (
+                    f32::from(b.origin.x),
+                    f32::from(b.origin.y),
+                    f32::from(b.size.width),
+                    f32::from(b.size.height),
+                )
+            })
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1568,7 +1849,11 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub fn last_code_highlights() -> Option<Vec<(std::ops::Range<usize>, HighlightStyle)>> {
-        code_highlights_log().lock().unwrap().last().map(|(_, h)| h.clone())
+        code_highlights_log()
+            .lock()
+            .unwrap()
+            .last()
+            .map(|(_, h)| h.clone())
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1580,7 +1865,11 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub fn last_code_selection() -> Option<(Option<std::ops::Range<usize>>, Hsla)> {
-        code_selection_log().lock().unwrap().last().map(|(_, r, bg)| (r.clone(), *bg))
+        code_selection_log()
+            .lock()
+            .unwrap()
+            .last()
+            .map(|(_, r, bg)| (r.clone(), *bg))
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1592,7 +1881,13 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub fn editor_tokens(phys_idx: usize) -> Option<Vec<crate::views::editor::MarkdownToken>> {
-        editor_tokens_log().lock().unwrap().iter().rev().find(|(idx, _)| *idx == phys_idx).map(|(_, t)| t.clone())
+        editor_tokens_log()
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|(idx, _)| *idx == phys_idx)
+            .map(|(_, t)| t.clone())
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1604,7 +1899,11 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub fn last_editor_tokens() -> Option<Vec<crate::views::editor::MarkdownToken>> {
-        editor_tokens_log().lock().unwrap().last().map(|(_, t)| t.clone())
+        editor_tokens_log()
+            .lock()
+            .unwrap()
+            .last()
+            .map(|(_, t)| t.clone())
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1626,7 +1925,10 @@ pub mod obs {
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub(crate) fn log_highlight(text: &str, range: &Option<std::ops::Range<usize>>) {
-        range_log().lock().unwrap().push((text.to_string(), range.clone()));
+        range_log()
+            .lock()
+            .unwrap()
+            .push((text.to_string(), range.clone()));
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
@@ -1635,33 +1937,61 @@ pub mod obs {
 
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
-    pub(crate) fn log_code_highlights(code: &str, highlights: &[(std::ops::Range<usize>, HighlightStyle)]) {
-        code_highlights_log().lock().unwrap().push((code.to_string(), highlights.to_vec()));
+    pub(crate) fn log_code_highlights(
+        code: &str,
+        highlights: &[(std::ops::Range<usize>, HighlightStyle)],
+    ) {
+        code_highlights_log()
+            .lock()
+            .unwrap()
+            .push((code.to_string(), highlights.to_vec()));
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
     #[inline(always)]
-    pub(crate) fn log_code_highlights(_code: &str, _highlights: &[(std::ops::Range<usize>, HighlightStyle)]) {}
+    pub(crate) fn log_code_highlights(
+        _code: &str,
+        _highlights: &[(std::ops::Range<usize>, HighlightStyle)],
+    ) {
+    }
 
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
     pub(crate) fn log_code_selection(code: &str, range: Option<std::ops::Range<usize>>, bg: Hsla) {
-        code_selection_log().lock().unwrap().push((code.to_string(), range, bg));
+        code_selection_log()
+            .lock()
+            .unwrap()
+            .push((code.to_string(), range, bg));
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
     #[inline(always)]
-    pub(crate) fn log_code_selection(_code: &str, _range: Option<std::ops::Range<usize>>, _bg: Hsla) {}
+    pub(crate) fn log_code_selection(
+        _code: &str,
+        _range: Option<std::ops::Range<usize>>,
+        _bg: Hsla,
+    ) {
+    }
 
     #[allow(dead_code)]
     #[cfg(feature = "test-observation")]
-    pub(crate) fn log_editor_tokens(phys_idx: usize, tokens: &[crate::views::editor::MarkdownToken]) {
-        editor_tokens_log().lock().unwrap().push((phys_idx, tokens.to_vec()));
+    pub(crate) fn log_editor_tokens(
+        phys_idx: usize,
+        tokens: &[crate::views::editor::MarkdownToken],
+    ) {
+        editor_tokens_log()
+            .lock()
+            .unwrap()
+            .push((phys_idx, tokens.to_vec()));
     }
     #[allow(dead_code)]
     #[cfg(not(feature = "test-observation"))]
     #[inline(always)]
-    pub(crate) fn log_editor_tokens(_phys_idx: usize, _tokens: &[crate::views::editor::MarkdownToken]) {}
+    pub(crate) fn log_editor_tokens(
+        _phys_idx: usize,
+        _tokens: &[crate::views::editor::MarkdownToken],
+    ) {
+    }
 }
 
 /// Preview diagrams are stored as rendered SVG textures. Keep enough around
@@ -1751,7 +2081,15 @@ impl DiagramCache {
             }
             self.order.push_back(key);
         } else {
-            self.entries.insert(key, DiagramCacheEntry { path, bytes, used_frame: frame, image_requested: true });
+            self.entries.insert(
+                key,
+                DiagramCacheEntry {
+                    path,
+                    bytes,
+                    used_frame: frame,
+                    image_requested: true,
+                },
+            );
             self.order.push_back(key);
             self.bytes += bytes;
         }
@@ -1769,15 +2107,24 @@ impl DiagramCache {
     }
 
     /// Release decoded assets once, retaining the cheaper SVG and its layout cache.
-    pub fn take_hidden_images(&mut self, pinned: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+    pub fn take_hidden_images(
+        &mut self,
+        pinned: Option<&std::path::Path>,
+    ) -> Vec<std::path::PathBuf> {
         let frame = self.frame;
-        self.entries.values_mut().filter_map(|entry| {
-            if !entry.image_requested || entry.used_frame == frame || pinned == Some(entry.path.as_path()) {
-                return None;
-            }
-            entry.image_requested = false;
-            Some(entry.path.clone())
-        }).collect()
+        self.entries
+            .values_mut()
+            .filter_map(|entry| {
+                if !entry.image_requested
+                    || entry.used_frame == frame
+                    || pinned == Some(entry.path.as_path())
+                {
+                    return None;
+                }
+                entry.image_requested = false;
+                Some(entry.path.clone())
+            })
+            .collect()
     }
 
     fn evict_overflow(&mut self) {
@@ -1794,8 +2141,12 @@ impl DiagramCache {
             else {
                 break;
             };
-            let Some(evicted_key) = self.order.remove(pos) else { break; };
-            let Some(entry) = self.entries.remove(&evicted_key) else { continue; };
+            let Some(evicted_key) = self.order.remove(pos) else {
+                break;
+            };
+            let Some(entry) = self.entries.remove(&evicted_key) else {
+                continue;
+            };
             self.bytes = self.bytes.saturating_sub(entry.bytes);
             let _ = std::fs::remove_file(&entry.path);
             self.evicted.push(entry.path);
@@ -1848,7 +2199,12 @@ pub fn release_evicted_diagram_images(window: &mut Window, cx: &mut App) -> bool
     !paths.is_empty()
 }
 
-pub fn themed_diagram_path(code_hash: u64, palette: DiagramStyle, window: &mut Window, cx: &mut App) -> Option<std::path::PathBuf> {
+pub fn themed_diagram_path(
+    code_hash: u64,
+    palette: DiagramStyle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<std::path::PathBuf> {
     mermaid::themed_path(code_hash, palette, window, cx)
 }
 
@@ -1873,7 +2229,11 @@ pub fn finish_diagram_frame(pinned: Option<&std::path::Path>) -> bool {
 }
 
 /// Call after paint has marked visible diagrams, including a pinned lightbox source.
-pub fn release_hidden_diagram_images(pinned: Option<&std::path::Path>, window: &mut Window, cx: &mut App) -> bool {
+pub fn release_hidden_diagram_images(
+    pinned: Option<&std::path::Path>,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
     let paths = DIAGRAM_CACHE.lock().unwrap().take_hidden_images(pinned);
     mermaid::release_images(&paths, window, cx);
     !paths.is_empty()
@@ -1900,7 +2260,11 @@ fn render_mermaid_container(
         .my_3()
         .rounded_xl()
         .border_1()
-        .border_color(if selected { theme.accent } else { transparent_black() })
+        .border_color(if selected {
+            theme.accent
+        } else {
+            transparent_black()
+        })
         .focusable()
         .focus(|style| style.border_color(theme.accent))
         .bg(theme.diagram_surface())
@@ -1910,10 +2274,14 @@ fn render_mermaid_container(
         .items_center()
         .justify_center()
         .relative()
-        .overflow_x_scroll().restrict_scroll_to_axis()
-        .child(div().w(ui_rem(display.0)).h(ui_rem(display.1)).when_some(image, |el, image| {
-            el.child(img(image).size_full())
-        }));
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .child(
+            div()
+                .w(ui_rem(display.0))
+                .h(ui_rem(display.1))
+                .when_some(image, |el, image| el.child(img(image).size_full())),
+        );
 
     if let Some(cb) = on_open_lightbox {
         let cb = (*cb).clone();
@@ -1937,7 +2305,10 @@ fn render_mermaid_container(
             .tooltip({
                 let t = strings.mermaid_zoom_hint.to_string();
                 let tooltip_colors = theme.tooltip_colors();
-                move |_window, cx| cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors)).into()
+                move |_window, cx| {
+                    cx.new(|_| crate::views::TooltipView::new(t.clone(), tooltip_colors))
+                        .into()
+                }
             })
             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
                 cx.stop_propagation(); // 防冒泡到外层容器
@@ -1981,8 +2352,15 @@ fn render_mermaid_diagram(
     on_open_lightbox: Option<&OnOpenLightboxCallback>,
     media_width: f32,
 ) -> AnyElement {
-    mermaid::Mermaid { code: Arc::from(code), theme: theme.clone(), strings, selected,
-        open: on_open_lightbox.cloned(), width: media_width }.into_any_element()
+    mermaid::Mermaid {
+        code: Arc::from(code),
+        theme: theme.clone(),
+        strings,
+        selected,
+        open: on_open_lightbox.cloned(),
+        width: media_width,
+    }
+    .into_any_element()
 }
 
 fn render_list_element(
@@ -2010,9 +2388,15 @@ fn render_list_element(
 
     for (idx, item) in items.iter().enumerate() {
         let bullet_element = if let Some(checked) = item.checked {
-            let toggle = ctx.callbacks.on_toggle_task.as_ref().zip(item.marker.clone());
+            let toggle = ctx
+                .callbacks
+                .on_toggle_task
+                .as_ref()
+                .zip(item.marker.clone());
             div()
-                .id(SharedString::from(format!("task_box_{block_ix}_{path}_{idx}")))
+                .id(SharedString::from(format!(
+                    "task_box_{block_ix}_{path}_{idx}"
+                )))
                 .when_some(toggle, |el, (callback, marker)| {
                     let callback = callback.clone();
                     el.cursor_pointer()
@@ -2029,7 +2413,11 @@ fn render_list_element(
                 .rounded_sm()
                 .border_1()
                 .border_color(theme.syntax_bullet)
-                .bg(if checked { theme.syntax_bullet } else { theme.bg })
+                .bg(if checked {
+                    theme.syntax_bullet
+                } else {
+                    theme.bg
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -2077,7 +2465,11 @@ fn render_list_element(
             let seg = flat.segments.iter().find(|s| s.child_path == child_path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let child_range = seg.and_then(|s| {
-                intersect_selection(selected_char_range.as_ref(), s.char_range.start, s.char_range.len())
+                intersect_selection(
+                    selected_char_range.as_ref(),
+                    s.char_range.start,
+                    s.char_range.len(),
+                )
             });
 
             if ci == 0 {
@@ -2085,8 +2477,17 @@ fn render_list_element(
                     let content_text = content.plain_text();
                     let seg_extends = child_range.is_some()
                         && (extends_past_end
-                            || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
-                    let (inlines_el, text_layout) = render_styled_inlines(ctx, content, base_font_size, child_range, seg_extends, centers_media);
+                            || selected_char_range
+                                .as_ref()
+                                .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
+                    let (inlines_el, text_layout) = render_styled_inlines(
+                        ctx,
+                        content,
+                        base_font_size,
+                        child_range,
+                        seg_extends,
+                        centers_media,
+                    );
                     first_child_el = Some(
                         with_text_probe(
                             div()
@@ -2132,7 +2533,11 @@ fn render_list_element(
                     );
                 }
             } else {
-                let rendered = if let zmark_core::ast::BlockElement::List { ordered: sub_ordered, items: sub_items } = child {
+                let rendered = if let zmark_core::ast::BlockElement::List {
+                    ordered: sub_ordered,
+                    items: sub_items,
+                } = child
+                {
                     render_list_element(
                         ctx,
                         *sub_ordered,
@@ -2151,12 +2556,7 @@ fn render_list_element(
                         media_width - 28.0,
                     )
                 };
-                subsequent_child_els.push(
-                    div()
-                        .pl_5()
-                        .pt_1()
-                        .child(rendered),
-                );
+                subsequent_child_els.push(div().pl_5().pt_1().child(rendered));
             }
         }
 
@@ -2369,7 +2769,9 @@ fn render_code_block(
 
     let group_name: SharedString = format!("code_block_{}", hash).into();
 
-    let spans = occurrence.filter(|b| b.is_valid).and_then(|_| syntax_cache.lock().unwrap().get(&key))
+    let spans = occurrence
+        .filter(|b| b.is_valid)
+        .and_then(|_| syntax_cache.lock().unwrap().get(&key))
         .unwrap_or_else(|| {
             Arc::from([zmark_core::syntax::SyntaxSpan {
                 range: 0..code.len(),
@@ -2508,7 +2910,10 @@ fn render_code_block(
     if should_wrap {
         content = content.whitespace_normal();
     } else {
-        content = content.overflow_x_scroll().restrict_scroll_to_axis().whitespace_nowrap();
+        content = content
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .whitespace_nowrap();
     }
 
     let content = with_text_probe_stateful(
@@ -2551,14 +2956,16 @@ fn render_code_block(
             let is_copied = is_copied;
             let tooltip_colors = theme.tooltip_colors();
             move |_window, cx| {
-                cx.new(|_| crate::views::TooltipView::new(
-                    if is_copied {
-                        strings.copied.to_string()
-                    } else {
-                        strings.copy_code.to_string()
-                    },
-                    tooltip_colors,
-                ))
+                cx.new(|_| {
+                    crate::views::TooltipView::new(
+                        if is_copied {
+                            strings.copied.to_string()
+                        } else {
+                            strings.copy_code.to_string()
+                        },
+                        tooltip_colors,
+                    )
+                })
                 .into()
             }
         })
@@ -2647,8 +3054,16 @@ mod copy_feedback_tests {
     #[test]
     fn feedback_matches_the_block_and_expires_at_the_boundary() {
         let start = Instant::now();
-        assert!(copy_feedback_active(Some((7, start)), 7, start + Duration::from_millis(1199)));
-        assert!(!copy_feedback_active(Some((7, start)), 7, start + Duration::from_millis(1200)));
+        assert!(copy_feedback_active(
+            Some((7, start)),
+            7,
+            start + Duration::from_millis(1199)
+        ));
+        assert!(!copy_feedback_active(
+            Some((7, start)),
+            7,
+            start + Duration::from_millis(1200)
+        ));
         assert!(!copy_feedback_active(Some((7, start)), 8, start));
         assert!(!copy_feedback_active(None, 7, start));
     }
@@ -2656,7 +3071,9 @@ mod copy_feedback_tests {
 
 #[cfg(test)]
 mod typography_tests {
-    use super::{compute_table_column_layout, heading_spacing, image_display_box, MAX_IMAGE_DISPLAY_HEIGHT};
+    use super::{
+        compute_table_column_layout, heading_spacing, image_display_box, MAX_IMAGE_DISPLAY_HEIGHT,
+    };
     use zmark_core::ast::{InlineGroup, InlineItem};
 
     #[test]
@@ -2680,9 +3097,18 @@ mod typography_tests {
         ]];
         let (layout, total_min) = compute_table_column_layout(&headers, &rows);
         assert_eq!(layout.len(), 4);
-        assert!(layout[3].1 > layout[1].1 * 4.0, "meaning column should receive much wider share");
-        assert!(layout[1].0 < layout[3].0, "narrow column min width should stay compact");
-        assert!(total_min < 350.0, "4-column table should fit split pane without unnecessary x-scroll");
+        assert!(
+            layout[3].1 > layout[1].1 * 4.0,
+            "meaning column should receive much wider share"
+        );
+        assert!(
+            layout[1].0 < layout[3].0,
+            "narrow column min width should stay compact"
+        );
+        assert!(
+            total_min < 350.0,
+            "4-column table should fit split pane without unnecessary x-scroll"
+        );
     }
 
     #[test]

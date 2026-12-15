@@ -1,17 +1,15 @@
-use zmark_app::state::AppState;
-use zmark_app::views::lightbox::{
-    release_lightbox_image, LightboxState,
-    TEST_DROP_IMAGE_COUNT, TEST_RELEASE_CALL_COUNT,
-};
-use zmark_app::views::workspace::{resolve_lightbox_svg_path, WorkspaceView};
-use zmark_core::mermaid::{
-    apply_texture_pixel_budget, calculate_hidpi_dimensions,
-    GPUI_SVG_DECODER_SCALE,
-};
 use gpui::{ImgResourceLoader, Resource, TestAppContext};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use zmark_app::state::AppState;
+use zmark_app::views::lightbox::{
+    release_lightbox_image, LightboxState, TEST_DROP_IMAGE_COUNT, TEST_RELEASE_CALL_COUNT,
+};
+use zmark_app::views::workspace::{resolve_lightbox_svg_path, WorkspaceView};
+use zmark_core::mermaid::{
+    apply_texture_pixel_budget, calculate_hidpi_dimensions, GPUI_SVG_DECODER_SCALE,
+};
 
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -56,8 +54,7 @@ fn test_hidpi_dimensions_multi_scale() {
 #[test]
 fn test_apply_texture_pixel_budget_edge_cases() {
     // a) width="100%" and height="100%"
-    let svg_percent =
-        r#"<svg width="100%" height="100%" viewBox="0 0 1000 600"><circle cx="10" cy="10" r="5"/></svg>"#;
+    let svg_percent = r#"<svg width="100%" height="100%" viewBox="0 0 1000 600"><circle cx="10" cy="10" r="5"/></svg>"#;
     let res_pct = apply_texture_pixel_budget(svg_percent, 1600.0, 960.0);
     assert!(res_pct.contains(r#"width="1600.00""#));
     assert!(res_pct.contains(r#"height="960.00""#));
@@ -90,15 +87,34 @@ fn test_open_lightbox_uses_same_is_dark_variant_as_preview() {
     let light_svg_path = temp_dir.join(format!("{:016x}_light.svg", code_hash));
     let dark_svg_path = temp_dir.join(format!("{:016x}_dark.svg", code_hash));
 
-    std::fs::write(&light_svg_path, r##"<svg id="preview_light"><rect fill="#ffffff"/></svg>"##).unwrap();
-    std::fs::write(&dark_svg_path, r##"<svg id="preview_dark"><rect fill="#1e1e1e"/></svg>"##).unwrap();
+    std::fs::write(
+        &light_svg_path,
+        r##"<svg id="preview_light"><rect fill="#ffffff"/></svg>"##,
+    )
+    .unwrap();
+    std::fs::write(
+        &dark_svg_path,
+        r##"<svg id="preview_dark"><rect fill="#1e1e1e"/></svg>"##,
+    )
+    .unwrap();
 
     // 1. Dark mode active: even when called with light_svg_path, resolving must return the dark variant
     use zmark_core::mermaid::DiagramStyle;
-    let dark = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(true).diagram_palette());
-    let light = DiagramStyle::Workspace(zmark_app::theme::ThemeColors::default_palette(false).diagram_palette());
+    let dark = DiagramStyle::Workspace(
+        zmark_app::theme::ThemeColors::default_palette(true).diagram_palette(),
+    );
+    let light = DiagramStyle::Workspace(
+        zmark_app::theme::ThemeColors::default_palette(false).diagram_palette(),
+    );
     let current_svg = temp_dir.join("zmark-diagram-preview.svg");
-    assert_eq!(resolve_lightbox_svg_path(&current_svg, code_hash, DiagramStyle::Mermaid { dark: true }), current_svg);
+    assert_eq!(
+        resolve_lightbox_svg_path(
+            &current_svg,
+            code_hash,
+            DiagramStyle::Mermaid { dark: true }
+        ),
+        current_svg
+    );
     let resolved_dark = resolve_lightbox_svg_path(&light_svg_path, code_hash, dark);
     assert_eq!(resolved_dark, dark_svg_path);
     let resolved_dark_content = std::fs::read_to_string(&resolved_dark).unwrap();
@@ -167,7 +183,9 @@ fn test_document_swapped_and_open_paths_release_vram_safely() {
 }
 
 #[gpui::test]
-async fn test_release_lightbox_image_texture_drop_and_asset_cache_behavior(cx: &mut TestAppContext) {
+async fn test_release_lightbox_image_texture_drop_and_asset_cache_behavior(
+    cx: &mut TestAppContext,
+) {
     let _lock = TEST_LOCK.lock().unwrap();
     let temp_dir = std::env::temp_dir().join("zmark_test_release_behavior");
     let _ = std::fs::create_dir_all(&temp_dir);
@@ -181,14 +199,16 @@ async fn test_release_lightbox_image_texture_drop_and_asset_cache_behavior(cx: &
         path: PathBuf,
     }
     impl gpui::Render for TestPathView {
-        fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
             gpui::img(self.path.clone())
         }
     }
 
-    let (_view, cx) = cx.add_window_view(|_window, _cx| {
-        TestPathView { path: p1 }
-    });
+    let (_view, cx) = cx.add_window_view(|_window, _cx| TestPathView { path: p1 });
 
     let initial_releases = TEST_RELEASE_CALL_COUNT.load(Ordering::SeqCst);
     let initial_drops = TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst);
@@ -202,7 +222,10 @@ async fn test_release_lightbox_image_texture_drop_and_asset_cache_behavior(cx: &
         let _ = window.draw(app);
         let res1 = Resource::Path(Arc::from(sample_svg1.as_path()));
         let cached1 = window.get_asset::<ImgResourceLoader>(&res1, app);
-        assert!(cached1.is_some(), "get_asset should return cached render image after paint");
+        assert!(
+            cached1.is_some(),
+            "get_asset should return cached render image after paint"
+        );
 
         // Negative control: sample_svg2 calls remove_asset -> does NOT drop texture via cx.drop_image
         let res2 = Resource::Path(Arc::from(sample_svg2.as_path()));
@@ -281,7 +304,9 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
             .expect("lightbox_sharp must be rendered");
         assert!(window.has_image_atlas_entry(&sharp_img));
         assert!(
-            window.get_asset::<ImgResourceLoader>(&svg_res, app).is_none(),
+            window
+                .get_asset::<ImgResourceLoader>(&svg_res, app)
+                .is_none(),
             "SVG lightbox must not trigger duplicate ImgResourceLoader decode"
         );
 
@@ -292,7 +317,10 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
 
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
-        assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        assert_eq!(
+            TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
+            drops_before + 1
+        );
         let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&sharp_img));
     });
@@ -323,7 +351,10 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
             ws.open_lightbox(sample_svg.clone(), 1003, window, cx);
             cx.notify();
         });
-        assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        assert_eq!(
+            TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
+            drops_before + 1
+        );
         let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img2));
     });
@@ -348,7 +379,10 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
         });
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
-        assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        assert_eq!(
+            TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
+            drops_before + 1
+        );
         let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img3));
     });
@@ -385,7 +419,10 @@ async fn test_workspace_lightbox_three_paths_release_vram_and_atlas(cx: &mut Tes
     cx.update(|window, app| {
         assert!(!view.read(app).lightbox.is_open);
         assert!(view.read(app).lightbox_sharp.is_none());
-        assert_eq!(TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst), drops_before + 1);
+        assert_eq!(
+            TEST_DROP_IMAGE_COUNT.load(Ordering::SeqCst),
+            drops_before + 1
+        );
         let _ = window.draw(app);
         assert!(!window.has_image_atlas_entry(&img4));
     });

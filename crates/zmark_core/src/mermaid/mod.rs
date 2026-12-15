@@ -42,10 +42,17 @@ pub(super) fn replace_br_tags(s: &str) -> String {
     while let Some(start) = rest.find('<') {
         out.push_str(&rest[..start]);
         let tail = &rest[start..];
-        let is_br = tail.len() >= 3 && tail.is_char_boundary(3) && tail[..3].eq_ignore_ascii_case("<br");
+        let is_br =
+            tail.len() >= 3 && tail.is_char_boundary(3) && tail[..3].eq_ignore_ascii_case("<br");
         let close = is_br.then(|| tail.find('>')).flatten();
         match close {
-            Some(end) if tail[3..end].trim().trim_start_matches('/').trim().is_empty() => {
+            Some(end)
+                if tail[3..end]
+                    .trim()
+                    .trim_start_matches('/')
+                    .trim()
+                    .is_empty() =>
+            {
                 out.push('\n');
                 rest = &tail[end + 1..];
             }
@@ -70,7 +77,10 @@ fn merge_cjk_font_family(custom: &str) -> String {
         .collect();
     let generic_idx = parts.iter().position(|part| {
         let lower = part.to_ascii_lowercase();
-        matches!(lower.as_str(), "sans-serif" | "serif" | "monospace" | "system-ui")
+        matches!(
+            lower.as_str(),
+            "sans-serif" | "serif" | "monospace" | "system-ui"
+        )
     });
     match generic_idx {
         Some(idx) => {
@@ -83,7 +93,10 @@ fn merge_cjk_font_family(custom: &str) -> String {
 }
 
 /// Rebuilds a scene with `<br>` resolved and a Chinese-capable font on text that needs one.
-fn fix_scene_text(scene: &rusty_mermaid::Scene, custom_font_family: Option<&str>) -> rusty_mermaid::Scene {
+fn fix_scene_text(
+    scene: &rusty_mermaid::Scene,
+    custom_font_family: Option<&str>,
+) -> rusty_mermaid::Scene {
     let mut fixed = rusty_mermaid::Scene::new(scene.width, scene.height);
     for element in scene.elements() {
         let mut primitive = element.primitive.clone();
@@ -111,22 +124,34 @@ fn fix_scene_text(scene: &rusty_mermaid::Scene, custom_font_family: Option<&str>
 /// Renders a Mermaid diagram source to SVG tailored for light or dark backgrounds in 100% pure Rust.
 pub fn render_to_svg_themed(code: &str, is_dark: bool) -> Result<String, String> {
     let (bg, text) = if is_dark {
-        (DiagramColor::rgb(0x28, 0x26, 0x23), DiagramColor::rgb(0xf3, 0xf1, 0xed))
+        (
+            DiagramColor::rgb(0x28, 0x26, 0x23),
+            DiagramColor::rgb(0xf3, 0xf1, 0xed),
+        )
     } else {
-        (DiagramColor::rgb(0xee, 0xea, 0xdd), DiagramColor::rgb(0x2c, 0x2c, 0x2c))
+        (
+            DiagramColor::rgb(0xee, 0xea, 0xdd),
+            DiagramColor::rgb(0x2c, 0x2c, 0x2c),
+        )
     };
     render_with_theme(code, diagram_theme(is_dark), Some((bg, text)))
 }
 
-
-fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Option<(DiagramColor, DiagramColor)>) -> Result<String, String> {
+fn render_with_theme(
+    code: &str,
+    mut theme: rusty_mermaid::Theme,
+    caption: Option<(DiagramColor, DiagramColor)>,
+) -> Result<String, String> {
     let init = parse_init_directive(code);
     let sanitized = sanitize_mermaid(code);
     let kind = rusty_mermaid::detect(&sanitized);
     use rusty_mermaid::DiagramKind::{Flowchart, State};
     if let Some((background, text)) = caption {
         if matches!(kind, Some(Flowchart | State)) {
-            theme.edge_label_bg = DiagramColor { a: 255, ..background };
+            theme.edge_label_bg = DiagramColor {
+                a: 255,
+                ..background
+            };
             theme.edge_label_text = text;
         }
     }
@@ -138,7 +163,8 @@ fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Optio
         rusty_mermaid::render(&sanitized, &theme).map(|scene| {
             let scene = fix_scene_text(&scene, custom_font_family.as_deref());
             let bounds = scene_content_bounds(&scene, &theme);
-            let svg = rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme);
+            let svg =
+                rusty_mermaid::svg::SvgRenderer::with_theme(&theme).render_themed(&scene, &theme);
             (svg, bounds)
         })
     }));
@@ -147,7 +173,9 @@ fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Optio
         Ok(Ok(res)) => res,
         Ok(Err(e)) => return Err(format!("Mermaid render error: {:?}", e)),
         Err(_) => {
-            return Err("Mermaid render error: diagram parsing panicked or is unsupported".to_string());
+            return Err(
+                "Mermaid render error: diagram parsing panicked or is unsupported".to_string(),
+            );
         }
     };
 
@@ -158,14 +186,13 @@ fn render_with_theme(code: &str, mut theme: rusty_mermaid::Theme, caption: Optio
     Ok(apply_texture_budget(&normalized, 1000.0))
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::bounds::Bounds;
     use super::sanitize::strip_statement_terminator;
     use super::svg::{find_root_svg_tag, get_tag_attr};
     use super::theme::mermaid_theme;
+    use super::*;
 
     #[test]
     fn mindmap_wraps_only_when_two_lines_save_enough_width() {
@@ -181,21 +208,28 @@ mod tests {
       LongUnbrokenIdentifierThatStaysOnOneLine
       手动<br/>ModelProviderSetting 文本/图/视频配置";
         let scene = rusty_mermaid::render(&sanitize_mermaid(code), &diagram_theme(false)).unwrap();
-        let labels: Vec<_> = scene.elements().iter().filter_map(|element| match &element.primitive {
-            Primitive::Text { content, .. } => Some(content.as_str()),
-            _ => None,
-        }).collect();
-        assert_eq!(labels, [
-            "DSYYZS\n36 张核心表",
-            "ModelProviderSetting 文本/图/视频配置",
-            "ModelProviderSetting\n文本/图/视频配置",
-            "AgentRun / Event\n技术执行与轨迹",
-            "PlatformProductMapping\n多平台映射",
-            "CompetitorMonitorSnapshot 复查快照",
-            "Product 商品聚合根",
-            "LongUnbrokenIdentifierThatStaysOnOneLine",
-            "手动\nModelProviderSetting 文本/图/视频配置",
-        ]);
+        let labels: Vec<_> = scene
+            .elements()
+            .iter()
+            .filter_map(|element| match &element.primitive {
+                Primitive::Text { content, .. } => Some(content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "DSYYZS\n36 张核心表",
+                "ModelProviderSetting 文本/图/视频配置",
+                "ModelProviderSetting\n文本/图/视频配置",
+                "AgentRun / Event\n技术执行与轨迹",
+                "PlatformProductMapping\n多平台映射",
+                "CompetitorMonitorSnapshot 复查快照",
+                "Product 商品聚合根",
+                "LongUnbrokenIdentifierThatStaysOnOneLine",
+                "手动\nModelProviderSetting 文本/图/视频配置",
+            ]
+        );
     }
 
     #[test]
@@ -205,7 +239,9 @@ mod tests {
         for (section, count) in [3, 7, 4, 5, 6, 10, 1].into_iter().enumerate() {
             code.push_str(&format!("    板块 {section}（{count}张）\n"));
             for leaf in 0..count {
-                code.push_str(&format!("      CompetitorMonitorSnapshot 复查快照 {leaf}\n"));
+                code.push_str(&format!(
+                    "      CompetitorMonitorSnapshot 复查快照 {leaf}\n"
+                ));
             }
         }
         let scene = rusty_mermaid::render(&sanitize_mermaid(&code), &diagram_theme(false)).unwrap();
@@ -216,7 +252,9 @@ mod tests {
                 Primitive::Circle { center, radius, .. } => {
                     boxes.push((center.x, center.y, 2.0 * radius, 2.0 * radius));
                 }
-                Primitive::Rect { bbox, .. } => boxes.push((bbox.x, bbox.y, bbox.width, bbox.height)),
+                Primitive::Rect { bbox, .. } => {
+                    boxes.push((bbox.x, bbox.y, bbox.width, bbox.height))
+                }
                 Primitive::Text { content, .. } => title |= content == "DSYYZS\n36 张核心表",
                 _ => {}
             }
@@ -246,9 +284,15 @@ mod tests {
 
     #[test]
     fn statement_terminators_are_stripped_but_entities_stay() {
-        assert_eq!(strip_statement_terminator("    classDef a fill:#fff,color:#000;"), "    classDef a fill:#fff,color:#000");
+        assert_eq!(
+            strip_statement_terminator("    classDef a fill:#fff,color:#000;"),
+            "    classDef a fill:#fff,color:#000"
+        );
         assert_eq!(strip_statement_terminator("A --> B; ;  "), "A --> B");
-        assert_eq!(strip_statement_terminator("A[\"x &amp;\"]"), "A[\"x &amp;\"]");
+        assert_eq!(
+            strip_statement_terminator("A[\"x &amp;\"]"),
+            "A[\"x &amp;\"]"
+        );
         assert_eq!(strip_statement_terminator("A[x &amp;];"), "A[x &amp;]");
         assert_eq!(strip_statement_terminator("A[x &amp;"), "A[x &amp;");
         assert_eq!(strip_statement_terminator("A --> B"), "A --> B");
@@ -283,11 +327,16 @@ graph TD
         for dark in [false, true] {
             let scene = rusty_mermaid::render(code, &diagram_theme(dark)).unwrap();
             let elements = scene.elements();
-            let last_route = elements.iter().rposition(|e| matches!(e.primitive, Primitive::Path { .. })).unwrap();
+            let last_route = elements
+                .iter()
+                .rposition(|e| matches!(e.primitive, Primitive::Path { .. }))
+                .unwrap();
             for label in ["first", "second"] {
                 let text = elements.iter().position(|e| matches!(&e.primitive, Primitive::Text { content, .. } if content == label)).unwrap();
                 assert!(text > last_route + 1);
-                assert!(matches!(&elements[text - 1].primitive, Primitive::Rect { style, .. } if style.fill.is_some_and(|color| color.a == 255)));
+                assert!(
+                    matches!(&elements[text - 1].primitive, Primitive::Rect { style, .. } if style.fill.is_some_and(|color| color.a == 255))
+                );
             }
         }
     }
@@ -295,16 +344,37 @@ graph TD
     #[test]
     fn default_mermaid_nodes_and_captions_use_opaque_renderer_colors() {
         for dark in [false, true] {
-            let theme = if dark { rusty_mermaid::Theme::dark() } else { rusty_mermaid::Theme::light() };
-            for code in ["flowchart LR\nA -->|提交问题| B", "stateDiagram-v2\nA --> B: 提交问题"] {
+            let theme = if dark {
+                rusty_mermaid::Theme::dark()
+            } else {
+                rusty_mermaid::Theme::light()
+            };
+            for code in [
+                "flowchart LR\nA -->|提交问题| B",
+                "stateDiagram-v2\nA --> B: 提交问题",
+            ] {
                 let svg = (DiagramStyle::Mermaid { dark }).render_svg(code).unwrap();
-                let background = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.edge_label_bg });
-                let node = format!("fill=\"{}\"", DiagramColor { a: 255, ..theme.node_fill });
+                let background = format!(
+                    "fill=\"{}\"",
+                    DiagramColor {
+                        a: 255,
+                        ..theme.edge_label_bg
+                    }
+                );
+                let node = format!(
+                    "fill=\"{}\"",
+                    DiagramColor {
+                        a: 255,
+                        ..theme.node_fill
+                    }
+                );
                 assert!(svg.contains(&node));
                 let text = format!("fill=\"{}\"", theme.edge_label_text);
                 let lines: Vec<_> = svg.lines().collect();
-                assert!(lines.windows(2).any(|pair| pair[0].contains("<rect ") && pair[0].contains(&background)
-                    && pair[1].contains(">提交问题</text>") && pair[1].contains(&text)));
+                assert!(lines.windows(2).any(|pair| pair[0].contains("<rect ")
+                    && pair[0].contains(&background)
+                    && pair[1].contains(">提交问题</text>")
+                    && pair[1].contains(&text)));
             }
         }
     }
@@ -321,11 +391,19 @@ graph TD
             label_bg: DiagramColor::rgb(0xaa, 0xbb, 0xcc),
             label_text: DiagramColor::rgb(0x12, 0x34, 0x56),
         };
-        for code in ["flowchart TD\nA -->|next| B", "stateDiagram-v2\nA --> B: next"] {
+        for code in [
+            "flowchart TD\nA -->|next| B",
+            "stateDiagram-v2\nA --> B: next",
+        ] {
             let svg = palette.render_svg(code).unwrap();
-            let background = svg.lines().find(|line| line.contains("fill=\"#aabbcc\"")).unwrap();
+            let background = svg
+                .lines()
+                .find(|line| line.contains("fill=\"#aabbcc\""))
+                .unwrap();
             assert!(!background.contains("stroke="));
-            assert!(svg.lines().any(|line| line.contains("fill=\"#123456\"") && line.contains(">next</text>")));
+            assert!(svg
+                .lines()
+                .any(|line| line.contains("fill=\"#123456\"") && line.contains(">next</text>")));
         }
         let sequence = "sequenceDiagram\nA->>B: next";
         assert!(!palette.render_svg(sequence).unwrap().contains("#aabbcc"));
@@ -353,18 +431,28 @@ graph TD
         use rusty_mermaid::Primitive;
         let theme = diagram_theme(false);
         let scene = rusty_mermaid::render(code, &theme).unwrap();
-        let labels: Vec<_> = scene.elements().windows(2).filter_map(|pair| {
-            match (&pair[0].primitive, &pair[1].primitive) {
+        let labels: Vec<_> = scene
+            .elements()
+            .windows(2)
+            .filter_map(|pair| match (&pair[0].primitive, &pair[1].primitive) {
                 (Primitive::Rect { bbox, .. }, Primitive::Text { style, .. })
-                    if style.font_size == theme.font_size_edge_label => Some(bbox),
+                    if style.font_size == theme.font_size_edge_label =>
+                {
+                    Some(bbox)
+                }
                 _ => None,
-            }
-        }).collect();
+            })
+            .collect();
         assert_eq!(labels.len(), expected);
         for (i, a) in labels.iter().enumerate() {
             for b in &labels[..i] {
-                assert!(a.right() <= b.left() || b.right() <= a.left()
-                    || a.bottom() <= b.top() || b.bottom() <= a.top(), "{a:?} overlaps {b:?}");
+                assert!(
+                    a.right() <= b.left()
+                        || b.right() <= a.left()
+                        || a.bottom() <= b.top()
+                        || b.bottom() <= a.top(),
+                    "{a:?} overlaps {b:?}"
+                );
             }
         }
     }
@@ -384,7 +472,10 @@ graph TD
         );
 
         let svg = render_to_svg(&source).expect("automatic wrapping should render");
-        assert_eq!(svg, render_to_svg(&manual).expect("manual breaks should render"));
+        assert_eq!(
+            svg,
+            render_to_svg(&manual).expect("manual breaks should render")
+        );
         assert_eq!(svg.matches("dy=\"16.8\"").count(), 3);
     }
 
@@ -450,7 +541,11 @@ flowchart LR
         assert!(svg.contains("<svg"));
         // Extract height attribute
         let (_, height) = extract_svg_dimensions(&svg);
-        assert!(height < 400.0, "SVG height should be compact (<400px), but was {}", height);
+        assert!(
+            height < 400.0,
+            "SVG height should be compact (<400px), but was {}",
+            height
+        );
     }
 
     #[test]
@@ -461,14 +556,21 @@ flowchart LR
         assert_eq!(extract_svg_dimensions(&cropped), (200.0, 100.0));
         assert!(cropped.contains(r#"viewBox="0 0 2000.00 1000.00""#));
         assert!(cropped.ends_with("<g></g></svg></svg>"));
-        assert_eq!(crop_svg_to_region(raw, (1000.0, 500.0), (0.0, 0.0, 0.0, 10.0)), raw);
+        assert_eq!(
+            crop_svg_to_region(raw, (1000.0, 500.0), (0.0, 0.0, 0.0, 10.0)),
+            raw
+        );
     }
 
     #[test]
     fn flowchart_quoted_edge_and_cylinder_labels_drop_their_quotes() {
-        let code = "flowchart TB\n    A -->|\"REST API\"| B\n    C[(\"MySQL<br/>3306\")]\n    B --> C\n";
+        let code =
+            "flowchart TB\n    A -->|\"REST API\"| B\n    C[(\"MySQL<br/>3306\")]\n    B --> C\n";
         let svg = render_to_svg(code).expect("should render");
-        assert!(!svg.contains("&quot;"), "quotes are syntax, not label text: {svg}");
+        assert!(
+            !svg.contains("&quot;"),
+            "quotes are syntax, not label text: {svg}"
+        );
         assert!(svg.contains("REST API"));
         assert!(svg.contains("MySQL"));
     }
@@ -490,7 +592,10 @@ flowchart LR
             })
             .collect();
         let narrow = rects.iter().cloned().fold(f64::MAX, f64::min);
-        assert!(narrow < 300.0, "a one-node group must not span the whole diagram: {rects:?}");
+        assert!(
+            narrow < 300.0,
+            "a one-node group must not span the whole diagram: {rects:?}"
+        );
     }
 
     #[test]
@@ -500,7 +605,10 @@ flowchart LR
         assert!(svg.contains("写接口返回统计信息"), "{svg}");
         assert!(svg.contains("回写 chunk_count"));
         assert!(!svg.contains("&lt;br"));
-        assert!(svg.contains("PingFang SC"), "text with Chinese names a Simplified Chinese font first");
+        assert!(
+            svg.contains("PingFang SC"),
+            "text with Chinese names a Simplified Chinese font first"
+        );
     }
 
     #[test]
@@ -512,7 +620,10 @@ flowchart LR
     #[test]
     fn br_replacement_leaves_other_angle_brackets_alone() {
         assert_eq!(replace_br_tags("a<br/>b<BR>c<br />d"), "a\nb\nc\nd");
-        assert_eq!(replace_br_tags("1 < 2 <b>x</b> <brand>"), "1 < 2 <b>x</b> <brand>");
+        assert_eq!(
+            replace_br_tags("1 < 2 <b>x</b> <brand>"),
+            "1 < 2 <b>x</b> <brand>"
+        );
     }
 
     #[test]
@@ -591,7 +702,11 @@ stateDiagram-v2
             let (tw, th) = calculate_hidpi_dimensions(1000.0, 600.0, sf);
             let pw = tw * GPUI_SVG_DECODER_SCALE;
             let ph = th * GPUI_SVG_DECODER_SCALE;
-            assert!(pw * ph <= 16_000_000.0 + 1e-4, "pixel budget exceeded at {}x", sf);
+            assert!(
+                pw * ph <= 16_000_000.0 + 1e-4,
+                "pixel budget exceeded at {}x",
+                sf
+            );
             assert!(pw.max(ph) <= 4000.0 + 1e-4, "max side exceeded at {}x", sf);
             assert!(tw >= 1.0 && th >= 1.0);
         }
@@ -599,9 +714,18 @@ stateDiagram-v2
 
     #[test]
     fn small_lightbox_targets_follow_dpi_without_filling_the_budget() {
-        assert_eq!(calculate_hidpi_dimensions(500.0, 500.0, 1.0), (250.0, 250.0));
-        assert_eq!(calculate_hidpi_dimensions(500.0, 500.0, 2.0), (500.0, 500.0));
-        assert_eq!(calculate_hidpi_dimensions(500.0, 500.0, 3.0), (750.0, 750.0));
+        assert_eq!(
+            calculate_hidpi_dimensions(500.0, 500.0, 1.0),
+            (250.0, 250.0)
+        );
+        assert_eq!(
+            calculate_hidpi_dimensions(500.0, 500.0, 2.0),
+            (500.0, 500.0)
+        );
+        assert_eq!(
+            calculate_hidpi_dimensions(500.0, 500.0, 3.0),
+            (750.0, 750.0)
+        );
     }
 
     #[test]
@@ -729,7 +853,8 @@ stateDiagram-v2
 
     #[test]
     fn start_circle_is_not_clipped_by_viewbox() {
-        let svg = render_to_svg("flowchart TD\nSTART((START)) --> A[step]\n").expect("should render");
+        let svg =
+            render_to_svg("flowchart TD\nSTART((START)) --> A[step]\n").expect("should render");
         let (vw, vh, tx, ty) = parse_viewbox_and_translate(&svg);
         let c_start = svg.find("<circle ").expect("circle element");
         let c_end = c_start + svg[c_start..].find('>').unwrap() + 1;
@@ -738,9 +863,15 @@ stateDiagram-v2
         let cy: f64 = get_tag_attr(c_tag, "cy").unwrap().parse().unwrap();
         let r: f64 = get_tag_attr(c_tag, "r").unwrap().parse().unwrap();
         assert!(cy - r + ty >= 19.0, "top clipped: cy={cy}, r={r}, ty={ty}");
-        assert!(cy + r + ty <= vh - 19.0, "bottom clipped: cy={cy}, r={r}, ty={ty}, vh={vh}");
+        assert!(
+            cy + r + ty <= vh - 19.0,
+            "bottom clipped: cy={cy}, r={r}, ty={ty}, vh={vh}"
+        );
         assert!(cx - r + tx >= 19.0, "left clipped: cx={cx}, r={r}, tx={tx}");
-        assert!(cx + r + tx <= vw - 19.0, "right clipped: cx={cx}, r={r}, tx={tx}, vw={vw}");
+        assert!(
+            cx + r + tx <= vw - 19.0,
+            "right clipped: cx={cx}, r={r}, tx={tx}, vw={vw}"
+        );
     }
 
     #[test]
@@ -758,12 +889,23 @@ stateDiagram-v2
                 let w: f64 = get_tag_attr(tag, "width").unwrap().parse().unwrap();
                 let h: f64 = get_tag_attr(tag, "height").unwrap().parse().unwrap();
                 bg_widths.push(w);
-                assert!(x + tx >= 0.0 && x + w + tx <= vw, "rect x out of viewBox: {x}..{} vs vw={vw}", x + w);
-                assert!(y + ty >= 0.0 && y + h + ty <= vh, "rect y out of viewBox: {y}..{} vs vh={vh}", y + h);
+                assert!(
+                    x + tx >= 0.0 && x + w + tx <= vw,
+                    "rect x out of viewBox: {x}..{} vs vw={vw}",
+                    x + w
+                );
+                assert!(
+                    y + ty >= 0.0 && y + h + ty <= vh,
+                    "rect y out of viewBox: {y}..{} vs vh={vh}",
+                    y + h
+                );
             }
         }
         assert_eq!(bg_widths.len(), 2, "expected 2 edge label background rects");
-        assert!(bg_widths.iter().all(|&w| w > 140.0), "edge label bg width truncated: {bg_widths:?}");
+        assert!(
+            bg_widths.iter().all(|&w| w > 140.0),
+            "edge label bg width truncated: {bg_widths:?}"
+        );
     }
 
     fn parse_svg_numbers(s: &str) -> Vec<f64> {
@@ -820,10 +962,22 @@ stateDiagram-v2
 
             let svg = render_to_svg(code).expect("should render");
             let (vw, vh, tx, ty) = parse_viewbox_and_translate(&svg);
-            assert!(s_min_x + tx >= 0.0, "left clipped in {code}: min_x={s_min_x}, tx={tx}");
-            assert!(s_min_y + ty >= 0.0, "top clipped in {code}: min_y={s_min_y}, ty={ty}");
-            assert!(s_max_x + tx <= vw, "right clipped in {code}: max_x={s_max_x}, tx={tx}, vw={vw}");
-            assert!(s_max_y + ty <= vh, "bottom clipped in {code}: max_y={s_max_y}, ty={ty}, vh={vh}");
+            assert!(
+                s_min_x + tx >= 0.0,
+                "left clipped in {code}: min_x={s_min_x}, tx={tx}"
+            );
+            assert!(
+                s_min_y + ty >= 0.0,
+                "top clipped in {code}: min_y={s_min_y}, ty={ty}"
+            );
+            assert!(
+                s_max_x + tx <= vw,
+                "right clipped in {code}: max_x={s_max_x}, tx={tx}, vw={vw}"
+            );
+            assert!(
+                s_max_y + ty <= vh,
+                "bottom clipped in {code}: max_y={s_max_y}, ty={ty}, vh={vh}"
+            );
 
             let g_pos = svg.find("<g transform=\"translate(").unwrap();
             let g_end = g_pos + svg[g_pos..].find('>').unwrap() + 1;
@@ -839,10 +993,22 @@ stateDiagram-v2
                 }
             }
             if let Some((min_x, min_y, max_x, max_y)) = poly_bounds.finish() {
-                assert!(min_x + tx >= 0.0, "polygon left clipped in {code}: min_x={min_x}, tx={tx}");
-                assert!(min_y + ty >= 0.0, "polygon top clipped in {code}: min_y={min_y}, ty={ty}");
-                assert!(max_x + tx <= vw, "polygon right clipped in {code}: max_x={max_x}, tx={tx}, vw={vw}");
-                assert!(max_y + ty <= vh, "polygon bottom clipped in {code}: max_y={max_y}, ty={ty}, vh={vh}");
+                assert!(
+                    min_x + tx >= 0.0,
+                    "polygon left clipped in {code}: min_x={min_x}, tx={tx}"
+                );
+                assert!(
+                    min_y + ty >= 0.0,
+                    "polygon top clipped in {code}: min_y={min_y}, ty={ty}"
+                );
+                assert!(
+                    max_x + tx <= vw,
+                    "polygon right clipped in {code}: max_x={max_x}, tx={tx}, vw={vw}"
+                );
+                assert!(
+                    max_y + ty <= vh,
+                    "polygon bottom clipped in {code}: max_y={max_y}, ty={ty}, vh={vh}"
+                );
             }
         }
     }
@@ -856,17 +1022,24 @@ A[Node] --> B[End]
         let init = parse_init_directive(code).expect("lenient init should parse");
         assert_eq!(init.theme.as_deref(), Some("forest"));
         assert_eq!(
-            init.theme_variables.get("primaryColor").and_then(|v| v.as_str()),
+            init.theme_variables
+                .get("primaryColor")
+                .and_then(|v| v.as_str()),
             Some("lightblue")
         );
         assert_eq!(
-            init.theme_variables.get("custom-key").and_then(|v| v.as_str()),
+            init.theme_variables
+                .get("custom-key")
+                .and_then(|v| v.as_str()),
             Some("a \"quoted\" 'val'")
         );
 
         let svg = render_to_svg(code).expect("should render with named primaryColor");
         // lightblue = rgb(173, 216, 230) -> #add8e6
-        assert!(svg.contains("#add8e6"), "expected lightblue fill in SVG: {svg}");
+        assert!(
+            svg.contains("#add8e6"),
+            "expected lightblue fill in SVG: {svg}"
+        );
     }
 
     #[test]
@@ -877,7 +1050,11 @@ A[Node] --> B[End]
             );
             let mut theme = mermaid_theme(true);
             let init = parse_init_directive(&code).unwrap();
-            apply_init_theme(&mut theme, &init, Some(rusty_mermaid::DiagramKind::Flowchart));
+            apply_init_theme(
+                &mut theme,
+                &init,
+                Some(rusty_mermaid::DiagramKind::Flowchart),
+            );
             assert!(
                 theme.subgraph_label.r < 0x80
                     && theme.subgraph_label.g < 0x80

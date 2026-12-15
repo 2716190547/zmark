@@ -1,7 +1,7 @@
+use gpui::TestAppContext;
 use zmark_app::state::AppState;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::TestAppContext;
 
 #[gpui::test]
 fn interface_zoom_shortcuts_update_window_layout_and_saved_preference(cx: &mut TestAppContext) {
@@ -41,34 +41,55 @@ fn interface_zoom_shortcuts_update_window_layout_and_saved_preference(cx: &mut T
 fn hidden_panes_defer_layout_until_they_are_shown(cx: &mut gpui::TestAppContext) {
     use zmark_app::state::ViewMode;
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut state = AppState::new_isolated(Document::new_scratch_with_text("# Title\n\n中文🙂\n".into()));
+        let mut state = AppState::new_isolated(Document::new_scratch_with_text(
+            "# Title\n\n中文🙂\n".into(),
+        ));
         state.view_mode = ViewMode::Preview;
         state.preferences.reduce_motion = true;
         WorkspaceView::new(state, cx)
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|_, cx| assert!(view.read(cx).cached_visual_lines.is_empty(), "hidden source must not shape text"));
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx).cached_visual_lines.is_empty(),
+            "hidden source must not shape text"
+        )
+    });
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.set_view_mode(ViewMode::Source, cx)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|_, cx| view.update(cx, |ws, _| {
-        assert!(!ws.cached_visual_lines.is_empty());
-        ws.preview_list.invalidate_layout();
-        ws.state.preferences.max_column_width += 10.0;
-    }));
+    cx.update(|_, cx| {
+        view.update(cx, |ws, _| {
+            assert!(!ws.cached_visual_lines.is_empty());
+            ws.preview_list.invalidate_layout();
+            ws.state.preferences.max_column_width += 10.0;
+        })
+    });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| view.update(cx, |ws, cx| {
-        assert!(ws.preview_list.ensure_layout(&ws.state.doc().parsed, ws.state.preferences.max_column_width,
-            ws.state.preferences.font_size, ws.state.preferences.line_height, f32::from(window.rem_size())),
-            "hidden preview layout must remain invalid until actually requested");
-        ws.state.editor.insert_text("追加");
-        ws.state.mark_editor_dirty();
-        cx.notify();
-    }));
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            assert!(
+                ws.preview_list.ensure_layout(
+                    &ws.state.doc().parsed,
+                    ws.state.preferences.max_column_width,
+                    ws.state.preferences.font_size,
+                    ws.state.preferences.line_height,
+                    f32::from(window.rem_size())
+                ),
+                "hidden preview layout must remain invalid until actually requested"
+            );
+            ws.state.editor.insert_text("追加");
+            ws.state.mark_editor_dirty();
+            cx.notify();
+        })
+    });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|_, cx| {
         let ws = view.read(cx);
         assert_eq!(ws.cached_visual_rev, ws.state.editor.revision);
-        assert_eq!(ws.document_layout_cache.line_offsets.len(), ws.state.editor.lines.len());
+        assert_eq!(
+            ws.document_layout_cache.line_offsets.len(),
+            ws.state.editor.lines.len()
+        );
     });
 }
 
@@ -108,7 +129,9 @@ async fn test_workspace_real_layout_visual_lines_and_navigation(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn drawer_reversal_does_not_allow_an_old_close_to_finish_the_new_animation(cx: &mut gpui::TestAppContext) {
+fn drawer_reversal_does_not_allow_an_old_close_to_finish_the_new_animation(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = cx.add_window_view(|_, cx| {
         let mut state = AppState::new_isolated(Document::new_scratch());
         state.drawer_open = true;
@@ -119,14 +142,23 @@ fn drawer_reversal_does_not_allow_an_old_close_to_finish_the_new_animation(cx: &
         cx.run_until_parked();
     };
     toggle(cx);
-    cx.executor().advance_clock(std::time::Duration::from_millis(50));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(50));
     toggle(cx);
-    cx.executor().advance_clock(std::time::Duration::from_millis(50));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(50));
     toggle(cx);
-    cx.executor().advance_clock(std::time::Duration::from_millis(81));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(81));
     cx.run_until_parked();
-    cx.update(|_, cx| assert!(view.read(cx).drawer_closing, "first close must not interrupt the second close"));
-    cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx).drawer_closing,
+            "first close must not interrupt the second close"
+        )
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
     cx.update(|_, cx| {
         assert!(!view.read(cx).drawer_closing);
@@ -148,7 +180,10 @@ async fn test_workspace_search_single_input_pipeline(cx: &mut TestAppContext) {
         let workspace = view.read(cx);
         assert!(!workspace.search_focused);
         assert_eq!(workspace.state.search_query, "");
-        let input = workspace.search_input.clone().expect("native search input mounted");
+        let input = workspace
+            .search_input
+            .clone()
+            .expect("native search input mounted");
         let focus = input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         input
@@ -162,7 +197,11 @@ async fn test_workspace_search_single_input_pipeline(cx: &mut TestAppContext) {
     cx.update(|_, cx| assert_eq!(input.read(cx).selected_range(), 0..0));
     cx.simulate_input("z");
     cx.update(|_, cx| {
-        assert_eq!(input.read(cx).value().as_ref(), "zab", "typing must not jump to the tail or double-insert");
+        assert_eq!(
+            input.read(cx).value().as_ref(),
+            "zab",
+            "typing must not jump to the tail or double-insert"
+        );
         assert_eq!(input.read(cx).selected_range(), 1..1);
         assert_eq!(view.read(cx).state.search_query, "zab");
         assert_eq!(view.read(cx).state.editor.revision, 0);

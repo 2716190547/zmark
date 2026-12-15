@@ -1,6 +1,6 @@
+use gpui::AssetSource;
 use zmark_app::assets::AppAssets;
 use zmark_core::i18n::{get_strings, SupportedLocale};
-use gpui::AssetSource;
 
 /// Verify maximize.svg asset is registered, loadable, and contains valid SVG tags.
 #[test]

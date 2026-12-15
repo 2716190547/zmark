@@ -12,7 +12,14 @@ struct Affine2D {
 
 impl Affine2D {
     fn identity() -> Self {
-        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+        Self {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        }
     }
 
     fn mul(self, rhs: Self) -> Self {
@@ -27,18 +34,41 @@ impl Affine2D {
     }
 
     fn translate(tx: f64, ty: f64) -> Self {
-        Self { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+        Self {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: tx,
+            f: ty,
+        }
     }
 
     fn scale(sx: f64, sy: f64) -> Self {
-        Self { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+        Self {
+            a: sx,
+            b: 0.0,
+            c: 0.0,
+            d: sy,
+            e: 0.0,
+            f: 0.0,
+        }
     }
 
     fn rotate(degrees: f64, cx: f64, cy: f64) -> Self {
         let rad = degrees.to_radians();
         let (sin, cos) = rad.sin_cos();
-        let rot = Self { a: cos, b: sin, c: -sin, d: cos, e: 0.0, f: 0.0 };
-        Self::translate(cx, cy).mul(rot).mul(Self::translate(-cx, -cy))
+        let rot = Self {
+            a: cos,
+            b: sin,
+            c: -sin,
+            d: cos,
+            e: 0.0,
+            f: 0.0,
+        };
+        Self::translate(cx, cy)
+            .mul(rot)
+            .mul(Self::translate(-cx, -cy))
     }
 
     fn compose(self, t: rusty_mermaid_core::Transform) -> Self {
@@ -92,7 +122,11 @@ impl Bounds {
 
     fn include_point_margin(&mut self, p: rusty_mermaid_core::Point, margin: f64) {
         if p.x.is_finite() && p.y.is_finite() {
-            let m = if margin.is_finite() && margin > 0.0 { margin } else { 0.0 };
+            let m = if margin.is_finite() && margin > 0.0 {
+                margin
+            } else {
+                0.0
+            };
             self.min_x = self.min_x.min(p.x - m);
             self.min_y = self.min_y.min(p.y - m);
             self.max_x = self.max_x.max(p.x + m);
@@ -226,7 +260,8 @@ fn include_svg_arc_xf(
 
     let mut rx = rx_in.abs();
     let mut ry = ry_in.abs();
-    if rx <= 1e-9 || ry <= 1e-9 || ((from.x - to.x).abs() <= 1e-9 && (from.y - to.y).abs() <= 1e-9) {
+    if rx <= 1e-9 || ry <= 1e-9 || ((from.x - to.x).abs() <= 1e-9 && (from.y - to.y).abs() <= 1e-9)
+    {
         return;
     }
 
@@ -253,7 +288,11 @@ fn include_svg_arc_xf(
     let sign = if large_arc == sweep { -1.0 } else { 1.0 };
     let num = (rx_sq * ry_sq - rx_sq * y1p_sq - ry_sq * x1p_sq).max(0.0);
     let den = rx_sq * y1p_sq + ry_sq * x1p_sq;
-    let coef = if den > 1e-12 { sign * (num / den).sqrt() } else { 0.0 };
+    let coef = if den > 1e-12 {
+        sign * (num / den).sqrt()
+    } else {
+        0.0
+    };
     let cxp = coef * (rx * y1p / ry);
     let cyp = coef * -(ry * x1p / rx);
     let cx = cos_phi * cxp - sin_phi * cyp + (from.x + to.x) * 0.5;
@@ -331,7 +370,11 @@ fn accumulate_primitive(
                 xf,
             );
         }
-        Primitive::Circle { center, radius, style } => {
+        Primitive::Circle {
+            center,
+            radius,
+            style,
+        } => {
             let half_sw = if style.has_explicit_stroke() {
                 style.resolved_stroke_width(theme) * 0.5
             } else {
@@ -340,7 +383,12 @@ fn accumulate_primitive(
             let r = radius.abs() + half_sw;
             bounds.include_rect_xf(center.x - r, center.y - r, center.x + r, center.y + r, xf);
         }
-        Primitive::Ellipse { center, rx, ry, style } => {
+        Primitive::Ellipse {
+            center,
+            rx,
+            ry,
+            style,
+        } => {
             let half_sw = if style.has_explicit_stroke() {
                 style.resolved_stroke_width(theme) * 0.5
             } else {
@@ -366,7 +414,12 @@ fn accumulate_primitive(
                 bounds.include_point_margin(xf.apply(*p), margin);
             }
         }
-        Primitive::Path { segments, style, marker_start, marker_end } => {
+        Primitive::Path {
+            segments,
+            style,
+            marker_start,
+            marker_end,
+        } => {
             let sw = if style.stroke.is_some() || style.stroke_width.is_some() {
                 style.resolved_stroke_width(theme)
             } else {
@@ -395,8 +448,17 @@ fn accumulate_primitive(
                         include_cubic_bezier_xf(bounds, cur, cp1, cp2, to, xf, half_sw);
                         cur = to;
                     }
-                    PathSegment::ArcTo { rx, ry, rotation, large_arc, sweep, to } => {
-                        include_svg_arc_xf(bounds, cur, rx, ry, rotation, large_arc, sweep, to, xf, half_sw);
+                    PathSegment::ArcTo {
+                        rx,
+                        ry,
+                        rotation,
+                        large_arc,
+                        sweep,
+                        to,
+                    } => {
+                        include_svg_arc_xf(
+                            bounds, cur, rx, ry, rotation, large_arc, sweep, to, xf, half_sw,
+                        );
                         cur = to;
                     }
                     PathSegment::Close => {
@@ -416,7 +478,14 @@ fn accumulate_primitive(
                 }
             }
         }
-        Primitive::Arc { center, inner_r, outer_r, start_angle, end_angle, style } => {
+        Primitive::Arc {
+            center,
+            inner_r,
+            outer_r,
+            start_angle,
+            end_angle,
+            style,
+        } => {
             let sw = style.stroke_width.unwrap_or(theme.default_stroke_width);
             let half_sw = (sw * 0.5) * xf.max_scale();
             let lo = start_angle.min(*end_angle);
@@ -440,7 +509,12 @@ fn accumulate_primitive(
                 }
             }
         }
-        Primitive::Text { position, content, anchor, style } => {
+        Primitive::Text {
+            position,
+            content,
+            anchor,
+            style,
+        } => {
             let normalized = if content.contains('<') {
                 std::borrow::Cow::Owned(replace_br_tags(content))
             } else {
@@ -470,7 +544,10 @@ fn accumulate_primitive(
             let y1 = position.y + total_h * 0.5 + half_glyph;
             bounds.include_rect_xf(x0, y0, x1, y1, xf);
         }
-        Primitive::Group { transform, children } => {
+        Primitive::Group {
+            transform,
+            children,
+        } => {
             let child_xf = xf.compose(*transform);
             for child in children {
                 accumulate_primitive(child, child_xf, theme, bounds);

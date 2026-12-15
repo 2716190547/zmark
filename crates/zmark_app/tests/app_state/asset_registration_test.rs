@@ -1,5 +1,5 @@
-use zmark_app::assets::AppAssets;
 use gpui::AssetSource;
+use zmark_app::assets::AppAssets;
 
 const PRODUCTION_ICONS: &[&str] = &[
     "icons/search.svg",
@@ -58,8 +58,7 @@ fn test_all_production_icons_listed() {
     let list = assets
         .list("")
         .expect("AppAssets::list should return successfully");
-    let listed_set: std::collections::HashSet<&str> =
-        list.iter().map(|s| s.as_ref()).collect();
+    let listed_set: std::collections::HashSet<&str> = list.iter().map(|s| s.as_ref()).collect();
 
     for icon in PRODUCTION_ICONS {
         assert!(

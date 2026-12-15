@@ -112,26 +112,38 @@ impl Element for MeasuredBlocks {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let available = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent);
+        let available = size(
+            AvailableSpace::Definite(bounds.size.width),
+            AvailableSpace::MinContent,
+        );
         let visible_bottom = window.content_mask().bounds.bottom() + px(OVERDRAW);
         let mut y = bounds.origin.y + px(self.start_origin);
         let mut items = Vec::new();
         let mut reported = false;
         let mut ix = self.start;
         while ix < self.count && (ix < self.min_end || y < visible_bottom) {
-            if let Some(motion) = self.motions.iter().find(|m| m.range.start == ix && m.range.end <= self.count).cloned() {
+            if let Some(motion) = self
+                .motions
+                .iter()
+                .find(|m| m.range.start == ix && m.range.end <= self.count)
+                .cloned()
+            {
                 // Lay the whole group out at its natural height, then show the eased part.
                 let mut group = Vec::new();
                 for i in motion.range.clone() {
                     if let Some(mut element) = (self.build)(i) {
-                        let height = f32::from(element.layout_as_root(available, window, cx).height);
+                        let height =
+                            f32::from(element.layout_as_root(available, window, cx).height);
                         group.push((i, element, height));
                     }
                 }
                 let natural: f32 = group.iter().map(|(_, _, h)| h).sum();
                 let shown = motion.from + (natural - motion.from) * motion.progress.clamp(0.0, 1.0);
                 let mask = ContentMask {
-                    bounds: Bounds::new(point(bounds.origin.x, y), size(bounds.size.width, px(shown.max(0.0)))),
+                    bounds: Bounds::new(
+                        point(bounds.origin.x, y),
+                        size(bounds.size.width, px(shown.max(0.0))),
+                    ),
                 };
                 let scale = if natural > 0.0 { shown / natural } else { 0.0 };
                 let mut inner = y;
@@ -141,7 +153,10 @@ impl Element for MeasuredBlocks {
                     });
                     inner += px(height);
                     let reported = height * scale;
-                    if (reported - self.table_sizes.get(i - self.start).copied().unwrap_or(0.0)).abs() > REPORT_EPSILON {
+                    if (reported - self.table_sizes.get(i - self.start).copied().unwrap_or(0.0))
+                        .abs()
+                        > REPORT_EPSILON
+                    {
                         self.sink.borrow_mut().push((i, reported));
                     }
                     items.push((element, Some(mask.clone())));
@@ -184,7 +199,9 @@ impl Element for MeasuredBlocks {
     ) {
         for (item, mask) in items {
             match mask {
-                Some(mask) => window.with_content_mask(Some(mask.clone()), |window| item.paint(window, cx)),
+                Some(mask) => {
+                    window.with_content_mask(Some(mask.clone()), |window| item.paint(window, cx))
+                }
                 None => item.paint(window, cx),
             }
         }

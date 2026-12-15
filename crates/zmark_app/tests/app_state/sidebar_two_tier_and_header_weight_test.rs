@@ -1,7 +1,7 @@
+use tempfile::tempdir;
 use zmark_app::state::{AppState, DocKey};
 use zmark_core::document::Document;
 use zmark_core::i18n::{get_strings, SupportedLocale};
-use tempfile::tempdir;
 
 #[test]
 fn test_secondary_confirmation_for_root_removal() {
@@ -11,7 +11,11 @@ fn test_secondary_confirmation_for_root_removal() {
 
     let add_res = state.add_workspace_root(temp_dir.path().to_path_buf());
     assert!(add_res.is_ok(), "add_workspace_root should succeed");
-    assert_eq!(state.workspace_roots.len(), 1, "Should have 1 workspace root");
+    assert_eq!(
+        state.workspace_roots.len(),
+        1,
+        "Should have 1 workspace root"
+    );
 
     // Request removal of root 0
     state.request_remove_workspace_root(0);
@@ -84,7 +88,6 @@ fn test_ten_languages_completeness_for_new_file_and_remove_root_confirm() {
     }
 }
 
-
 #[test]
 fn test_app_state_create_file_in_dir_lifecycle() {
     let temp_dir = tempdir().expect("Failed to create tempdir");
@@ -123,7 +126,10 @@ fn test_app_state_create_file_in_dir_lifecycle() {
 
     // 2. Sequential naming avoids overwriting: create second file in temp directory
     let res2 = state.create_file_in_dir(temp_dir.path());
-    assert!(res2.is_ok(), "create_file_in_dir second call should succeed");
+    assert!(
+        res2.is_ok(),
+        "create_file_in_dir second call should succeed"
+    );
     let file2_path = res2.unwrap();
     let expected_path2 = temp_dir.path().join("Untitled 1.md");
     assert_eq!(
@@ -168,31 +174,46 @@ fn test_file_tree_scan_populates_mtime_cached() {
 
     let mut budget = zmark_app::state::ScanBudget::new(100, 100);
     let expanded = std::collections::HashSet::new();
-    let (nodes, _truncated) = zmark_app::state::scan_root_layer(
-        temp_dir.path(),
-        0,
-        &mut budget,
-        &expanded,
-        2,
-    );
+    let (nodes, _truncated) =
+        zmark_app::state::scan_root_layer(temp_dir.path(), 0, &mut budget, &expanded, 2);
 
     // Markdown file node has cached mtime in YYYY/MM/DD HH:mm format
-    let file_node = nodes.iter().find(|n| !n.is_dir).expect("markdown file node must exist");
+    let file_node = nodes
+        .iter()
+        .find(|n| !n.is_dir)
+        .expect("markdown file node must exist");
     assert_eq!(file_node.name, "Notes.md");
-    assert!(file_node.mtime.is_some(), "Scanned markdown file node must cache mtime string");
+    assert!(
+        file_node.mtime.is_some(),
+        "Scanned markdown file node must cache mtime string"
+    );
     let mtime_str = file_node.mtime.as_ref().unwrap();
-    assert_eq!(mtime_str.len(), 16, "mtime string must be 16 chars: YYYY/MM/DD HH:mm");
+    assert_eq!(
+        mtime_str.len(),
+        16,
+        "mtime string must be 16 chars: YYYY/MM/DD HH:mm"
+    );
     assert_eq!(&mtime_str[4..5], "/");
     assert_eq!(&mtime_str[7..8], "/");
     assert_eq!(&mtime_str[10..11], " ");
     assert_eq!(&mtime_str[13..14], ":");
 
     // Directory node also caches mtime in YYYY/MM/DD HH:mm format
-    let dir_node = nodes.iter().find(|n| n.is_dir).expect("dir node must exist");
+    let dir_node = nodes
+        .iter()
+        .find(|n| n.is_dir)
+        .expect("dir node must exist");
     assert_eq!(dir_node.name, "SubFolder");
-    assert!(dir_node.mtime.is_some(), "Scanned directory node must cache mtime string");
+    assert!(
+        dir_node.mtime.is_some(),
+        "Scanned directory node must cache mtime string"
+    );
     let dir_mtime_str = dir_node.mtime.as_ref().unwrap();
-    assert_eq!(dir_mtime_str.len(), 16, "dir mtime string must be 16 chars: YYYY/MM/DD HH:mm");
+    assert_eq!(
+        dir_mtime_str.len(),
+        16,
+        "dir mtime string must be 16 chars: YYYY/MM/DD HH:mm"
+    );
     assert_eq!(&dir_mtime_str[4..5], "/");
     assert_eq!(&dir_mtime_str[7..8], "/");
     assert_eq!(&dir_mtime_str[10..11], " ");

@@ -12,13 +12,13 @@
 
 #![cfg(feature = "test-observation")]
 
+use gpui::{TestAppContext, VisualTestContext};
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::preview::{
     obs, serialize_preview_selection, PreviewCharPosition, PreviewSelection,
 };
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{TestAppContext, VisualTestContext};
 
 struct Harness {
     view: gpui::Entity<WorkspaceView>,
@@ -99,7 +99,12 @@ fn open(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
     (Harness { view }, cx)
 }
 
-fn offsets(h: &Harness, cx: &mut VisualTestContext, block_ix: usize, needle: &str) -> (usize, usize) {
+fn offsets(
+    h: &Harness,
+    cx: &mut VisualTestContext,
+    block_ix: usize,
+    needle: &str,
+) -> (usize, usize) {
     let flat = h.flat_text(cx, block_ix);
     let byte = flat
         .find(needle)
@@ -114,9 +119,18 @@ async fn lock_two_level_nested_list(cx: &mut TestAppContext) {
     h.set_doc(cx, "- A\n  - B\n    - C deeper\n");
     let (s, e) = offsets(&h, cx, 0, "C deeper");
     let (runs, copied) = h.select_and_compare(cx, 0, (s, e));
-    println!("B2 two-level nested: range={:?} copied={:?} highlight_runs={:?}", (s, e), copied, runs);
+    println!(
+        "B2 two-level nested: range={:?} copied={:?} highlight_runs={:?}",
+        (s, e),
+        copied,
+        runs
+    );
     assert_eq!(copied, "C deeper");
-    assert_eq!(runs, vec!["C deeper".to_string()], "rendered highlight must match the copied substring");
+    assert_eq!(
+        runs,
+        vec!["C deeper".to_string()],
+        "rendered highlight must match the copied substring"
+    );
 }
 
 #[gpui::test]
@@ -125,7 +139,12 @@ async fn lock_list_inside_blockquote(cx: &mut TestAppContext) {
     h.set_doc(cx, "> Quote line\n>\n> - inner item\n");
     let (s, e) = offsets(&h, cx, 0, "inner item");
     let (runs, copied) = h.select_and_compare(cx, 0, (s, e));
-    println!("B2 quote->list: range={:?} copied={:?} highlight_runs={:?}", (s, e), copied, runs);
+    println!(
+        "B2 quote->list: range={:?} copied={:?} highlight_runs={:?}",
+        (s, e),
+        copied,
+        runs
+    );
     assert_eq!(copied, "inner item");
     assert_eq!(runs, vec!["inner item".to_string()]);
 }
@@ -136,7 +155,12 @@ async fn lock_unicode_nested_item(cx: &mut TestAppContext) {
     h.set_doc(cx, "- parent\n  - 中文子项乙\n");
     let (s, e) = offsets(&h, cx, 0, "中文子项乙");
     let (runs, copied) = h.select_and_compare(cx, 0, (s, e));
-    println!("B2 unicode nested: range={:?} copied={:?} highlight_runs={:?}", (s, e), copied, runs);
+    println!(
+        "B2 unicode nested: range={:?} copied={:?} highlight_runs={:?}",
+        (s, e),
+        copied,
+        runs
+    );
     assert_eq!(copied, "中文子项乙");
     assert_eq!(runs, vec!["中文子项乙".to_string()]);
 }
@@ -147,7 +171,12 @@ async fn lock_table_cell_partial(cx: &mut TestAppContext) {
     h.set_doc(cx, "| a | b |\n| --- | --- |\n| c1 | c2 |\n");
     let (s, _) = offsets(&h, cx, 0, "c2");
     let (runs, copied) = h.select_and_compare(cx, 0, (s, s + 2));
-    println!("B2 table cell: range={:?} copied={:?} highlight_runs={:?}", (s, s + 2), copied, runs);
+    println!(
+        "B2 table cell: range={:?} copied={:?} highlight_runs={:?}",
+        (s, s + 2),
+        copied,
+        runs
+    );
     assert_eq!(copied, "c2");
     assert_eq!(runs, vec!["c2".to_string()]);
 }
@@ -159,7 +188,12 @@ async fn lock_spanning_parent_and_child(cx: &mut TestAppContext) {
     let (s, _) = offsets(&h, cx, 0, "Parent");
     let (_, e) = offsets(&h, cx, 0, "Child A");
     let (runs, copied) = h.select_and_compare(cx, 0, (s, e));
-    println!("B2 spanning parent+child: range={:?} copied={:?} highlight_runs={:?}", (s, e), copied, runs);
+    println!(
+        "B2 spanning parent+child: range={:?} copied={:?} highlight_runs={:?}",
+        (s, e),
+        copied,
+        runs
+    );
     assert_eq!(copied, "Parent item\n  - Child A");
     // list markers are separate elements, so only the text runs are highlighted
     // Render order is not document order here (a sub-list is built before its
@@ -168,5 +202,8 @@ async fn lock_spanning_parent_and_child(cx: &mut TestAppContext) {
     sorted.sort();
     let mut expected = vec!["Parent item".to_string(), "Child A".to_string()];
     expected.sort();
-    assert_eq!(sorted, expected, "each selected run must be highlighted exactly once");
+    assert_eq!(
+        sorted, expected,
+        "each selected run must be highlighted exactly once"
+    );
 }
