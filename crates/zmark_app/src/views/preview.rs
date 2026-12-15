@@ -829,6 +829,7 @@ fn render_block_element(
             let (inlines_el, text_layout) = render_styled_inlines(
                 content,
                 theme,
+                strings,
                 font_size,
                 el_range,
                 selection_bg,
@@ -938,6 +939,7 @@ fn render_block_element(
             let (inlines_el, text_layout) = render_styled_inlines(
                 content,
                 theme,
+                strings,
                 base_font_size,
                 el_range,
                 selection_bg,
@@ -1145,7 +1147,7 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) = render_styled_inlines(h, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
+                let (inlines_el, text_layout) = render_styled_inlines(h, theme, strings, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
                 header_cells.push(
                     with_text_probe(
                         table_cell_box(div(), min_w, weight)
@@ -1187,7 +1189,7 @@ fn render_block_element(
                     let cell_start = cur_offset;
                     let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
+                    let (inlines_el, text_layout) = render_styled_inlines(cell, theme, strings, base_font_size * 0.95, cell_range, selection_bg, false, images, on_image_recovery, on_open_lightbox, reduce_motion, false);
                     cells.push(
                         with_text_probe(
                             table_cell_box(div(), min_w, weight)
@@ -1291,6 +1293,7 @@ fn render_block_element(
 fn render_styled_inlines(
     group: &InlineGroup,
     theme: &ThemeColors,
+    strings: &'static I18nStrings,
     font_size: f32,
     selected_char_range: Option<std::ops::Range<usize>>,
     selection_bg: Hsla,
@@ -1331,7 +1334,7 @@ fn render_styled_inlines(
                                 .absolute().inset_0().size_full()
                                 .object_fit(ObjectFit::Contain)
                                 .debug_selector(|| format!("local_image:{url}"))
-                                .with_fallback(move || div().child(format!("图片显示失败 · {reference}")).into_any_element());
+                                .with_fallback(move || div().child(format!("{} · {reference}", strings.image_display_failed)).into_any_element());
                             let description = if alt.is_empty() { url.clone() } else { format!("{alt} · {url}") };
                             let snapshot = image.path().to_path_buf();
                             let natural_size = image.natural_size;
@@ -1368,9 +1371,9 @@ fn render_styled_inlines(
                         crate::local_images::ImageState::RecoveryCandidates(candidates) => {
                             let mut status = div().w_full().min_w(ui_rem(0.)).p_3().rounded_md().border_1()
                                 .border_color(theme.border).text_color(theme.text_muted)
-                                .child(format!("{alt} · Windows 图片路径无法直接使用 · {url}"));
+                                .child(format!("{alt} · {} · {url}", strings.image_windows_path_unsupported));
                             if candidates.is_empty() || source_range.is_none() || on_image_recovery.is_none() {
-                                status = status.child("请手动修复图片路径");
+                                status = status.child(strings.image_fix_path_manually);
                             } else {
                                 for candidate in candidates {
                                     let callback = on_image_recovery.unwrap().clone();
@@ -1380,7 +1383,7 @@ fn render_styled_inlines(
                                     status = status.child(div().id(SharedString::from(format!("recover_image:{}:{label}", range.start)))
                                         .debug_selector(|| format!("recover_image:{}:{label}", range.start))
                                         .cursor_pointer().text_color(theme.accent)
-                                        .child(format!("使用 {label}"))
+                                        .child(strings.image_use_candidate.replace("{}", &label))
                                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                             cx.stop_propagation();
                                             callback(range.clone(), reference.clone(), candidate.clone(), window, cx);
@@ -2152,7 +2155,7 @@ fn render_list_element(
                     let seg_extends = child_range.is_some()
                         && (extends_past_end
                             || selected_char_range.as_ref().is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
-                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion, centers_media);
+                    let (inlines_el, text_layout) = render_styled_inlines(content, theme, strings, base_font_size, child_range, selection_bg, seg_extends, images, on_image_recovery, on_open_lightbox, reduce_motion, centers_media);
                     first_child_el = Some(
                         with_text_probe(
                             div()

@@ -114,10 +114,7 @@ pub struct TooltipColors {
 
 #[derive(Debug, Clone)]
 pub struct ThemeColors {
-    #[allow(dead_code)]
     pub id: &'static str,
-    #[allow(dead_code)]
-    pub name: &'static str,
     pub is_dark: bool,
     pub mermaid_default_colors: bool,
     pub use_system_selection: bool,
@@ -149,21 +146,17 @@ pub struct ThemeColors {
 
 pub struct PaletteDescriptor {
     pub id: &'static str,
-    #[allow(dead_code)]
-    pub name: &'static str,
-    #[allow(dead_code)]
-    pub preview_color: Hsla,
 }
 
 pub const ALL_PALETTES: &[PaletteDescriptor] = &[
-    PaletteDescriptor { id: "default", name: "Default", preview_color: Hsla { h: 128.0 / 360.0, s: 0.16, l: 0.35, a: 1.0 } },
-    PaletteDescriptor { id: "claude", name: "Claude Warm", preview_color: Hsla { h: 35.0 / 360.0, s: 0.9, l: 0.5, a: 1.0 } },
-    PaletteDescriptor { id: "macos", name: "macOS Vibrant", preview_color: Hsla { h: 211.0 / 360.0, s: 1.0, l: 0.45, a: 1.0 } },
-    PaletteDescriptor { id: "tokyo-night", name: "Tokyo Night", preview_color: Hsla { h: 224.0 / 360.0, s: 0.88, l: 0.72, a: 1.0 } },
-    PaletteDescriptor { id: "nord", name: "Nord", preview_color: Hsla { h: 193.0 / 360.0, s: 0.43, l: 0.67, a: 1.0 } },
-    PaletteDescriptor { id: "github", name: "GitHub Light", preview_color: Hsla { h: 212.0 / 360.0, s: 0.92, l: 0.45, a: 1.0 } },
-    PaletteDescriptor { id: "solarized", name: "Solarized Light", preview_color: Hsla { h: 44.0 / 360.0, s: 0.85, l: 0.5, a: 1.0 } },
-    PaletteDescriptor { id: "one-dark", name: "One Dark Pro", preview_color: Hsla { h: 220.0 / 360.0, s: 0.60, l: 0.55, a: 1.0 } },
+    PaletteDescriptor { id: "default" },
+    PaletteDescriptor { id: "claude" },
+    PaletteDescriptor { id: "macos" },
+    PaletteDescriptor { id: "tokyo-night" },
+    PaletteDescriptor { id: "nord" },
+    PaletteDescriptor { id: "github" },
+    PaletteDescriptor { id: "solarized" },
+    PaletteDescriptor { id: "one-dark" },
 ];
 
 pub trait HslaExt {
@@ -481,17 +474,6 @@ impl ThemeColors {
         }
     }
 
-    /// Adaptive segmented control active thumb hairline border:
-    /// - Light mode: `border.opacity(0.45)`
-    /// - Dark mode: `border.opacity(0.65)`
-    pub fn segmented_thumb_border(&self) -> Hsla {
-        if self.is_dark {
-            self.border.opacity(0.65)
-        } else {
-            self.border.opacity(0.45)
-        }
-    }
-
     /// Adaptive segmented control active thumb text color:
     /// High-contrast primary text color.
     pub fn segmented_thumb_text(&self) -> Hsla {
@@ -594,7 +576,6 @@ impl ThemeColors {
     ) -> Self {
         let mut theme = Self::default_palette(is_dark);
         theme.id = zmark_core::config::CUSTOM_PALETTE_ID;
-        theme.name = "Custom";
         for &slot in &zmark_core::config::CustomColorSlot::ALL {
             if let Some(hex) = custom.get(slot).and_then(Self::parse_hex_rgb) {
                 *theme.slot_mut(slot) = hex;
@@ -632,7 +613,6 @@ impl ThemeColors {
             zmark_core::config::CUSTOM_PALETTE_ID => {
                 let mut theme = Self::default_palette(is_dark);
                 theme.id = zmark_core::config::CUSTOM_PALETTE_ID;
-                theme.name = "Custom";
                 theme
             }
             _ => Self::default_palette(is_dark),
@@ -643,7 +623,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "default",
-                name: "Default",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -673,7 +652,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "default",
-                name: "Default",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -707,7 +685,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "claude",
-                name: "Claude Warm",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -737,7 +714,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "claude",
-                name: "Claude Warm",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -771,7 +747,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "macos",
-                name: "macOS Vibrant",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -801,7 +776,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "macos",
-                name: "macOS Vibrant",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -835,7 +809,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "tokyo-night",
-                name: "Tokyo Night",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -865,7 +838,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "tokyo-night",
-                name: "Tokyo Night",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -899,7 +871,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "nord",
-                name: "Nord",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -929,7 +900,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "nord",
-                name: "Nord",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -963,7 +933,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "github",
-                name: "GitHub Modern",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -993,7 +962,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "github",
-                name: "GitHub Modern",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -1027,7 +995,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "solarized",
-                name: "Solarized",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -1057,7 +1024,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "solarized",
-                name: "Solarized",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -1091,7 +1057,6 @@ impl ThemeColors {
         if is_dark {
             Self {
                 id: "one-dark",
-                name: "One Dark Pro",
                 is_dark: true,
                 mermaid_default_colors: true,
                 use_system_selection: true,
@@ -1121,7 +1086,6 @@ impl ThemeColors {
         } else {
             Self {
                 id: "one-dark",
-                name: "One Dark Pro",
                 is_dark: false,
                 mermaid_default_colors: true,
                 use_system_selection: true,

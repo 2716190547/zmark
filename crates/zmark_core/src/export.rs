@@ -1,4 +1,4 @@
-use crate::ast::{parse_markdown, BlockElement, HeadingItem, InlineGroup, InlineItem, ParsedDocument};
+use crate::ast::{BlockElement, HeadingItem, InlineGroup, InlineItem, ParsedDocument};
 
 /// Render a parsed document into HTML snippet body.
 pub fn render_html(doc: &ParsedDocument) -> String {
@@ -176,12 +176,6 @@ p, ul, ol, blockquote, table, pre {
 }
 "#,
     }
-}
-
-/// Convenience function to parse and export raw markdown directly.
-pub fn export_markdown_to_html(source: &str, title: &str) -> String {
-    let doc = parse_markdown(source);
-    export_html(&doc, title)
 }
 
 fn render_block(block: &BlockElement, out: &mut String) {
@@ -514,7 +508,7 @@ mod tests {
 
     #[test]
     fn test_render_html_with_fenced_code_arc_str() {
-        let doc = parse_markdown("```rust\nfn main() {}\n```");
+        let doc = crate::ast::parse_markdown("```rust\nfn main() {}\n```");
         let html = render_html(&doc);
         assert!(html.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre>"));
 

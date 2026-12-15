@@ -116,31 +116,6 @@ impl gpui_component::scroll::ScrollbarHandle for EditorScrollbarHandle {
     }
 }
 
-/// Folder expand/collapse duration grows with the rows it reveals, so a long list is
-/// not squeezed into the time a short one takes. A short folder stays close to the
-/// sidebar slide and block-edit transitions.
-const FOLDER_MOTION_BASE_MS: u64 = 120;
-const FOLDER_MOTION_PER_ROW_MS: u64 = 8;
-const FOLDER_MOTION_MIN_MS: u64 = 160;
-const FOLDER_MOTION_MAX_MS: u64 = 450;
-
-#[allow(dead_code)]
-fn folder_motion_ms(rows: usize) -> u64 {
-    (FOLDER_MOTION_BASE_MS + FOLDER_MOTION_PER_ROW_MS * rows as u64)
-        .clamp(FOLDER_MOTION_MIN_MS, FOLDER_MOTION_MAX_MS)
-}
-
-/// Rows a folder shows when open: its children, plus those of every child folder that is open.
-#[allow(dead_code)]
-fn folder_rows(node: &crate::state::FileTreeNode) -> usize {
-    folder_rows_in(&node.children)
-}
-
-#[allow(dead_code)]
-fn folder_rows_in(nodes: &[crate::state::FileTreeNode]) -> usize {
-    nodes.iter().map(|n| 1 + if n.is_dir && n.is_expanded { folder_rows(n) } else { 0 }).sum()
-}
-
 struct WorkspaceCanvasView {
     workspace: WeakEntity<WorkspaceView>,
 }
@@ -4337,7 +4312,7 @@ impl WorkspaceView {
                             tip_expand,
                             false,
                             theme,
-                            render_sidebar_icon(theme.text_muted),
+                            render_toolbar_icon("icons/panel-left.svg", theme.text_muted),
                             cx.listener(|this, _, _window, cx| {
                                 this.toggle_drawer(cx);
                             }),
@@ -4495,7 +4470,8 @@ impl WorkspaceView {
                                 tip_source,
                                 view_mode == ViewMode::Source,
                                 theme,
-                                render_source_mode_icon(
+                                render_toolbar_icon(
+                                    "icons/code.svg",
                                     mode_tab_colors(view_mode == ViewMode::Source, theme).1,
                                 ),
                                 cx.listener(|this, _, _window, cx| {
@@ -4508,7 +4484,8 @@ impl WorkspaceView {
                                 tip_split,
                                 view_mode == ViewMode::Split,
                                 theme,
-                                render_split_mode_icon(
+                                render_toolbar_icon(
+                                    "icons/columns-2.svg",
                                     mode_tab_colors(view_mode == ViewMode::Split, theme).1,
                                 ),
                                 cx.listener(|this, _, _window, cx| {
@@ -4520,7 +4497,8 @@ impl WorkspaceView {
                                 tip_preview,
                                 view_mode == ViewMode::Preview,
                                 theme,
-                                render_preview_mode_icon(
+                                render_toolbar_icon(
+                                    "icons/book-open.svg",
                                     mode_tab_colors(view_mode == ViewMode::Preview, theme).1,
                                 ),
                                 cx.listener(|this, _, _window, cx| {
@@ -4579,7 +4557,7 @@ impl WorkspaceView {
                                 "btn_export",
                                 tip_export,
                                 theme,
-                                render_export_icon(theme.text_muted),
+                                render_toolbar_icon("icons/download.svg", theme.text_muted),
                                 reduce_motion,
                                 self.export_press_generation,
                                 cx.listener(|this, _, window, cx| {
@@ -4592,7 +4570,7 @@ impl WorkspaceView {
                                 "btn_settings",
                                 tip_settings,
                                 theme,
-                                render_settings_icon(theme.text_muted),
+                                render_toolbar_icon("icons/settings.svg", theme.text_muted),
                                 reduce_motion,
                                 self.settings_press_generation,
                                 cx.listener(|this, _, _window, cx| {
@@ -5421,7 +5399,7 @@ impl WorkspaceView {
                                             cx.listener(|this, _, window, cx| {
                                                 match this.state.reload_active_document() {
                                                     Ok(()) => this.on_document_swapped(Some(window), cx),
-                                                    Err(error) => this.error_banner = Some(format!("重载失败：{error}")),
+                                                    Err(error) => this.error_banner = Some(this.state.strings.reload_failed.replace("{}", &error.to_string())),
                                                 }
                                                 cx.notify();
                                             }),
@@ -5573,7 +5551,7 @@ impl WorkspaceView {
                             let view = recovery_view.clone();
                             view.update(app, |this, cx| {
                                 if this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                    this.error_banner = Some("文档已变化，请刷新预览后重试图片修复".into());
+                                    this.error_banner = Some(this.state.strings.image_recovery_doc_changed.into());
                                     cx.notify();
                                     return;
                                 }
@@ -5586,24 +5564,24 @@ impl WorkspaceView {
                                     }).await;
                                     let _ = view.update(app, |this, cx| {
                                         if !valid || this.state.active != doc || this.state.editor.revision != recovery_revision || this.state.doc().is_parse_stale() {
-                                            this.error_banner = Some("图片候选或文档已变化，请刷新预览后重试".into());
+                                            this.error_banner = Some(this.state.strings.image_recovery_candidate_changed.into());
                                             cx.notify();
                                             return;
                                         }
                                         let source = this.state.editor.to_text();
                                         let Some(target) = zmark_core::ast::image_source_target_range(&source, range, &url) else {
-                                            this.error_banner = Some("无法安全定位这处图片路径，请手动修复".into());
+                                            this.error_banner = Some(this.state.strings.image_recovery_locate_failed.into());
                                             cx.notify();
                                             return;
                                         };
                                         let Some(replacement) = crate::local_images::recovered_image_reference(&candidate.relative, &url) else {
-                                            this.error_banner = Some("图片路径无法安全转换，请手动修复".into());
+                                            this.error_banner = Some(this.state.strings.image_recovery_convert_failed.into());
                                             cx.notify();
                                             return;
                                         };
                                         let expected = &source[target.clone()];
                                         if !this.state.editor.replace_source_range(target, expected, &replacement) {
-                                            this.error_banner = Some("图片路径无法撤销地修改（文档可能超过 8 MiB），请手动修复".into());
+                                            this.error_banner = Some(this.state.strings.image_recovery_replace_failed.into());
                                             cx.notify();
                                             return;
                                         }
@@ -6818,16 +6796,7 @@ pub fn outline_scroll_ease(t: f32) -> f32 {
 
 #[cfg(test)]
 mod scroll_tests {
-    use super::{folder_motion_ms, outline_scroll_duration_ms, outline_scroll_ease, projected_scroll_offset};
-
-    #[test]
-    fn folder_motion_grows_with_rows_within_bounds() {
-        assert_eq!(folder_motion_ms(0), 160);
-        assert_eq!(folder_motion_ms(5), 160);
-        assert_eq!(folder_motion_ms(20), 280);
-        assert!(folder_motion_ms(30) > folder_motion_ms(20));
-        assert_eq!(folder_motion_ms(500), 450);
-    }
+    use super::{outline_scroll_duration_ms, outline_scroll_ease, projected_scroll_offset};
 
     #[test]
     fn wheel_projection_matches_scroll_direction_and_clamps_at_edges() {
@@ -7203,36 +7172,8 @@ fn render_window_control_button(
 }
 
 // Standard Lucide SVG icons rendered natively by GPUI
-fn render_sidebar_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/panel-left.svg")
-        .size(ui_rem(16.))
-        .text_color(color)
-}
-
-fn render_source_mode_icon(color: Hsla) -> impl IntoElement {
-    svg().path("icons/code.svg").size(ui_rem(16.)).text_color(color)
-}
-
-fn render_split_mode_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/columns-2.svg")
-        .size(ui_rem(16.))
-        .text_color(color)
-}
-
-fn render_preview_mode_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/book-open.svg")
-        .size(ui_rem(16.))
-        .text_color(color)
-}
-
-fn render_export_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/download.svg")
-        .size(ui_rem(16.))
-        .text_color(color)
+fn render_toolbar_icon(path: &'static str, color: Hsla) -> impl IntoElement {
+    svg().path(path).size(ui_rem(16.)).text_color(color)
 }
 
 fn format_root_add_error(
@@ -7276,14 +7217,6 @@ fn scrollbar_key_step(key: &str, current_ratio: f32, max_scroll: f32) -> Option<
     }
 }
 
-fn render_settings_icon(color: Hsla) -> impl IntoElement {
-    svg()
-        .path("icons/settings.svg")
-        .size(ui_rem(16.))
-        .text_color(color)
-}
-
-/// Cheap identity for a document buffer, used to key saved preview layouts.
 fn buffer_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

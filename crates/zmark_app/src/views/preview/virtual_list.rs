@@ -126,10 +126,6 @@ impl PreviewScrollState {
         self.pending.clone()
     }
 
-    pub fn item_count(&self) -> usize {
-        self.sizes.len()
-    }
-
     pub fn sizes(&self) -> &[f32] {
         &self.sizes
     }
@@ -479,10 +475,6 @@ impl PreviewScrollState {
         self.layout_key = 0;
     }
 
-    pub fn splice(&mut self, _old: std::ops::Range<usize>, count: usize) {
-        self.reset(count);
-    }
-
     pub fn logical_scroll_top(&self) -> ListOffset {
         let offset = self.offset();
         let (ix, progress) = match self.logical_override.get() {
@@ -515,21 +507,6 @@ impl PreviewScrollState {
 
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
-    }
-
-    pub fn max_offset_for_scrollbar(&self) -> Size<Pixels> {
-        Size {
-            width: px(0.),
-            height: px(self.max_scroll()),
-        }
-    }
-
-    pub fn scroll_px_offset_for_scrollbar(&self) -> Point<Pixels> {
-        point(px(0.), px(-self.offset()))
-    }
-
-    pub fn set_offset_from_scrollbar(&mut self, position: Point<Pixels>) {
-        self.set_scroll_offset((-f32::from(position.y)).max(0.0));
     }
 
     pub fn scrollbar_drag_started(&self) {

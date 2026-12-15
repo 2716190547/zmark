@@ -82,8 +82,6 @@ impl DocKey {
     pub fn is_scratch(&self) -> bool {
         matches!(self, DocKey::Scratch(_))
     }
-
-    #[allow(dead_code)]
     pub fn as_path(&self) -> Option<&PathBuf> {
         match self {
             DocKey::Path(p) => Some(p),
@@ -200,8 +198,6 @@ impl ScanBudget {
             files_left: files,
         }
     }
-
-    #[allow(dead_code)]
     pub fn can_scan_entry(&self) -> bool {
         self.entries_left > 0
     }
@@ -224,8 +220,6 @@ impl ScanBudget {
         }
     }
 }
-
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootAddError {
     NotFound,
@@ -301,7 +295,6 @@ pub struct NormalizedRoots {
 /// - Discards nested subpaths;
 /// - Canonicalizes physically existing directories (is_missing = false, is_expanded = true);
 /// - Marks nonexistent paths as is_missing = true, is_expanded = false.
-#[allow(dead_code)]
 pub fn normalize_loaded_roots(paths: &[PathBuf]) -> NormalizedRoots {
     let mut roots: Vec<WorkspaceRoot> = Vec::new();
     let mut discarded: Vec<(PathBuf, String)> = Vec::new();
@@ -373,7 +366,6 @@ pub fn normalize_loaded_roots(paths: &[PathBuf]) -> NormalizedRoots {
 /// Returns the folder name if unique among valid roots;
 /// traces parent directory name if duplicated (`docs — projA`);
 /// falls back to canonicalized full path if parent is also duplicated or absent.
-#[allow(dead_code)]
 pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
     if idx >= roots.len() {
         return String::new();
@@ -440,13 +432,9 @@ pub struct AppState {
     pub next_scratch_id: u64,
     pub pending_close: Option<PendingClose>,
     pub pending_remove_root: Option<usize>,
-    #[allow(dead_code)]
     pub workspace_roots: Vec<WorkspaceRoot>,
-    #[allow(dead_code)]
     pub scan_budget: ScanBudget,
-    #[allow(dead_code)]
     pub discarded_roots: Vec<(PathBuf, String)>,
-    #[allow(dead_code)]
     pub preferences_path: PathBuf,
     pub editor: EditorEngine,
     pub view_mode: ViewMode,
@@ -462,15 +450,10 @@ pub struct AppState {
     /// Set on every editor mutation so the dirty dot updates without joining
     /// the whole buffer on each keystroke. Cleared when the buffer is synced.
     editor_dirty: bool,
-    #[allow(dead_code)]
     pub search_query: String,
-    #[allow(dead_code)]
     pub search_original_expanded: Option<std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<std::path::PathBuf>>>,
-    #[allow(dead_code)]
     pub search_generation: u64,
-    #[allow(dead_code)]
     pub search_in_progress: bool,
-    #[allow(dead_code)]
     pub search_truncated: bool,
 }
 
@@ -492,8 +475,6 @@ impl AppState {
         let preferences = Preferences::load_or_default();
         Self::new_with_preferences_at(doc, preferences, Preferences::default_config_path())
     }
-
-    #[allow(dead_code)]
     pub fn new_isolated(doc: Document) -> Self {
         let directory = tempfile::tempdir().expect("create isolated preferences directory");
         let mut state = Self::new_with_preferences_at(
@@ -502,13 +483,9 @@ impl AppState {
         state._isolated_preferences_dir = Some(directory);
         state
     }
-
-    #[allow(dead_code)]
     pub fn new_with_preferences(doc: Document, preferences: Preferences) -> Self {
         Self::new_with_preferences_at(doc, preferences, Preferences::default_config_path())
     }
-
-    #[allow(dead_code)]
     pub fn new_with_preferences_at(
         doc: Document,
         mut preferences: Preferences,
@@ -611,8 +588,6 @@ impl AppState {
             self.save_preferences();
         }
     }
-
-    #[allow(dead_code)]
     pub fn toggle_drawer(&mut self) {
         self.drawer_open = !self.drawer_open;
     }
@@ -620,75 +595,69 @@ impl AppState {
     pub fn set_drawer_tab(&mut self, tab: DrawerTab) {
         self.drawer_tab = tab;
     }
-
-    #[allow(dead_code)]
     pub fn set_error(&mut self, err: impl Into<String>) {
         self.error_message = Some(err.into());
     }
-
-    #[allow(dead_code)]
     pub fn clear_error(&mut self) {
         self.error_message = None;
     }
-
-    #[allow(dead_code)]
     pub fn set_settings_tab(&mut self, tab: SettingsTab) {
         self.settings_tab = tab;
     }
 
     pub fn set_auto_save(&mut self, enabled: bool) {
         self.preferences.auto_save = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_auto_save_on_blur(&mut self, enabled: bool) {
         self.preferences.auto_save_on_blur = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_reduce_motion(&mut self, enabled: bool) {
         self.preferences.reduce_motion = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_show_line_numbers(&mut self, enabled: bool) {
         self.preferences.show_line_numbers = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_show_tab_bar(&mut self, enabled: bool) {
         self.preferences.show_tab_bar = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_preview_inline_edit(&mut self, enabled: bool) {
         self.preferences.preview_inline_edit = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_reading_mode(&mut self, mode: ReadingMode) {
         self.preferences.reading_mode = mode;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_preview_full_width(&mut self, enabled: bool) {
         self.preferences.preview_full_width = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_preview_width_resizable(&mut self, enabled: bool) {
         self.preferences.preview_width_resizable = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_include_beta_updates(&mut self, enabled: bool) {
         self.preferences.include_beta_updates = enabled;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_tab_size(&mut self, tab_size: usize) {
         self.preferences.tab_size = tab_size;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     /// Updates the sidebar width in memory; call `save_preferences` when the drag ends.
@@ -720,38 +689,38 @@ impl AppState {
     pub fn set_body_font(&mut self, family: &str) {
         self.preferences.font_family = family.to_string();
         crate::platform::set_fonts(&self.preferences.font_family, &self.preferences.code_font_family);
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     /// Sets the code block and source editor font (`""` = platform default) and saves it.
     pub fn set_code_font(&mut self, family: &str) {
         self.preferences.code_font_family = family.to_string();
         crate::platform::set_fonts(&self.preferences.font_family, &self.preferences.code_font_family);
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_line_height(&mut self, val: f32) {
         let clamped = Preferences::sanitize_line_height(val);
         self.preferences.line_height = clamped;
         crate::platform::set_preview_line_height(clamped);
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.preferences.theme = mode;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
     pub fn set_palette(&mut self, palette_id: &str) {
         self.preferences.palette = palette_id.to_string();
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
     pub fn set_text_selection_color(&mut self, mode: zmark_core::config::TextSelectionColor) {
         self.preferences.text_selection_color = mode;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
@@ -766,7 +735,7 @@ impl AppState {
             .custom_theme
             .variant_mut(is_dark)
             .set(slot, Some(hex.to_string()));
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
@@ -775,20 +744,20 @@ impl AppState {
         let imported = ThemeColors::resolve(source_palette_id, is_dark).to_custom_palette();
         *self.preferences.custom_theme.variant_mut(is_dark) = imported;
         self.preferences.palette = zmark_core::config::CUSTOM_PALETTE_ID.to_string();
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
     /// Clears custom color overrides for the given light or dark variant back to Default.
     pub fn reset_custom_theme(&mut self, is_dark: bool) {
         *self.preferences.custom_theme.variant_mut(is_dark) = Default::default();
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.recompute_theme();
     }
 
     pub fn set_locale(&mut self, locale: SupportedLocale) {
         self.preferences.locale = locale;
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
         self.strings = get_strings(locale);
     }
 
@@ -798,17 +767,17 @@ impl AppState {
         spec: Option<String>,
     ) {
         self.preferences.set_shortcut(action, spec);
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn reset_shortcut(&mut self, action: zmark_core::config::ShortcutActionId) {
         self.preferences.reset_shortcut(action);
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn reset_all_shortcuts(&mut self) {
         self.preferences.reset_all_shortcuts();
-        let _ = self.preferences.save_to_path(&self.preferences_path);
+        self.save_preferences();
     }
 
     pub fn update_appearance(&mut self, is_dark: bool) {
@@ -902,8 +871,6 @@ impl AppState {
     pub fn parse_is_stale(&self) -> bool {
         self.doc().is_parse_stale()
     }
-
-    #[allow(dead_code)]
     pub fn find_root_index_for_path(&self, path: &Path) -> Option<usize> {
         let cmp_path = resolve_cmp_path(path);
         for (idx, r) in self.workspace_roots.iter().enumerate() {
@@ -917,8 +884,6 @@ impl AppState {
         }
         None
     }
-
-    #[allow(dead_code)]
     pub fn loose_docs(&self) -> Vec<DocKey> {
         self.open_docs
             .iter()
@@ -1025,8 +990,6 @@ impl AppState {
             self.scan_budget.files_left = self.scan_budget.files_left.saturating_sub(f_used);
         }
     }
-
-    #[allow(dead_code)]
     pub fn add_workspace_root(&mut self, path: PathBuf) -> Result<usize, RootAddError> {
         if !path.exists() {
             return Err(RootAddError::NotFound);
@@ -1164,8 +1127,6 @@ impl AppState {
         }
         Ok(insert_idx)
     }
-
-    #[allow(dead_code)]
     pub fn refresh_root(&mut self, root_idx: usize) {
         if root_idx >= self.workspace_roots.len() {
             return;
@@ -1220,8 +1181,6 @@ impl AppState {
     pub fn refresh_all_roots(&mut self) {
         self.refresh_all_roots_with_budget(ScanBudget::default());
     }
-
-    #[allow(dead_code)]
     pub fn refresh_all_roots_with_budget(&mut self, global_budget: ScanBudget) {
         self.refresh_all_roots_with_budget_and_expanded(global_budget, None);
     }
@@ -1301,8 +1260,6 @@ impl AppState {
             if r.path == path { Some(r.is_expanded) } else { find(&r.tree, path) }
         })
     }
-
-    #[allow(dead_code)]
     pub fn toggle_root_folder(&mut self, root_idx: usize, target: &Path) -> bool {
         if root_idx >= self.workspace_roots.len() {
             return false;
@@ -1439,8 +1396,6 @@ impl AppState {
             self.save_preferences();
         }
     }
-
-    #[allow(dead_code)]
     pub fn remove_workspace_root(&mut self, idx: usize) -> Result<Option<WorkspaceRoot>, String> {
         if idx >= self.workspace_roots.len() {
             return Ok(None);
@@ -1489,16 +1444,8 @@ impl AppState {
             Ok(None)
         }
     }
-
-    #[allow(dead_code)]
     pub fn active_key(&self) -> Option<&DocKey> {
         self.active.as_ref()
-    }
-
-    #[allow(dead_code)]
-    pub fn active_open_doc(&self) -> Option<&OpenDoc> {
-        let key = self.active.as_ref()?;
-        self.open_docs.iter().find(|d| &d.key == key)
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), std::io::Error> {
@@ -1785,7 +1732,7 @@ impl AppState {
             // Discarding during quit is not a request to hide the guide.
             if !self.is_quitting && !self.preferences.welcome_dismissed {
                 self.preferences.welcome_dismissed = true;
-                let _ = self.preferences.save_to_path(&self.preferences_path);
+                self.save_preferences();
             }
         }
 
@@ -1993,9 +1940,19 @@ impl AppState {
             preferences.sidebar_pinned_paths = pinned_paths;
             if let Err(error) = preferences.save_to_path(&preferences_path) {
                 if let Err(rollback) = rename_noreplace(&new, old) {
-                    warning = Some(format!("已更名到 {}，但配置未保存且回滚失败：{error}；{rollback}", new.display()));
+                    warning = Some(
+                        self.strings
+                            .rename_config_save_rollback_failed
+                            .replace("{path}", &new.display().to_string())
+                            .replace("{error}", &error.to_string())
+                            .replace("{rollback}", &rollback.to_string()),
+                    );
                 } else {
-                    return Err(std::io::Error::other(format!("配置保存失败，已回滚更名：{error}")));
+                    return Err(std::io::Error::other(
+                        self.strings
+                            .rename_config_save_rolled_back
+                            .replace("{}", &error.to_string()),
+                    ));
                 }
             }
             self.preferences = preferences;
@@ -2137,8 +2094,6 @@ impl AppState {
         }
         self.doc().status == DocumentStatus::ConflictOnDisk
     }
-
-    #[allow(dead_code)]
     pub fn set_search_query(&mut self, query: &str) {
         self.search_query = query.to_string();
         self.search_generation = self.search_generation.wrapping_add(1);
@@ -2246,8 +2201,6 @@ impl AppState {
         self.search_in_progress = false;
         true
     }
-
-    #[allow(dead_code)]
     pub fn execute_search(&mut self) -> bool {
         if self.search_query.is_empty() {
             self.search_in_progress = false;
@@ -2269,8 +2222,6 @@ impl AppState {
     pub fn clear_search(&mut self) {
         self.set_search_query("");
     }
-
-    #[allow(dead_code)]
     pub fn file_matches_search(&self, filename: &str) -> bool {
         if self.search_query.is_empty() {
             return true;

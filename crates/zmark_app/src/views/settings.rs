@@ -2333,28 +2333,6 @@ fn render_language_tab(
         }))
 }
 
-pub fn shortcut_rows(strings: &I18nStrings) -> [(String, String); 6] {
-    let hint = crate::platform::shortcut_hint;
-    [
-        (hint("O"), strings.open_file.to_string()),
-        (hint("S"), strings.save_file.to_string()),
-        (format!("⇧{}", hint("E")), strings.export_html.to_string()),
-        (hint("B"), strings.directory_drawer.to_string()),
-        (
-            [1, 2, 3]
-                .iter()
-                .map(|n| hint(&n.to_string()))
-                .collect::<Vec<_>>()
-                .join(" / "),
-            format!(
-                "{} / {} / {}",
-                strings.source_mode, strings.split_mode, strings.preview_mode
-            ),
-        ),
-        (hint(","), strings.settings.to_string()),
-    ]
-}
-
 struct ShortcutsTabHandlers {
     on_start_record: Arc<dyn Fn(ShortcutActionId, &mut Window, &mut App)>,
     on_reset_shortcut: Arc<dyn Fn(ShortcutActionId, &mut Window, &mut App)>,

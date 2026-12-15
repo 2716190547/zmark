@@ -91,11 +91,6 @@ pub fn preview_reading_font_override(mode: zmark_core::config::ReadingMode) -> O
     }
 }
 
-/// Font name recorded in [`TextRegionInfo`] for hit-test fallback.
-pub fn preview_reading_font(mode: zmark_core::config::ReadingMode) -> &'static str {
-    preview_reading_font_override(mode).unwrap_or_else(ui_font)
-}
-
 /// Code font chosen in Settings, used by code blocks and the source editor.
 pub fn mono_font() -> &'static str {
     FONTS.read().unwrap_or_else(|e| e.into_inner()).mono
@@ -137,11 +132,6 @@ pub fn preview_reading_line_height(mode: zmark_core::config::ReadingMode) -> f32
         ReadingMode::Book => (base + 0.15).min(2.2),
         ReadingMode::Compact => (base - 0.20).max(1.35),
     }
-}
-
-/// Line height factor for list item text, one offset tighter than paragraphs.
-pub fn preview_list_line_height() -> f32 {
-    preview_line_height() - PREVIEW_LINE_HEIGHT_OFFSET
 }
 
 /// Applies the `line_height` preference to the preview. Returns true when it

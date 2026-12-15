@@ -145,11 +145,6 @@ pub fn char_index_to_byte_offset(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
-pub fn byte_offset_to_char_index(s: &str, byte_offset: usize) -> usize {
-    let clamped = byte_offset.min(s.len());
-    s[..clamped].chars().count()
-}
-
 pub fn token_paddings(kind: &MarkdownTokenKind) -> (f32, f32) {
     match kind {
         MarkdownTokenKind::InlineCode => (4.0, 4.0),

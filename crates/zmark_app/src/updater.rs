@@ -4,7 +4,6 @@
 //! trusted. `notes` is deliberately not part of the signed payload and is not
 //! shown in the UI in this release.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,10 +161,6 @@ pub fn verify_manifest_with_key(
     )
 }
 
-pub fn verify_manifest(manifest: &ReleaseManifest) -> Result<(), UpdateError> {
-    verify_manifest_with_key(manifest, UPDATE_PUBLIC_KEY_HEX)
-}
-
 /// Parses a release version without build metadata.
 fn parse_semver(version: &str) -> Option<semver::Version> {
     let parsed = semver::Version::parse(version).ok()?;
@@ -177,10 +172,6 @@ fn parse_semver(version: &str) -> Option<semver::Version> {
 pub fn parse_version(version: &str) -> Option<[u64; 3]> {
     let parsed = parse_semver(version)?;
     parsed.pre.is_empty().then_some([parsed.major, parsed.minor, parsed.patch])
-}
-
-pub fn compare_versions(current: &str, candidate: &str) -> Option<Ordering> {
-    Some(parse_version(candidate)?.cmp(&parse_version(current)?))
 }
 
 /// Only a strictly newer, well-formed stable version is installable on the stable channel.

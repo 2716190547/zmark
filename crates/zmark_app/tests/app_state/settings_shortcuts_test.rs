@@ -1,6 +1,3 @@
-use zmark_app::views::settings::shortcut_rows;
-use zmark_core::i18n::{get_strings, SupportedLocale};
-
 #[test]
 fn source_session_keeps_context_across_scroll_and_does_not_reuse_other_documents() {
     use zmark_app::syntax::SourceSyntaxSession;
@@ -79,22 +76,6 @@ fn settings_click_persists_only_the_workspace_owned_preferences(cx: &mut gpui::T
     assert_eq!(workspace.read_with(cx, |ws, _| ws.state.preferences.theme), ThemeMode::Dark);
     assert_eq!(settings.read_with(cx, |settings, _| settings.preferences.theme), ThemeMode::Dark);
     assert_eq!(Preferences::load_or_default_from_path(&path).theme, ThemeMode::Dark);
-}
-
-#[test]
-fn shortcut_guide_has_the_six_canonical_entries() {
-    let strings = get_strings(SupportedLocale::En);
-    let rows = shortcut_rows(strings);
-    assert_eq!(rows.len(), 6);
-    let expected = |key: &str| zmark_app::platform::shortcut_hint(key);
-    assert_eq!(rows[0].0, expected("O"));
-    assert_eq!(rows[2].0, format!("⇧{}", expected("E")));
-    assert_eq!(rows[5].0, expected(","));
-    if cfg!(target_os = "macos") {
-        assert_eq!(rows[0].0, "⌘O");
-    } else {
-        assert_eq!(rows[0].0, "Ctrl+O");
-    }
 }
 
 #[cfg(target_os = "macos")]

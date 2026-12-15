@@ -198,11 +198,6 @@ impl LightboxState {
         self.zoom_to_at(self.zoom * factor, cursor);
     }
 
-    /// Trackpad pinch: `delta` is the fractional change GPUI reports (0.1 = +10%).
-    pub fn apply_pinch_zoom(&mut self, delta: f32) {
-        self.apply_pinch_zoom_at(delta, None);
-    }
-
     /// Pinch zoom around `cursor` (window coordinates), like a map.
     pub fn apply_pinch_zoom_at(&mut self, delta: f32, cursor: Option<(f32, f32)>) {
         if !delta.is_finite() || delta == 0.0 {
