@@ -2878,9 +2878,9 @@ fn render_about_tab(
                 .pt(ui_rem(48.))
                 .child(
                     img(if theme.is_dark {
-                        "brand/about-watercolor-dark.png"
+                        "brand/about-watercolor-dark.webp"
                     } else {
-                        "brand/about-watercolor-light.png"
+                        "brand/about-watercolor-light.webp"
                     })
                     .absolute()
                     .inset_0()

@@ -16,12 +16,12 @@ const ASSETS: &[(&str, &[u8])] = &[
     ),
     ("brand/logo.png", include_bytes!("../assets/brand/logo.png")),
     (
-        "brand/about-watercolor-light.png",
-        include_bytes!("../assets/brand/about-watercolor-light.png"),
+        "brand/about-watercolor-light.webp",
+        include_bytes!("../assets/brand/about-watercolor-light.webp"),
     ),
     (
-        "brand/about-watercolor-dark.png",
-        include_bytes!("../assets/brand/about-watercolor-dark.png"),
+        "brand/about-watercolor-dark.webp",
+        include_bytes!("../assets/brand/about-watercolor-dark.webp"),
     ),
     (
         "icons/panel-left.svg",
@@ -178,6 +178,19 @@ mod tests {
             .all(|path| path.starts_with("brand/")));
         let logo = assets.load("brand/logo.png").expect("logo should load");
         assert!(logo.is_some_and(|bytes| !bytes.is_empty()));
+
+        for path in [
+            "brand/about-watercolor-light.webp",
+            "brand/about-watercolor-dark.webp",
+        ] {
+            let bytes = assets
+                .load(path)
+                .expect("watercolor should load")
+                .expect("watercolor bytes should exist");
+            let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP)
+                .expect("watercolor WebP should decode");
+            assert_eq!((decoded.width(), decoded.height()), (800, 360));
+        }
 
         for path in &list {
             let loaded = assets.load(path.as_ref()).expect("load should succeed");
