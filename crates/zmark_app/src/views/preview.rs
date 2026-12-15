@@ -789,7 +789,6 @@ fn render_block_element(
     let theme = ctx.theme;
     let strings = ctx.strings;
     let base_font_size = ctx.base_font_size;
-    let selection_bg = ctx.selection_bg;
     let extends_past_end = ctx.extends_past_end;
     let block_ix = ctx.block_ix;
     let regions = ctx.regions;

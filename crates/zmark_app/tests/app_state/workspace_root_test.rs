@@ -1316,6 +1316,7 @@ fn failed_rollback_keeps_the_real_new_path_and_unsaved_content() {
     fs::create_dir(&root).unwrap();
     fs::write(root.join("a.md"), "original").unwrap();
     let mut state = clean_test_state(&tmp);
+    state.set_locale(zmark_core::i18n::SupportedLocale::ZhCn);
     state.add_workspace_root(root).unwrap();
     let old = state.workspace_roots[0].path.clone();
     state.open_file(old.join("a.md")).unwrap();
@@ -1329,6 +1330,7 @@ fn failed_rollback_keeps_the_real_new_path_and_unsaved_content() {
     let warning = state.rename_path(&old, "new").unwrap().unwrap();
     assert!(warning.contains("回滚失败"));
     let new = old.with_file_name("new");
+    assert!(warning.contains(&new.display().to_string()));
     assert!(old.is_dir() && new.is_dir());
     assert_eq!(state.workspace_roots[0].path, new);
     assert_eq!(state.doc().path.as_ref(), Some(&new.join("a.md")));
