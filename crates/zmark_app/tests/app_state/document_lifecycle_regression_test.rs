@@ -330,3 +330,30 @@ fn pending_editor_change_invalidates_the_parse_before_sync() {
     assert!(!state.parse_is_stale());
     assert!(!state.sync_from_editor());
 }
+
+#[test]
+fn restoring_tabs_and_creating_a_draft_only_keeps_the_visible_parse() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = (0..3)
+        .map(|n| {
+            let path = dir.path().join(format!("doc-{n}.md"));
+            fs::write(&path, format!("# Title {n}")).unwrap();
+            path.canonicalize().unwrap()
+        })
+        .collect();
+    let mut state = AppState::new_isolated(Document::new_scratch());
+    state.preferences.last_session_files = paths.clone();
+    state.preferences.last_active_file = Some(paths[1].clone());
+    assert!(state.restore_session());
+    assert!(state.is_active_path(&paths[1]));
+    assert_eq!(state.editor.to_text(), "# Title 1");
+    for (i, open) in state.open_documents().iter().enumerate() {
+        assert_eq!(open.doc.path.as_ref(), Some(&paths[i]));
+        assert_eq!(open.doc.parsed.blocks.is_empty(), i != 1);
+    }
+    state.focus_or_create_draft();
+    assert!(state
+        .open_documents()
+        .iter()
+        .all(|open| open.doc.parsed.blocks.is_empty()));
+}

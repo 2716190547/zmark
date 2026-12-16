@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 const MAX_UNDO_STEPS: usize = 100;
 const MAX_UNDO_BYTES: usize = 8 * 1024 * 1024;
+const HISTORY_LIMIT: &str = "Edit exceeds the 8 MiB undo budget";
 
 mod editing;
 
@@ -417,12 +418,16 @@ impl EditorEngine {
     }
 
     pub fn delete_selection(&mut self) -> bool {
+        self.try_delete_selection().unwrap_or(false)
+    }
+
+    pub(crate) fn try_delete_selection(&mut self) -> Result<bool, &'static str> {
         let ranges = self.selection_ranges();
         if !ranges.iter().any(|range| !range.is_empty()) {
-            return false;
+            return Ok(false);
         }
-        self.replace_ranges(&ranges, &vec![String::new(); ranges.len()])
-            .is_ok()
+        self.replace_ranges(&ranges, &vec![String::new(); ranges.len()])?;
+        Ok(true)
     }
 
     pub fn offset_for_position(&self, (line, col): (usize, usize)) -> usize {
@@ -447,6 +452,18 @@ impl EditorEngine {
     fn clamp_cursor(&mut self) {
         let max_col = self.line_len(self.cursor_line);
         self.cursor_col = self.cursor_col.min(max_col);
+    }
+
+    // Both directions must fit. A single oversized record would otherwise evict
+    // all prior history and then immediately evict itself.
+    fn check_history(&self, changes: usize, old: usize, new: usize) -> Result<(), &'static str> {
+        let overhead = std::mem::size_of::<EditorSnapshot>()
+            + changes * std::mem::size_of::<Change>()
+            + self.column_ranges.len() * std::mem::size_of::<std::ops::Range<usize>>();
+        if overhead + old.max(new) > MAX_UNDO_BYTES {
+            return Err(HISTORY_LIMIT);
+        }
+        Ok(())
     }
 
     fn snapshot(&self, line: usize, changes: Vec<Change>) -> EditorSnapshot {
@@ -543,7 +560,9 @@ impl EditorEngine {
         if range.start > range.end
             || expected.contains('\n')
             || replacement.contains('\n')
-            || expected.len().max(replacement.len()) > MAX_UNDO_BYTES
+            || self
+                .check_history(1, expected.len(), replacement.len())
+                .is_err()
         {
             return false;
         }
@@ -643,8 +662,8 @@ impl EditorEngine {
         if self.is_column_selection() {
             return;
         }
-        let source = self.to_text();
         if let Some((start, end)) = self.selection() {
+            let source = self.to_text();
             let a = byte_offset_for_char(&source, start).unwrap();
             let b = byte_offset_for_char(&source, end).unwrap();
             let selected = &source[a..b];
@@ -677,27 +696,45 @@ impl EditorEngine {
     }
 
     pub fn delete_backward(&mut self) {
-        if self.delete_selection() {
-            return;
+        let _ = self.try_delete(true);
+    }
+
+    pub fn delete_forward(&mut self) {
+        let _ = self.try_delete(false);
+    }
+
+    pub(crate) fn try_delete(&mut self, backward: bool) -> Result<(), &'static str> {
+        if self.try_delete_selection()? {
+            return Ok(());
         }
         if self.is_column_selection() {
             let ranges: Vec<_> = self
                 .column_ranges
                 .iter()
                 .map(|range| {
-                    let (_, col) = self.position_for_offset(range.start);
-                    range.start.saturating_sub(usize::from(col > 0))..range.start
+                    let (line, col) = self.position_for_offset(range.start);
+                    if backward {
+                        range.start.saturating_sub(usize::from(col > 0))..range.start
+                    } else {
+                        range.end..range.end + usize::from(col < self.line_len(line))
+                    }
                 })
                 .collect();
-            let _ = self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
-            return;
+            return self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
         }
-        if self.cursor_col > 0 {
-            self.delete_char(self.cursor_col - 1);
-            self.cursor_col -= 1;
-        } else if self.cursor_line > 0 {
-            self.join_next(self.cursor_line - 1);
+        if backward {
+            if self.cursor_col > 0 {
+                self.delete_char(self.cursor_col - 1);
+                self.cursor_col -= 1;
+            } else if self.cursor_line > 0 {
+                self.join_next(self.cursor_line - 1);
+            }
+        } else if self.cursor_col < self.line_len(self.cursor_line) {
+            self.delete_char(self.cursor_col);
+        } else if self.cursor_line + 1 < self.lines.len() {
+            self.join_next(self.cursor_line);
         }
+        Ok(())
     }
 
     fn delete_char(&mut self, col: usize) {
@@ -733,29 +770,6 @@ impl EditorEngine {
         self.char_count -= eol.len();
         self.byte_count -= eol.len();
         self.revision += 1;
-    }
-
-    pub fn delete_forward(&mut self) {
-        if self.delete_selection() {
-            return;
-        }
-        if self.is_column_selection() {
-            let ranges: Vec<_> = self
-                .column_ranges
-                .iter()
-                .map(|range| {
-                    let (line, col) = self.position_for_offset(range.end);
-                    range.end..range.end + usize::from(col < self.line_len(line))
-                })
-                .collect();
-            let _ = self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
-            return;
-        }
-        if self.cursor_col < self.line_len(self.cursor_line) {
-            self.delete_char(self.cursor_col);
-        } else if self.cursor_line + 1 < self.lines.len() {
-            self.join_next(self.cursor_line);
-        }
     }
 
     pub fn move_left(&mut self) {
@@ -919,6 +933,17 @@ mod tests {
         assert!(editor.undo_bytes <= MAX_UNDO_BYTES);
         assert!(editor.undo_stack.len() <= 8);
         assert!(editor.undo());
+    }
+
+    #[test]
+    fn oversized_deletion_preserves_selection_text_and_prior_history() {
+        let mut editor = EditorEngine::new(&"a".repeat(MAX_UNDO_BYTES));
+        editor.insert_text("b");
+        editor.select_all();
+        assert_eq!(editor.try_delete_selection(), Err(HISTORY_LIMIT));
+        assert_eq!(editor.selection(), Some((0, MAX_UNDO_BYTES + 1)));
+        assert!(editor.undo());
+        assert_eq!(editor.byte_count, MAX_UNDO_BYTES);
     }
 
     #[test]

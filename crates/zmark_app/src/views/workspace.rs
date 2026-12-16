@@ -201,6 +201,7 @@ pub struct WorkspaceView {
     pub(crate) lightbox_effects: Option<LightboxEffects>,
     pub window_handle: Option<AnyWindowHandle>,
     search_task: Option<Task<()>>,
+    search_cancel: Arc<AtomicBool>,
     disk_check_task: Option<Task<()>>,
     window_activation_subscription: Option<Subscription>,
     window_was_active: bool,
@@ -435,6 +436,7 @@ impl WorkspaceView {
             lightbox_effects: None,
             window_handle: None,
             search_task: None,
+            search_cancel: Arc::default(),
             disk_check_task: None,
             window_activation_subscription: None,
             window_was_active: false,
@@ -687,7 +689,10 @@ impl WorkspaceView {
     pub fn update_search_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.state.set_search_query(query);
         self.search_task = None;
+        self.search_cancel.store(true, Ordering::Relaxed);
         if !query.is_empty() {
+            self.search_cancel = Arc::default();
+            let cancel = self.search_cancel.clone();
             self.search_task = Some(cx.spawn(async move |this, app| {
                 app.background_executor()
                     .timer(std::time::Duration::from_millis(80))
@@ -698,7 +703,7 @@ impl WorkspaceView {
                 };
                 let result = app
                     .background_executor()
-                    .spawn(async move { job.execute() })
+                    .spawn(async move { job.execute_until(&|| cancel.load(Ordering::Relaxed)) })
                     .await;
                 let _ = this.update(app, |view, cx| {
                     if view.state.apply_search_result(result) {
@@ -914,7 +919,6 @@ impl WorkspaceView {
             self.parse_task = Some(cx.spawn(async move |this, app| {
                 app.background_executor().timer(delay).await;
                 let _ = this.update(app, |this, cx| {
-                    this.state.sync_from_editor();
                     if this.state.parse_now() {
                         this.prune_syntax_state();
                         this.syntax_warm_pending = false;
@@ -942,7 +946,6 @@ impl WorkspaceView {
         self.preview_selection = None;
         self.is_preview_selecting = false;
         self.search_focused = false;
-        self.state.sync_from_editor();
         if self.state.parse_now() {
             self.prune_syntax_state();
             self.syntax_warm_pending = true;
@@ -6529,6 +6532,7 @@ impl WorkspaceView {
                 let doc = recovery_doc.clone();
                 recovery_view.update(app, |this, cx| {
                     if this.state.active != doc
+                        || this.source_composition.is_some()
                         || this.state.editor.revision != recovery_revision
                         || this.state.parse_is_stale()
                     {
@@ -6554,6 +6558,7 @@ impl WorkspaceView {
                         let _ = view.update(app, |this, cx| {
                             if !valid
                                 || this.state.active != doc
+                                || this.source_composition.is_some()
                                 || this.state.editor.revision != recovery_revision
                                 || this.state.parse_is_stale()
                             {
@@ -6563,9 +6568,9 @@ impl WorkspaceView {
                                 cx.notify();
                                 return;
                             }
-                            let source = this.state.editor.to_text();
+                            let source = &this.state.doc().buffer;
                             let Some(target) =
-                                zmark_core::ast::image_source_target_range(&source, range, &url)
+                                zmark_core::ast::image_source_target_range(source, range, &url)
                             else {
                                 this.error_banner =
                                     Some(this.state.strings.image_recovery_locate_failed.into());
@@ -6581,10 +6586,10 @@ impl WorkspaceView {
                                 cx.notify();
                                 return;
                             };
-                            let expected = &source[target.clone()];
+                            let expected = source[target.clone()].to_owned();
                             if !this.state.editor.replace_source_range(
                                 target,
-                                expected,
+                                &expected,
                                 &replacement,
                             ) {
                                 this.error_banner =
@@ -6609,12 +6614,12 @@ impl WorkspaceView {
 
         let task_view = cx.entity().clone();
         let task_doc = self.state.active.clone();
-        let task_revision = self.state.doc().parse_revision();
+        let preview_revision = self.state.doc().parse_revision();
         let on_toggle_task: crate::views::preview::OnToggleTaskCallback =
             Arc::new(move |marker, checked, _window, app| {
                 task_view.update(app, |this, cx| {
                     if this.state.active == task_doc
-                        && this.state.doc().parse_revision() == task_revision
+                        && this.state.doc().parse_revision() == preview_revision
                     {
                         this.toggle_task(marker, checked, cx);
                     }
@@ -6641,7 +6646,9 @@ impl WorkspaceView {
         let on_block_press: crate::views::preview::OnBlockPressCallback =
             Arc::new(move |ix, offset, clicks, shift, position, window, app| {
                 press_view.update(app, |this, cx| {
-                    this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+                    if this.state.doc().parse_revision() == preview_revision {
+                        this.preview_block_press(ix, offset, clicks, shift, position, window, cx);
+                    }
                 });
             });
 
@@ -6649,7 +6656,9 @@ impl WorkspaceView {
         let on_right_click: crate::views::preview::OnPreviewRightClickCallback =
             Arc::new(move |block_ix, offset, position, hit_url, window, app| {
                 right_view.update(app, |this, cx| {
-                    this.preview_right_click(block_ix, offset, position, hit_url, window, cx);
+                    if this.state.doc().parse_revision() == preview_revision {
+                        this.preview_right_click(block_ix, offset, position, hit_url, window, cx);
+                    }
                 });
             });
 

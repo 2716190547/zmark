@@ -96,6 +96,7 @@ impl EditorEngine {
                 let a = byte_offset_for_char(line, start.1).ok_or("Invalid start")?;
                 let b = byte_offset_for_char(line, end.1).ok_or("Invalid end")?;
                 if &line[a..b] != replacement {
+                    self.check_history(1, b - a, replacement.len())?;
                     self.replace_line(start.0, a..b, replacement);
                 }
                 self.clear_selection();
@@ -108,7 +109,12 @@ impl EditorEngine {
         let mut updated =
             String::with_capacity(source.len().saturating_add(inserted_bytes.unwrap()));
         let mut previous_byte = 0;
-        let mut inverse = Vec::with_capacity(ranges.len());
+        let mut removed_bytes = 0;
+        let mut inverse = Vec::with_capacity(
+            ranges
+                .len()
+                .min(MAX_UNDO_BYTES / std::mem::size_of::<Change>()),
+        );
         let mut carets = Vec::with_capacity(ranges.len());
         let mut delta: isize = 0;
         let mut boundaries = source
@@ -145,6 +151,8 @@ impl EditorEngine {
             let changed_start = updated.len();
             updated.push_str(replacement);
             if &source[start..end] != replacement {
+                removed_bytes += end - start;
+                self.check_history(inverse.len() + 1, removed_bytes, inserted_bytes.unwrap())?;
                 inverse.push(Change {
                     range: changed_start..updated.len(),
                     text: source[start..end].to_owned(),
@@ -158,6 +166,7 @@ impl EditorEngine {
         let changed = updated != source;
         let column = self.is_column_selection();
         if changed {
+            inverse.shrink_to_fit();
             self.record(0, inverse);
             self.byte_count = updated.len();
             self.lines = Arc::new(split_lines(&updated));

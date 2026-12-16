@@ -171,7 +171,7 @@ const LIVE_SYNTAX_MAX_LINES: usize = 600;
 /// Tokens for every line of a code block being edited: fences are muted, code lines
 /// carry syntax roles for the fence's language (plain code colour when it is unknown
 /// or the block is too large).
-pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::editor::MarkdownToken>> {
+pub(crate) fn code_block_tokens(lines: &[&str]) -> Vec<Vec<crate::views::editor::MarkdownToken>> {
     use crate::views::editor::{spans_to_code_tokens, MarkdownToken, MarkdownTokenKind};
     let fenced = lines.first().is_some_and(|l| is_fence(l));
     let closed = fenced && lines.len() > 1 && lines.last().is_some_and(|l| is_fence(l));
@@ -187,12 +187,13 @@ pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::edito
     } else {
         String::new()
     };
-    let payload = code.join("\n");
     let spans = if !info.is_empty()
-        && !payload.is_empty()
-        && payload.len() <= LIVE_SYNTAX_MAX_BYTES
+        && !code.is_empty()
         && code.len() <= LIVE_SYNTAX_MAX_LINES
+        && code.iter().map(|line| line.len()).sum::<usize>() + code.len() - 1
+            <= LIVE_SYNTAX_MAX_BYTES
     {
+        let payload = code.join("\n");
         zmark_core::syntax::parse_code_spans_bounded(&payload, Some(&info), None)
             .spans()
             .cloned()
@@ -204,7 +205,7 @@ pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::edito
     for (ix, line) in lines.iter().enumerate() {
         if ix < first || ix >= end {
             tokens.push(vec![MarkdownToken {
-                text: line.clone(),
+                text: (*line).to_owned(),
                 kind: MarkdownTokenKind::CodeDelimiter,
             }]);
             continue;
@@ -759,7 +760,7 @@ impl WorkspaceView {
                 let code_tokens = edit.code.then(|| {
                     code_block_tokens(
                         &(edit.start_line..=end)
-                            .map(|i| display[i].clone())
+                            .map(|i| display[i].as_str())
                             .collect::<Vec<_>>(),
                     )
                 });
@@ -1010,7 +1011,7 @@ mod tests {
             .iter()
             .map(|l| l.to_string())
             .collect();
-        let tokens = code_block_tokens(&lines);
+        let tokens = code_block_tokens(&lines.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(tokens.len(), lines.len());
         for (line, line_tokens) in lines.iter().zip(&tokens) {
             assert_eq!(

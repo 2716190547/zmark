@@ -318,7 +318,13 @@ pub fn spans_to_code_tokens(
 
     let mut tokens = Vec::with_capacity(spans.len());
     for span in spans {
-        let Some(text) = line.get(span.range.clone()) else {
+        // The syntax payload may include a terminal LF or CRLF omitted by the row.
+        let end = if span.range.end <= line.len().saturating_add(2) {
+            span.range.end.min(line.len())
+        } else {
+            return spans_to_code_tokens(line, &[]);
+        };
+        let Some(text) = line.get(span.range.start..end) else {
             return spans_to_code_tokens(line, &[]);
         };
         if text.is_empty() {

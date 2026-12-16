@@ -1605,14 +1605,6 @@ impl AppState {
     }
 
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), std::io::Error> {
-        self.open_file_inner(path, true)
-    }
-
-    fn open_file_inner(
-        &mut self,
-        path: PathBuf,
-        expand_sidebar: bool,
-    ) -> Result<(), std::io::Error> {
         let path = path.canonicalize()?;
         self.sync_from_editor();
 
@@ -1620,10 +1612,8 @@ impl AppState {
 
         // Check if already open
         if self.open_docs.iter().any(|d| d.key == target_key) {
-            self.switch_document_inner(&target_key, expand_sidebar);
-            if expand_sidebar {
-                self.expand_to_file(&path);
-            }
+            self.switch_document_inner(&target_key, false);
+            self.expand_to_file(&path);
             return Ok(());
         }
 
@@ -1654,9 +1644,7 @@ impl AppState {
         if let Some(idx) = self.find_root_index_for_path(&path) {
             self.refresh_root(idx);
         }
-        if expand_sidebar {
-            self.expand_to_file(&path);
-        }
+        self.expand_to_file(&path);
         Ok(())
     }
 
@@ -2278,6 +2266,11 @@ impl AppState {
                 }
             }
         }
+        self.path_aliases = self
+            .path_aliases
+            .drain()
+            .map(|(p, resolved)| (map(&p), map(&resolved)))
+            .collect();
         self.active = self.active.as_ref().map(map_key);
         if let Some(pending) = &mut self.pending_close {
             pending.key = map_key(&pending.key);
@@ -2351,6 +2344,17 @@ impl AppState {
 
     pub fn save_doc_as(&mut self, key: &DocKey, path: PathBuf) -> Result<(), std::io::Error> {
         self.sync_from_editor();
+        if let DocKey::Path(old) = key {
+            if old == &path
+                || old
+                    .canonicalize()
+                    .ok()
+                    .zip(path.canonicalize().ok())
+                    .is_some_and(|(a, b)| a == b)
+            {
+                return self.save_doc(key);
+            }
+        }
         let new_key = DocKey::Path(path.clone());
 
         // Check if destination path is already open in another document
@@ -2380,6 +2384,9 @@ impl AppState {
         };
         doc.save_to(path.clone())?;
         let resolved = resolve_cmp_path(&path);
+        if let DocKey::Path(old) = key {
+            self.path_aliases.remove(old);
+        }
         self.path_aliases.remove(&path);
         if resolved != path {
             self.path_aliases.insert(path.clone(), resolved);
@@ -2675,9 +2682,16 @@ pub struct SearchJobResult {
 }
 
 impl SearchJob {
-    pub fn execute(mut self) -> SearchJobResult {
+    pub fn execute(self) -> SearchJobResult {
+        self.execute_until(&|| false)
+    }
+
+    pub(crate) fn execute_until(mut self, cancelled: &dyn Fn() -> bool) -> SearchJobResult {
         let mut result_roots = Vec::with_capacity(self.roots.len());
         for root in self.roots {
+            if cancelled() {
+                break;
+            }
             if root.is_missing {
                 continue;
             }
@@ -2689,7 +2703,8 @@ impl SearchJob {
                 files.min(ScanBudget::PER_ROOT_FILE_CAP),
             );
             let initial = budget.clone();
-            let Ok((tree, truncated)) = scan_layer(&root.path, 0, &mut budget, None, 4) else {
+            let Ok((tree, truncated)) = scan_layer(&root.path, 0, &mut budget, None, 4, cancelled)
+            else {
                 continue;
             };
             let entries_used = initial.entries_left - budget.entries_left;
@@ -2915,7 +2930,10 @@ pub fn scan_root_layer(
     expanded_paths: &HashSet<PathBuf>,
     max_depth: usize,
 ) -> (Vec<FileTreeNode>, bool) {
-    scan_layer(dir, depth, budget, Some(expanded_paths), max_depth).unwrap_or_default()
+    scan_layer(dir, depth, budget, Some(expanded_paths), max_depth, &|| {
+        false
+    })
+    .unwrap_or_default()
 }
 
 // Search descends into every directory. Ordinary browsing follows expanded paths.
@@ -2925,6 +2943,7 @@ fn scan_layer(
     budget: &mut ScanBudget,
     expanded_paths: Option<&HashSet<PathBuf>>,
     max_depth: usize,
+    cancelled: &dyn Fn() -> bool,
 ) -> std::io::Result<(Vec<FileTreeNode>, bool)> {
     if depth > max_depth {
         return Ok((Vec::new(), false));
@@ -2937,6 +2956,9 @@ fn scan_layer(
         .saturating_add(1);
     let mut dir_entries = std::collections::BinaryHeap::new();
     for (ordinal, entry) in fs::read_dir(dir)?.flatten().enumerate() {
+        if cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
@@ -2959,6 +2981,9 @@ fn scan_layer(
     let mut truncated = false;
 
     for (is_file, _, _, name) in dir_entries.into_sorted_vec() {
+        if cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
         let p = dir.join(&name);
         if !is_file {
             if !budget.consume_entry() {
@@ -2967,7 +2992,8 @@ fn scan_layer(
             }
             let is_expanded = expanded_paths.is_none_or(|paths| paths.contains(&p));
             let (children, child_truncated) = if is_expanded && depth < max_depth {
-                scan_layer(&p, depth + 1, budget, expanded_paths, max_depth).unwrap_or_default()
+                scan_layer(&p, depth + 1, budget, expanded_paths, max_depth, cancelled)
+                    .unwrap_or_default()
             } else {
                 (Vec::new(), false)
             };

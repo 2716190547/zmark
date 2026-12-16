@@ -273,7 +273,7 @@ impl Document {
         if self.last_saved_content.as_ref() == Some(&self.buffer) {
             self.last_saved_content = None;
         }
-        self.status = if self.observed_disk_content.is_some() {
+        self.status = if self.status == DocumentStatus::ConflictOnDisk {
             DocumentStatus::ConflictOnDisk
         } else if self.last_saved_content.is_some() || self.scratch_name_dirty {
             DocumentStatus::Modified
@@ -401,8 +401,9 @@ impl Document {
         if let Some(disk) = self.observed_disk_content.take() {
             self.last_saved_content = Some(disk);
             self.disk_revision = self.disk_revision.wrapping_add(1);
-            self.refresh_status();
         }
+        self.status = DocumentStatus::Modified;
+        self.refresh_status();
     }
 
     pub fn resolve_conflict_reload_disk(&mut self, disk_content: String) {

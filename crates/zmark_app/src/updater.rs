@@ -1009,6 +1009,17 @@ mod tests {
     }
 
     #[test]
+    fn streamed_digest_handles_empty_and_partial_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("archive");
+        for len in [0, 64 * 1024, 128 * 1024 + 3] {
+            let content = vec![0x5a; len];
+            std::fs::write(&path, &content).unwrap();
+            assert_eq!(file_sha256(&path).unwrap(), sha256_hex(&content));
+        }
+    }
+
+    #[test]
     fn sha256_matches_known_vector() {
         assert_eq!(
             sha256_hex(b"abc"),

@@ -366,7 +366,9 @@ impl WorkspaceView {
                 if let Some(text) = self.state.editor.selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     if matches!(command, SourceCommand::Cut) {
-                        self.state.editor.delete_selection();
+                        if let Err(error) = self.state.editor.try_delete_selection() {
+                            self.error_banner = Some(error.into());
+                        }
                     }
                 }
             }
@@ -393,7 +395,9 @@ impl WorkspaceView {
                 None => self.state.editor.select_all(),
             },
             SourceCommand::Delete => {
-                self.state.editor.delete_selection();
+                if let Err(error) = self.state.editor.try_delete_selection() {
+                    self.error_banner = Some(error.into());
+                }
             }
             SourceCommand::Bold => self.state.editor.toggle_bold(),
             SourceCommand::NumberedList => self.state.editor.toggle_numbered_list(),
@@ -576,8 +580,11 @@ impl WorkspaceView {
                     self.state.editor.set_cursor(line, col);
                 }
             }
-            "backspace" => self.state.editor.delete_backward(),
-            "delete" => self.state.editor.delete_forward(),
+            "backspace" | "delete" => {
+                if let Err(error) = self.state.editor.try_delete(key == "backspace") {
+                    self.error_banner = Some(error.into());
+                }
+            }
             "enter" => self.state.editor.insert_newline(),
             "escape" => self.state.editor.clear_selection(),
             _ => return false,
@@ -1292,6 +1299,7 @@ impl EntityInputHandler for WorkspaceView {
             cx.notify();
             return;
         }
+        self.cancel_source_composition();
         let revision = self.state.editor.revision;
         if let Err(error) = self
             .state
@@ -1302,7 +1310,6 @@ impl EntityInputHandler for WorkspaceView {
             cx.notify();
             return;
         }
-        self.cancel_source_composition();
         self.source_changed(revision, window, cx);
     }
 

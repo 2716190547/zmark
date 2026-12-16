@@ -335,3 +335,27 @@ fn test_cross_visual_line_syntax_inheritance_and_subline_scroll() {
     // Clamped to 1.0:
     assert_eq!(calculate_subline_scroll_fraction(0.5, 3, 4), 1.0);
 }
+
+#[test]
+fn code_tokens_keep_line_endings_out_and_reject_stale_unicode_offsets() {
+    use zmark_core::syntax::{SyntaxRole, SyntaxSpan};
+    let spans = [
+        SyntaxSpan {
+            range: 0..2,
+            role: SyntaxRole::Keyword,
+        },
+        SyntaxSpan {
+            range: 2..4,
+            role: SyntaxRole::Plain,
+        },
+    ];
+    let tokens = spans_to_code_tokens("fn", &spans);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, MarkdownTokenKind::Keyword);
+    for line in ["中fn", "🙂fn"] {
+        let tokens = spans_to_code_tokens(line, &spans);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].text, line);
+        assert_eq!(tokens[0].kind, MarkdownTokenKind::CodeText);
+    }
+}
