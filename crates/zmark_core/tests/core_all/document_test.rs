@@ -277,3 +277,35 @@ fn save_as_failure_keeps_draft_identity_and_rejects_readonly_targets() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "original");
     fs::set_permissions(&path, restore).unwrap();
 }
+
+#[test]
+fn keep_local_compares_undo_with_the_acknowledged_external_text() {
+    let mut doc = Document::new_scratch_with_text("A".into());
+    doc.set_buffer("B".into());
+    doc.handle_disk_change("C".into());
+    doc.resolve_conflict_keep_local();
+    doc.set_buffer("A".into());
+    assert_eq!(doc.status, DocumentStatus::Modified);
+    doc.update_buffer("C".into());
+    assert_eq!(doc.status, DocumentStatus::Clean);
+}
+
+#[test]
+fn invalid_disk_replacements_leave_the_buffer_untouched() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("note.md");
+    fs::write(&path, "original").unwrap();
+    let mut doc = Document::from_file(path.clone()).unwrap();
+    let before = doc.clone();
+    for bytes in [[0u8], [0xff]] {
+        fs::write(&path, bytes).unwrap();
+        assert!(doc.check_disk_change().is_err());
+        assert_eq!(doc, before);
+    }
+    fs::File::create(path)
+        .unwrap()
+        .set_len(32 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(doc.save().is_err());
+    assert_eq!(doc, before);
+}

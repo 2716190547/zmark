@@ -318,12 +318,13 @@ pub fn spans_to_code_tokens(
 
     let mut tokens = Vec::with_capacity(spans.len());
     for span in spans {
-        let start = span.range.start.min(line.len());
-        let end = span.range.end.min(line.len());
-        if start >= end {
+        let Some(text) = line.get(span.range.clone()) else {
+            return spans_to_code_tokens(line, &[]);
+        };
+        if text.is_empty() {
             continue;
         }
-        let text = line[start..end].to_string();
+        let text = text.to_owned();
         let kind = match span.role {
             zmark_core::syntax::SyntaxRole::Plain => MarkdownTokenKind::CodeText,
             zmark_core::syntax::SyntaxRole::Keyword => MarkdownTokenKind::Keyword,

@@ -318,3 +318,15 @@ fn failed_save_keeps_local_undo_and_content_across_switches() {
     assert_eq!(state.editor.to_text(), retained);
     assert!(state.is_dirty());
 }
+
+#[test]
+fn pending_editor_change_invalidates_the_parse_before_sync() {
+    let mut state = AppState::new_isolated(Document::new_scratch_with_text("fn main()".into()));
+    state.editor.set_cursor(0, 0);
+    state.editor.insert_text("中");
+    assert!(state.parse_is_stale());
+    assert!(state.parse_now());
+    assert_eq!(state.doc().buffer, "中fn main()");
+    assert!(!state.parse_is_stale());
+    assert!(!state.sync_from_editor());
+}

@@ -456,7 +456,7 @@ pub struct AppState {
     pub error_message: Option<String>,
     /// Set on every editor mutation so the dirty dot updates without joining
     /// the whole buffer on each keystroke. Cleared when the buffer is synced.
-    editor_dirty: bool,
+    synced_editor_revision: Option<usize>,
     pub search_query: String,
     pub search_original_expanded: Option<
         std::collections::HashMap<
@@ -597,7 +597,7 @@ impl AppState {
             is_system_dark: false,
             is_quitting: false,
             error_message: None,
-            editor_dirty: false,
+            synced_editor_revision: Some(0),
             search_query: String::new(),
             search_original_expanded: None,
             search_generation: 0,
@@ -847,91 +847,106 @@ impl AppState {
     /// when parsing, saving, switching, or auto-saving.
     pub fn mark_editor_dirty(&mut self) {
         if self.active.is_some() {
-            self.editor_dirty = true;
+            self.synced_editor_revision = None;
         }
     }
 
     /// Mirrors the editor buffer into the document. Returns whether the text changed.
     pub fn sync_from_editor(&mut self) -> bool {
-        if self.active.is_none() {
-            self.editor_dirty = false;
+        if !self.editor_pending() {
             return false;
         }
-        let new_text = self.editor.to_text();
-        let changed = self.doc_mut().set_buffer(new_text);
-        self.editor_dirty = false;
-        changed
+        let text = self.editor.to_text();
+        self.synced_editor_revision = Some(self.editor.revision);
+        self.doc_mut().set_buffer(text)
+    }
+
+    fn editor_pending(&self) -> bool {
+        self.active.is_some() && self.synced_editor_revision != Some(self.editor.revision)
     }
 
     pub fn reload_active_document(&mut self) -> std::io::Result<()> {
         let path = self.doc().path.as_ref().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::NotFound, "Draft has no disk file")
         })?;
-        let text = fs::read_to_string(path)?;
-        if text.contains('\0') {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Disk file is no longer text",
-            ));
-        }
+        let text = Document::read_text_file(path)?;
         self.doc_mut().resolve_conflict_reload_disk(text);
-        let buffer = &self
-            .open_docs
-            .iter()
-            .find(|open| self.active.as_ref() == Some(&open.key))
-            .unwrap()
-            .doc
-            .buffer;
-        self.editor.reset_text(buffer);
-        self.editor_dirty = false;
+        self.load_active_into_editor();
         Ok(())
     }
 
-    /// Called only at activation/save boundaries; inactive documents keep their AST unloaded.
+    pub(crate) fn disk_checks(&self) -> Vec<(PathBuf, u64, u64)> {
+        let mut checks = self
+            .open_docs
+            .iter()
+            .filter_map(|open| {
+                Some((
+                    open.doc.path.clone()?,
+                    open.doc.parse_revision(),
+                    open.doc.disk_revision(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        if let Some(path) = &self.doc().path {
+            if let Some(idx) = checks.iter().position(|(p, ..)| p == path) {
+                checks.swap(0, idx);
+            }
+        }
+        checks
+    }
+
+    pub(crate) fn finish_disk_check(
+        &mut self,
+        (path, parsed, disk): (PathBuf, u64, u64),
+        text: std::io::Result<String>,
+    ) -> std::io::Result<bool> {
+        let Some(index) = self.open_docs.iter().position(|open| {
+            open.doc.path.as_ref() == Some(&path)
+                && open.doc.parse_revision() == parsed
+                && open.doc.disk_revision() == disk
+        }) else {
+            return Ok(false);
+        };
+        let active = self.active.as_ref() == Some(&self.open_docs[index].key);
+        if active {
+            self.sync_from_editor();
+        }
+        let open = &mut self.open_docs[index];
+        if !open.doc.apply_disk_read(text?, active) {
+            return Ok(false);
+        }
+        if active {
+            self.load_active_into_editor();
+        } else if let Some(session) = open.session.as_mut() {
+            session.clear_history();
+        }
+        Ok(active)
+    }
+
     pub fn check_disk_changes(&mut self) -> std::io::Result<bool> {
         self.sync_from_editor();
-        let mut active_reloaded = false;
+        let mut reloaded = false;
         let mut failure = None;
-        for open in &mut self.open_docs {
-            match open.doc.check_disk_change() {
-                Ok(true) if self.active.as_ref() == Some(&open.key) => active_reloaded = true,
-                Ok(true) => {
-                    open.doc.unload_parsed();
-                    // Reloaded from disk: like the active document, undo must not
-                    // bring back text that no longer matches the file.
-                    if let Some(session) = open.session.as_mut() {
-                        session.clear_history();
-                    }
-                }
-                Ok(false) => {}
+        for check in self.disk_checks() {
+            let text = Document::read_text_file(&check.0);
+            match self.finish_disk_check(check, text) {
+                Ok(changed) => reloaded |= changed,
                 Err(error) => {
                     failure.get_or_insert(error);
                 }
             }
         }
-        if active_reloaded {
-            let buffer = &self
-                .open_docs
-                .iter()
-                .find(|open| self.active.as_ref() == Some(&open.key))
-                .unwrap()
-                .doc
-                .buffer;
-            self.editor.reset_text(buffer);
-        }
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        Ok(active_reloaded)
+        failure.map_or(Ok(reloaded), Err)
     }
 
     /// Parses the buffer now, ignoring the debounce tier.
     pub fn parse_now(&mut self) -> bool {
+        self.sync_from_editor();
         self.doc_mut().reparse()
     }
 
     pub fn parse_is_stale(&self) -> bool {
-        self.doc().is_parse_stale()
+        self.editor_pending() || self.doc().is_parse_stale()
     }
     pub fn find_root_index_for_path(&self, path: &Path) -> Option<usize> {
         let cmp_path = resolve_cmp_path(path);
@@ -1618,14 +1633,8 @@ impl AppState {
             });
         }
 
-        let previous_key = self.active.clone();
         self.park_editor_session();
         self.active = Some(target_key.clone());
-        if let Some(previous_key) = previous_key.filter(|old| old != &target_key) {
-            if let Some(old_pos) = self.open_docs.iter().position(|d| d.key == previous_key) {
-                self.open_docs[old_pos].doc.unload_parsed();
-            }
-        }
         self.load_active_into_editor();
         if let Some(idx) = self.find_root_index_for_path(&path) {
             self.refresh_root(idx);
@@ -1643,6 +1652,7 @@ impl AppState {
         };
         let session = self.editor.take_session();
         if let Some(open) = self.open_docs.iter_mut().find(|d| d.key == active) {
+            open.doc.unload_parsed();
             open.session = Some(session);
         }
         // Each document may hold up to 8 MiB of history; cap what background
@@ -1679,8 +1689,8 @@ impl AppState {
             return;
         };
         let session = open.session.take();
-        let buffer = open.doc.buffer.clone();
-        self.editor.restore_session(&buffer, session);
+        self.editor.restore_session(&open.doc.buffer, session);
+        self.synced_editor_revision = Some(self.editor.revision);
     }
 
     pub fn switch_document(&mut self, key: &DocKey) {
@@ -1694,12 +1704,6 @@ impl AppState {
         self.sync_from_editor();
 
         if let Some(pos) = self.open_docs.iter().position(|d| &d.key == key) {
-            let old_key = self.active.clone();
-            if let Some(old_key) = old_key.filter(|old| old != key) {
-                if let Some(old_pos) = self.open_docs.iter().position(|d| d.key == old_key) {
-                    self.open_docs[old_pos].doc.unload_parsed();
-                }
-            }
             self.park_editor_session();
             self.active = Some(key.clone());
             self.open_docs[pos].doc.reparse();
@@ -1777,13 +1781,21 @@ impl AppState {
         });
         self.active = Some(key);
         self.editor.reset_text("");
+        self.synced_editor_revision = Some(self.editor.revision);
     }
 
     pub fn plan_close(&self, key: &DocKey) -> Option<CloseDecision> {
         let od = self.open_docs.iter().find(|d| &d.key == key)?;
         let is_active = self.active.as_ref() == Some(key);
         let is_dirty = if is_active {
-            self.doc().status != DocumentStatus::Clean || self.editor.to_text() != self.doc().buffer
+            self.doc().status != DocumentStatus::Clean
+                || (self.editor_pending()
+                    && !self
+                        .editor
+                        .lines
+                        .iter()
+                        .map(String::as_str)
+                        .eq(self.doc().buffer.split('\n')))
         } else {
             od.doc.status != DocumentStatus::Clean
         };
@@ -1909,6 +1921,7 @@ impl AppState {
                 self.active = None;
                 self.empty_doc = Document::new_scratch();
                 self.editor.reset_text("");
+                self.synced_editor_revision = Some(self.editor.revision);
             } else {
                 let next_idx = if pos < self.open_docs.len() {
                     pos
@@ -1949,6 +1962,7 @@ impl AppState {
         let doc = crate::welcome::document(self.preferences.locale);
         self.park_editor_session();
         self.editor.reset_text(&doc.buffer);
+        self.synced_editor_revision = Some(self.editor.revision);
         self.open_docs.push(OpenDoc {
             key: key.clone(),
             doc,
@@ -1985,27 +1999,59 @@ impl AppState {
     /// Reopen the files recorded by [`Self::remember_session`] that still exist,
     /// then switch to the one that was active. Returns whether anything opened.
     pub fn restore_session(&mut self) -> bool {
-        let files: Vec<PathBuf> = self
+        self.sync_from_editor();
+        let expand = self.preferences.sidebar_expanded_folders.is_none();
+        let mut roots = HashSet::new();
+        let mut paths = Vec::new();
+        for file in self
             .preferences
             .last_session_files
             .iter()
-            .filter(|p| p.is_file())
-            .cloned()
-            .collect();
-        let expand_sidebar = self.preferences.sidebar_expanded_folders.is_none();
-        let mut opened = false;
-        for path in &files {
-            opened |= self.open_file_inner(path.clone(), expand_sidebar).is_ok();
-        }
-        if let Some(active) = self
-            .preferences
-            .last_active_file
-            .clone()
-            .filter(|p| p.is_file())
+            .chain(&self.preferences.last_active_file)
         {
-            let _ = self.open_file_inner(active, expand_sidebar);
+            let Ok(path) = file.canonicalize() else {
+                continue;
+            };
+            let key = DocKey::Path(path.clone());
+            if !self.open_docs.iter().any(|open| open.key == key) {
+                let Ok(doc) = Document::load(path.clone(), false) else {
+                    continue;
+                };
+                if self.open_docs.len() == 1
+                    && self.open_docs[0].key.is_scratch()
+                    && self.open_docs[0].doc.status == DocumentStatus::Clean
+                    && self.open_docs[0].doc.buffer.trim().is_empty()
+                {
+                    self.open_docs.clear();
+                    self.active = None;
+                    self.editor.take_session();
+                }
+                self.open_docs.push(OpenDoc {
+                    key,
+                    doc,
+                    session: None,
+                });
+                if let Some(root) = self.find_root_index_for_path(&path) {
+                    roots.insert(root);
+                }
+            }
+            paths.push(path);
         }
-        opened
+        for index in 0..self.workspace_roots.len() {
+            if roots.contains(&index) {
+                self.refresh_root(index);
+            }
+        }
+        if expand {
+            for path in &paths {
+                self.expand_to_file(path);
+            }
+        }
+        let Some(active) = paths.pop() else {
+            return false;
+        };
+        self.switch_document_inner(&DocKey::Path(active), false);
+        true
     }
 
     /// True when `path` is the active document, comparing canonical paths.
@@ -2264,18 +2310,10 @@ impl AppState {
             return Ok(());
         }
         self.sync_from_editor();
-        let result = self.doc_mut().save();
-        if result.is_ok() && self.editor.to_text() != self.doc().buffer {
-            let buffer = &self
-                .open_docs
-                .iter()
-                .find(|open| self.active.as_ref() == Some(&open.key))
-                .unwrap()
-                .doc
-                .buffer;
-            self.editor.reset_text(buffer);
+        if self.doc_mut().save_checked(true)? {
+            self.load_active_into_editor();
         }
-        result
+        Ok(())
     }
 
     pub fn save_doc(&mut self, key: &DocKey) -> Result<(), std::io::Error> {
@@ -2285,7 +2323,12 @@ impl AppState {
         let Some(doc) = self.open_docs.iter_mut().find(|doc| &doc.key == key) else {
             return Ok(());
         };
-        doc.doc.save()
+        if doc.doc.save_checked(false)? {
+            if let Some(session) = doc.session.as_mut() {
+                session.clear_history();
+            }
+        }
+        Ok(())
     }
 
     pub fn save_doc_as(&mut self, key: &DocKey, path: PathBuf) -> Result<(), std::io::Error> {
@@ -2354,7 +2397,7 @@ impl AppState {
         if self.active.is_none() {
             return false;
         }
-        self.editor_dirty || self.doc().status != DocumentStatus::Clean
+        self.editor_pending() || self.doc().status != DocumentStatus::Clean
     }
 
     pub fn has_conflict(&self) -> bool {

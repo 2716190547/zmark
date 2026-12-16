@@ -253,7 +253,8 @@ impl WorkspaceView {
     pub fn block_click_edits(&self, ix: usize) -> bool {
         self.state.preferences.preview_inline_edit
             && self.state.view_mode != ViewMode::Source
-            && !self.state.doc().is_parse_stale()
+            && !self.state.parse_is_stale()
+            && self.source_composition.is_none()
             && self
                 .state
                 .doc()
@@ -535,7 +536,12 @@ impl WorkspaceView {
         self.preview_selection = Some(crate::views::preview::PreviewSelection::new(pos, pos));
         self.preview_selection_granularity = 1;
         self.preview_selection_anchor_range = None;
-        self.pending_block_click = self.block_click_edits(ix).then_some((ix, offset, position));
+        self.pending_block_click = self.block_click_edits(ix).then_some((
+            ix,
+            offset,
+            position,
+            self.state.doc().parse_revision(),
+        ));
         cx.notify();
     }
 
@@ -546,12 +552,12 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((ix, offset, origin)) = self.pending_block_click.take() else {
+        let Some((ix, offset, origin, revision)) = self.pending_block_click.take() else {
             return;
         };
         let moved = (f32::from(position.x - origin.x)).hypot(f32::from(position.y - origin.y));
         let collapsed = self.preview_selection.is_none_or(|s| s.anchor == s.head);
-        if moved < CLICK_SLOP && collapsed {
+        if moved < CLICK_SLOP && collapsed && revision == self.state.doc().parse_revision() {
             self.enter_block_edit(ix, offset, window, cx);
         }
     }

@@ -200,6 +200,7 @@ pub struct WorkspaceView {
     pub lightbox: LightboxState,
     pub(crate) lightbox_effects: Option<LightboxEffects>,
     pub window_handle: Option<AnyWindowHandle>,
+    disk_check_task: Option<Task<()>>,
     window_activation_subscription: Option<Subscription>,
     window_was_active: bool,
     pub error_banner: Option<String>,
@@ -252,7 +253,7 @@ pub struct WorkspaceView {
     /// The block editor's wrapped rows, for Up/Down.
     pub block_visual: Arc<Vec<crate::editor_engine::VisualLine>>,
     /// A press on an editable block, waiting to see whether it becomes a drag.
-    pending_block_click: Option<(usize, usize, Point<Pixels>)>,
+    pending_block_click: Option<(usize, usize, Point<Pixels>, u64)>,
     /// Height transitions of blocks opening into or closing from the block editor.
     block_motions: Vec<block_edit::BlockMotionState>,
     /// Shaped block-editor rows, reused while the buffer and width are unchanged.
@@ -428,6 +429,7 @@ impl WorkspaceView {
             lightbox: LightboxState::new(),
             lightbox_effects: None,
             window_handle: None,
+            disk_check_task: None,
             window_activation_subscription: None,
             window_was_active: false,
             error_banner: None,
@@ -1171,7 +1173,7 @@ impl WorkspaceView {
     }
 
     fn sync_scroll_map(&mut self) -> Option<&zmark_core::anchor::SyncScrollMap> {
-        if self.state.doc().is_parse_stale() || self.state.doc().parsed.anchors.is_empty() {
+        if self.state.parse_is_stale() || self.state.doc().parsed.anchors.is_empty() {
             return None;
         }
         let parsed = self.state.doc().parsed.clone();
@@ -1267,7 +1269,7 @@ impl WorkspaceView {
         let width_bits = max_width_px.round() as u64;
         let font_bits = crate::platform::font_layout_key(font_size);
 
-        let ast_blocks_changed = !self.state.doc().is_parse_stale()
+        let ast_blocks_changed = !self.state.parse_is_stale()
             && (self.source_code_blocks_rev != rev
                 || !Arc::ptr_eq(
                     &self.source_code_blocks,
@@ -1283,7 +1285,7 @@ impl WorkspaceView {
             return self.cached_visual_lines.clone();
         }
 
-        if !self.state.doc().is_parse_stale() {
+        if !self.state.parse_is_stale() {
             if ast_blocks_changed || self.source_code_blocks.is_empty() {
                 self.source_code_blocks = self.state.doc().parsed.code_blocks.clone();
                 self.source_code_blocks_rev = rev;
@@ -1719,7 +1721,7 @@ impl WorkspaceView {
         self.cancel_pending_preview_seek();
         self.end_preview_scroll_drag();
         if self.state.view_mode != ViewMode::Split
-            || self.state.doc().is_parse_stale()
+            || self.state.parse_is_stale()
             || self.state.doc().parsed.anchors.is_empty()
         {
             return;
@@ -1818,7 +1820,7 @@ impl WorkspaceView {
         self.cancel_pending_preview_seek();
         self.end_preview_scroll_drag();
         if self.state.view_mode != ViewMode::Split
-            || self.state.doc().is_parse_stale()
+            || self.state.parse_is_stale()
             || self.state.doc().parsed.anchors.is_empty()
         {
             return;
@@ -1859,7 +1861,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if self.state.view_mode != ViewMode::Split
-            || self.state.doc().is_parse_stale()
+            || self.state.parse_is_stale()
             || self.state.doc().parsed.anchors.is_empty()
         {
             return;
@@ -2184,7 +2186,7 @@ impl WorkspaceView {
                     .offset_for_block(block_idx, 0.0)
                     .clamp(0.0, self.preview_list.max_scroll());
                 self.animate_preview_scroll_to(target, window, cx);
-                if self.state.doc().is_parse_stale() {
+                if self.state.parse_is_stale() {
                     if let Some(phys_line) = target_line {
                         self.scroll_editor_to_physical_line_immediate(phys_line, window, cx);
                     }
@@ -2442,16 +2444,14 @@ impl WorkspaceView {
             .collect();
         self.preview_snapshots
             .retain(|key, _| open_keys.contains(key));
-        if self.state.view_mode != ViewMode::Source && self.state.doc().is_parse_stale() {
+        if self.state.view_mode != ViewMode::Source && self.state.parse_is_stale() {
             self.parse_now_and_refresh();
         }
         self.reset_preview_list();
         self.preview_doc = self.state.active.clone();
         if let Some(key) = &self.preview_doc {
             if let Some((hash, snapshot)) = self.preview_snapshots.remove(key) {
-                if hash == buffer_hash(&self.state.doc().buffer)
-                    && !self.state.doc().is_parse_stale()
-                {
+                if hash == buffer_hash(&self.state.doc().buffer) && !self.state.parse_is_stale() {
                     let count = self.state.doc().parsed.blocks.len();
                     self.preview_list.restore(count, snapshot);
                 }
@@ -2472,10 +2472,10 @@ impl WorkspaceView {
         if self.exit_block_edit(cx).is_some() {
             return;
         }
-        if self.state.doc().is_parse_stale() {
+        if self.state.parse_is_stale() || self.source_composition.is_some() {
             return;
         }
-        let source = self.state.editor.to_text();
+        let source = &self.state.doc().buffer;
         let Some(expected) = source.get(marker.clone()) else {
             return;
         };
@@ -4665,11 +4665,43 @@ impl WorkspaceView {
             let active = window.is_window_active();
             if active && !this.window_was_active {
                 this.cancel_source_composition();
-                match this.state.check_disk_changes() {
-                    Ok(true) => this.on_document_swapped(Some(window), cx),
-                    Ok(false) => {}
-                    Err(error) => this.error_banner = Some(format!("检查磁盘文件失败：{error}")),
-                }
+                let checks = this.state.disk_checks();
+                this.disk_check_task = Some(cx.spawn(async move |this, app| {
+                    for check in checks {
+                        let path = check.0.clone();
+                        let text =
+                            app.background_executor()
+                                .spawn(async move {
+                                    zmark_core::document::Document::read_text_file(&path)
+                                })
+                                .await;
+                        if this
+                            .update(app, |this, cx| {
+                                if this.state.doc().path.as_ref() == Some(&check.0)
+                                    && (this.source_composition.is_some()
+                                        || this.block_edit.is_some())
+                                {
+                                    return;
+                                }
+                                match this.state.finish_disk_check(check, text) {
+                                    Ok(true) => {
+                                        this.preview_doc = None;
+                                        this.on_document_swapped(None, cx);
+                                    }
+                                    Ok(false) => {}
+                                    Err(error) => {
+                                        this.error_banner =
+                                            Some(format!("检查磁盘文件失败：{error}"))
+                                    }
+                                }
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
                 cx.notify();
             }
             if cfg!(target_os = "macos")
@@ -5538,7 +5570,7 @@ impl WorkspaceView {
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
             if self.state.view_mode == ViewMode::Split
-                && !self.state.doc().is_parse_stale()
+                && !self.state.parse_is_stale()
                 && !parsed.anchors.is_empty()
             {
                 let (current_y, max_y, _) = self.editor_scroll_metrics();
@@ -5636,7 +5668,7 @@ impl WorkspaceView {
             );
             if recent_preview
                 && self.state.view_mode == ViewMode::Split
-                && !self.state.doc().is_parse_stale()
+                && !self.state.parse_is_stale()
                 && !parsed.anchors.is_empty()
             {
                 // Native preview scrolling still needs one post-scroll echo; it is
@@ -5710,7 +5742,7 @@ impl WorkspaceView {
             self.preview_mouse_window_pos = None;
         }
 
-        if !self.state.doc().is_parse_stale() {
+        if !self.state.parse_is_stale() {
             if self.source_code_blocks_rev != self.state.editor.revision
                 || self.source_code_blocks.is_empty()
             {
@@ -6460,7 +6492,7 @@ impl WorkspaceView {
                 recovery_view.update(app, |this, cx| {
                     if this.state.active != doc
                         || this.state.editor.revision != recovery_revision
-                        || this.state.doc().is_parse_stale()
+                        || this.state.parse_is_stale()
                     {
                         this.error_banner =
                             Some(this.state.strings.image_recovery_doc_changed.into());
@@ -6485,7 +6517,7 @@ impl WorkspaceView {
                             if !valid
                                 || this.state.active != doc
                                 || this.state.editor.revision != recovery_revision
-                                || this.state.doc().is_parse_stale()
+                                || this.state.parse_is_stale()
                             {
                                 this.error_banner = Some(
                                     this.state.strings.image_recovery_candidate_changed.into(),
@@ -6539,10 +6571,13 @@ impl WorkspaceView {
 
         let task_view = cx.entity().clone();
         let task_doc = self.state.active.clone();
+        let task_revision = self.state.doc().parse_revision();
         let on_toggle_task: crate::views::preview::OnToggleTaskCallback =
             Arc::new(move |marker, checked, _window, app| {
                 task_view.update(app, |this, cx| {
-                    if this.state.active == task_doc {
+                    if this.state.active == task_doc
+                        && this.state.doc().parse_revision() == task_revision
+                    {
                         this.toggle_task(marker, checked, cx);
                     }
                 });
@@ -6657,7 +6692,7 @@ impl WorkspaceView {
             self.document_layout_cache.line_offsets.clone(),
             self.syntax_cache.clone(),
             self.source_code_blocks.clone(),
-            !self.state.doc().is_parse_stale() && self.source_composition.is_none(),
+            !self.state.parse_is_stale() && self.source_composition.is_none(),
             self.source_display_cursor(),
             &self.state.theme,
             self.state.strings,

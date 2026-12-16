@@ -100,7 +100,9 @@ pub struct Document {
     pub status: DocumentStatus,
     pub parsed: Arc<ParsedDocument>,
     parse_revision: u64,
-    last_saved_content: String,
+    // None means the buffer itself is the acknowledged disk version.
+    last_saved_content: Option<String>,
+    disk_revision: u64,
     observed_disk_content: Option<String>,
     parse_stale: bool,
 }
@@ -120,7 +122,8 @@ impl Document {
             path: None,
             scratch_name: None,
             scratch_name_dirty: false,
-            last_saved_content: buffer.clone(),
+            last_saved_content: None,
+            disk_revision: 0,
             observed_disk_content: None,
             buffer,
             status: DocumentStatus::Clean,
@@ -143,16 +146,33 @@ impl Document {
 
     /// Loads a document from the local filesystem.
     pub fn from_file(path: PathBuf) -> Result<Self, std::io::Error> {
+        Self::load(path, true)
+    }
+
+    pub fn read_text_file(path: &std::path::Path) -> std::io::Result<String> {
         use std::io::Read;
         const MAX_TEXT_BYTES: u64 = 32 * 1024 * 1024;
-        let file = fs::File::open(&path)?;
-        if !file.metadata()?.is_file() {
+        if !fs::metadata(path)?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Expected a regular file",
+            ));
+        }
+        let file = fs::File::open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Text path must be a regular file",
             ));
         }
-        let mut buffer = String::new();
+        if meta.len() > MAX_TEXT_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Text file exceeds 32MiB",
+            ));
+        }
+        let mut buffer = String::with_capacity(meta.len() as usize);
         file.take(MAX_TEXT_BYTES + 1).read_to_string(&mut buffer)?;
         if buffer.len() as u64 > MAX_TEXT_BYTES {
             return Err(std::io::Error::new(
@@ -166,18 +186,32 @@ impl Document {
                 "Binary files cannot be edited as text",
             ));
         }
-        let parsed = Arc::new(parse_document(&buffer, Some(&path)));
+        Ok(buffer)
+    }
+
+    pub fn disk_revision(&self) -> u64 {
+        self.disk_revision
+    }
+
+    pub fn load(path: PathBuf, parse: bool) -> std::io::Result<Self> {
+        let buffer = Self::read_text_file(&path)?;
+        let parsed = Arc::new(if parse {
+            parse_document(&buffer, Some(&path))
+        } else {
+            ParsedDocument::default()
+        });
         Ok(Self {
             path: Some(path),
             scratch_name: None,
             scratch_name_dirty: false,
-            last_saved_content: buffer.clone(),
+            last_saved_content: None,
+            disk_revision: 0,
             observed_disk_content: None,
             buffer,
             status: DocumentStatus::Clean,
             parsed,
             parse_revision: next_parse_revision(),
-            parse_stale: false,
+            parse_stale: !parse,
         })
     }
 
@@ -220,35 +254,39 @@ impl Document {
 
     /// Updates the buffer from user editing, recalculating AST and dirty state.
     pub fn update_buffer(&mut self, new_text: String) {
-        if self.buffer == new_text {
-            return;
-        }
-        self.buffer = new_text;
-        self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
-        if self.status != DocumentStatus::ConflictOnDisk {
-            if self.buffer == self.last_saved_content && !self.scratch_name_dirty {
-                self.status = DocumentStatus::Clean;
-            } else {
-                self.status = DocumentStatus::Modified;
-            }
-        }
+        self.set_buffer(new_text);
+        self.reparse();
     }
 
-    /// Updates the buffer without parsing; call [`Self::reparse`] to refresh the AST.
     pub fn set_buffer(&mut self, new_text: String) -> bool {
         if self.buffer == new_text {
             return false;
         }
-        self.buffer = new_text;
+        let old = std::mem::replace(&mut self.buffer, new_text);
+        self.last_saved_content.get_or_insert(old);
         self.parse_stale = true;
-        if self.status != DocumentStatus::ConflictOnDisk {
-            if self.buffer == self.last_saved_content && !self.scratch_name_dirty {
-                self.status = DocumentStatus::Clean;
-            } else {
-                self.status = DocumentStatus::Modified;
-            }
-        }
+        self.refresh_status();
         true
+    }
+
+    fn refresh_status(&mut self) {
+        if self.last_saved_content.as_ref() == Some(&self.buffer) {
+            self.last_saved_content = None;
+        }
+        self.status = if self.observed_disk_content.is_some() {
+            DocumentStatus::ConflictOnDisk
+        } else if self.last_saved_content.is_some() || self.scratch_name_dirty {
+            DocumentStatus::Modified
+        } else {
+            DocumentStatus::Clean
+        };
+    }
+
+    fn mark_saved(&mut self) {
+        self.disk_revision = self.disk_revision.wrapping_add(1);
+        self.last_saved_content = None;
+        self.observed_disk_content = None;
+        self.status = DocumentStatus::Clean;
     }
 
     /// Refreshes the AST if the buffer changed since the last parse.
@@ -275,35 +313,53 @@ impl Document {
         let Some(path) = &self.path else {
             return Ok(false);
         };
-        let disk = fs::read_to_string(path)?;
-        if disk.contains('\0') {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "Disk file is no longer text",
-            ));
-        }
+        Ok(self.apply_disk_read(Self::read_text_file(path)?, true))
+    }
+
+    /// Returns true only when the editor must adopt a different buffer.
+    pub fn apply_disk_read(&mut self, disk: String, parse: bool) -> bool {
         let expected = self
             .observed_disk_content
             .as_ref()
-            .unwrap_or(&self.last_saved_content);
+            .or(self.last_saved_content.as_ref())
+            .unwrap_or(&self.buffer);
         if &disk == expected {
-            return Ok(false);
+            return false;
         }
-        let reload = self.status == DocumentStatus::Clean && disk != self.buffer;
-        self.handle_disk_change(disk);
-        Ok(reload)
+        if self.buffer == disk {
+            self.mark_saved();
+        } else if self.status == DocumentStatus::Clean {
+            self.buffer = disk;
+            self.mark_saved();
+            self.parse_stale = true;
+            if parse {
+                self.reparse();
+            } else {
+                self.unload_parsed();
+            }
+            return true;
+        } else {
+            self.observed_disk_content = Some(disk);
+            self.disk_revision = self.disk_revision.wrapping_add(1);
+            self.status = DocumentStatus::ConflictOnDisk;
+        }
+        false
     }
 
-    /// Save must not replace or recreate an external version it did not validate.
-    pub fn save(&mut self) -> Result<(), std::io::Error> {
+    pub fn save(&mut self) -> std::io::Result<()> {
+        self.save_checked(true).map(|_| ())
+    }
+
+    /// Validate against the latest disk content before replacing the file.
+    pub fn save_checked(&mut self, parse: bool) -> std::io::Result<bool> {
         let path = self.path.clone().ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "Cannot save untitled document without destination path",
             )
         })?;
-        if self.check_disk_change()? {
-            return Ok(());
+        if self.apply_disk_read(Self::read_text_file(&path)?, parse) {
+            return Ok(true);
         }
         if self.status == DocumentStatus::ConflictOnDisk {
             return Err(std::io::Error::new(
@@ -313,10 +369,8 @@ impl Document {
         }
         // Save must never silently recreate a deleted file.
         crate::file_ops::atomic_write(&path.canonicalize()?, self.buffer.as_bytes(), true)?;
-        self.last_saved_content.clone_from(&self.buffer);
-        self.observed_disk_content = None;
-        self.status = DocumentStatus::Clean;
-        Ok(())
+        self.mark_saved();
+        Ok(false)
     }
 
     /// Updates draft identity only after the destination was written completely.
@@ -335,47 +389,26 @@ impl Document {
         self.path = Some(path);
         self.scratch_name = None;
         self.scratch_name_dirty = false;
-        self.last_saved_content.clone_from(&self.buffer);
-        self.observed_disk_content = None;
-        self.status = DocumentStatus::Clean;
+        self.mark_saved();
         Ok(())
     }
 
-    /// Handles external disk modification signals.
-    pub fn handle_disk_change(&mut self, new_disk_content: String) {
-        self.observed_disk_content = Some(new_disk_content.clone());
-        if self.buffer == new_disk_content {
-            self.last_saved_content = new_disk_content;
-            self.observed_disk_content = None;
-            self.status = DocumentStatus::Clean;
-            return;
-        }
-
-        match self.status {
-            DocumentStatus::Clean => {
-                self.buffer = new_disk_content.clone();
-                self.last_saved_content = new_disk_content;
-                self.observed_disk_content = None;
-                self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
-                self.status = DocumentStatus::Clean;
-            }
-            DocumentStatus::Modified | DocumentStatus::ConflictOnDisk => {
-                self.status = DocumentStatus::ConflictOnDisk;
-            }
-        }
+    pub fn handle_disk_change(&mut self, disk: String) {
+        self.apply_disk_read(disk, true);
     }
 
-    /// Resolves conflict by keeping local edits and marking state as Modified.
     pub fn resolve_conflict_keep_local(&mut self) {
-        self.status = DocumentStatus::Modified;
+        if let Some(disk) = self.observed_disk_content.take() {
+            self.last_saved_content = Some(disk);
+            self.disk_revision = self.disk_revision.wrapping_add(1);
+            self.refresh_status();
+        }
     }
 
-    /// Resolves conflict by reloading external disk content and discarding local edits.
     pub fn resolve_conflict_reload_disk(&mut self, disk_content: String) {
-        self.buffer = disk_content.clone();
-        self.last_saved_content = disk_content;
-        self.observed_disk_content = None;
-        self.set_parsed(parse_document(&self.buffer, self.path.as_deref()), false);
-        self.status = DocumentStatus::Clean;
+        self.buffer = disk_content;
+        self.mark_saved();
+        self.parse_stale = true;
+        self.reparse();
     }
 }

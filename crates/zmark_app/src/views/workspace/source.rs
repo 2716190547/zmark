@@ -776,7 +776,7 @@ impl WorkspaceView {
                         visual.physical_line_idx,
                         &self.state.editor.lines[visual.physical_line_idx],
                         &self.source_code_blocks,
-                        !self.state.doc().is_parse_stale(),
+                        !self.state.parse_is_stale(),
                         &spans,
                     );
                     let tokens = crate::views::editor::slice_tokens_for_visual_subline(
