@@ -899,6 +899,11 @@ impl SyntaxCache {
             self.entries.remove(pos);
         }
 
+        let mut current_heap: usize = self
+            .entries
+            .iter()
+            .map(|e| Self::entry_heap_bytes(&e.key, &e.spans))
+            .sum();
         loop {
             let prospective_cap = if self.entries.len() == self.entries.capacity() {
                 self.entries.len() + 1
@@ -908,12 +913,6 @@ impl SyntaxCache {
 
             let container_bytes =
                 heap_usable_size(prospective_cap * std::mem::size_of::<CacheEntry>());
-            let current_heap: usize = self
-                .entries
-                .iter()
-                .map(|e| Self::entry_heap_bytes(&e.key, &e.spans))
-                .sum();
-
             if container_bytes + current_heap + needed_entry_heap <= self.max_bytes {
                 if self.entries.len() == self.entries.capacity() {
                     self.entries.reserve_exact(1);
@@ -928,7 +927,8 @@ impl SyntaxCache {
                 .iter()
                 .position(|e| !retained_keys.contains(&e.key))
             {
-                self.entries.remove(evict_idx);
+                let entry = self.entries.remove(evict_idx);
+                current_heap -= Self::entry_heap_bytes(&entry.key, &entry.spans);
             } else {
                 // Cannot evict any more non-retained entries to fit
                 return false;

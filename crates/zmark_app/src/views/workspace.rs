@@ -290,6 +290,10 @@ pub struct WorkspaceView {
     pub lightbox_sharp_cancel: Option<Arc<AtomicBool>>,
     lightbox_render_lock: Arc<futures::lock::Mutex<()>>,
     pub syntax_active_task: Option<gpui::Task<()>>,
+    syntax_in_flight: Option<(
+        usize,
+        std::collections::HashSet<zmark_core::syntax::CodeKey>,
+    )>,
     pub syntax_pending_request: Option<SyntaxBatchRequest>,
     pub syntax_cancel_flag: Arc<AtomicBool>,
     pub syntax_request_counter: u64,
@@ -501,6 +505,7 @@ impl WorkspaceView {
             lightbox_sharp_cancel: None,
             lightbox_render_lock: Arc::default(),
             syntax_active_task: None,
+            syntax_in_flight: None,
             syntax_pending_request: None,
             syntax_cancel_flag: Arc::new(AtomicBool::new(false)),
             syntax_request_counter: 0,
@@ -1050,19 +1055,51 @@ impl WorkspaceView {
     }
 
     pub fn reevaluate_admission(&mut self, order: &[zmark_core::syntax::CodeKey]) {
-        let mut cache = self.syntax_cache.lock().unwrap();
+        Self::admit_visible(
+            &mut self.syntax_cache.lock().unwrap(),
+            &mut self.syntax_block_states,
+            order,
+            Default::default(),
+        );
+    }
+
+    fn admit_visible(
+        cache: &mut zmark_core::syntax::SyntaxCache,
+        states: &mut std::collections::HashMap<zmark_core::syntax::CodeKey, SyntaxBlockState>,
+        order: &[zmark_core::syntax::CodeKey],
+        mut ready: std::collections::HashMap<
+            zmark_core::syntax::CodeKey,
+            Arc<[zmark_core::syntax::SyntaxSpan]>,
+        >,
+    ) {
         let mut retained = std::collections::HashSet::new();
-        for key in order {
-            if let Some(spans) = cache.get(key) {
-                if cache.insert(key.clone(), spans, &retained) {
-                    retained.insert(key.clone());
-                    self.syntax_block_states
-                        .insert(key.clone(), SyntaxBlockState::Ready);
-                } else {
-                    self.syntax_block_states
-                        .insert(key.clone(), SyntaxBlockState::ResourceConstrained);
+        // Only a reduced runtime limit requires re-admission of cached entries.
+        if cache.current_bytes() > cache.max_bytes() {
+            for key in order {
+                if let Some(spans) = cache.get(key) {
+                    ready.entry(key.clone()).or_insert(spans);
                 }
             }
+            cache.clear();
+        }
+        for key in order {
+            let admitted = if let Some(spans) = ready.remove(key) {
+                cache.insert(key.clone(), spans, &retained)
+            } else if cache.get(key).is_some() {
+                true
+            } else if states.get(key) == Some(&SyntaxBlockState::Ready) {
+                // A higher-priority visible block could have evicted this entry.
+                false
+            } else {
+                continue;
+            };
+            let state = if admitted {
+                retained.insert(key.clone());
+                SyntaxBlockState::Ready
+            } else {
+                SyntaxBlockState::ResourceConstrained
+            };
+            states.insert(key.clone(), state);
         }
     }
 
@@ -1328,6 +1365,10 @@ impl WorkspaceView {
 
     pub fn process_visible_syntax_defer(&mut self, cx: &mut Context<Self>) {
         self.syntax_defer_armed = false;
+        if self.state.parse_is_stale() || self.source_composition.is_some() {
+            self.last_visible_syntax_keys.clear();
+            return;
+        }
 
         struct CandidateItem {
             key: zmark_core::syntax::CodeKey,
@@ -1480,6 +1521,7 @@ impl WorkspaceView {
 
         // Find missing keys that need parsing
         let mut missing_blocks = Vec::new();
+        let mut plain = std::collections::HashMap::new();
         let mut cache = self.syntax_cache.lock().unwrap();
 
         for key in &ordered_visible_keys {
@@ -1501,32 +1543,49 @@ impl WorkspaceView {
                 }
             }
 
-            if cache.get(key).is_none() {
+            if !cache.entries.iter().any(|entry| &entry.key == key) {
                 if key.language.is_none() || key.payload.is_empty() {
                     let spans = Arc::from([zmark_core::syntax::SyntaxSpan {
                         range: 0..key.payload.len(),
                         role: zmark_core::syntax::SyntaxRole::Plain,
                     }]);
-                    let empty_retained = std::collections::HashSet::new();
-                    cache.insert(key.clone(), spans, &empty_retained);
+                    plain.insert(key.clone(), spans);
                     continue;
                 }
-
-                let (gen, count) = self.syntax_attempts.entry(key.clone()).or_insert((0, 0));
-                if *count < 2 {
-                    *count += 1;
-                    missing_blocks.push(key.clone());
-                } else if *gen == 0 && zmark_core::syntax::is_syntax_set_ready() {
-                    *gen = 1;
-                    *count = 1;
+                if matches!(
+                    self.syntax_block_states.get(key),
+                    Some(
+                        SyntaxBlockState::HardLimit
+                            | SyntaxBlockState::UnsupportedLanguage
+                            | SyntaxBlockState::InitFailed
+                    )
+                ) {
+                    continue;
+                }
+                if self
+                    .syntax_attempts
+                    .get(key)
+                    .is_none_or(|&(_, count)| count < 2)
+                {
                     missing_blocks.push(key.clone());
                 }
             }
         }
+        Self::admit_visible(
+            &mut cache,
+            &mut self.syntax_block_states,
+            &ordered_visible_keys,
+            plain,
+        );
         drop(cache);
 
-        if missing_blocks.is_empty() {
-            self.reevaluate_admission(&ordered_visible_keys);
+        let covered = self.syntax_active_task.is_some()
+            && !self.syntax_cancel_flag.load(Ordering::Relaxed)
+            && self.syntax_in_flight.as_ref().is_some_and(|(rev, keys)| {
+                *rev == self.state.editor.revision
+                    && missing_blocks.iter().all(|key| keys.contains(key))
+            });
+        if missing_blocks.is_empty() || covered {
             // Only repaint: no new syntax work means the block layout is unchanged, and
             // re-splicing the virtual list on every wheel tick flickered and reset heights.
             cx.notify();
@@ -1572,6 +1631,7 @@ impl WorkspaceView {
         };
         let source_session = self.source_syntax_session.clone();
         let blocks = request.blocks.clone();
+        self.syntax_in_flight = Some((request.revision, blocks.iter().cloned().collect()));
 
         self.syntax_active_task = Some(cx.spawn(async move |this, app| {
             let parsed_results = app
@@ -1608,6 +1668,7 @@ impl WorkspaceView {
 
             let _ = this.update(app, |this, cx| {
                 this.syntax_active_task = None;
+                this.syntax_in_flight = None;
                 let current_doc_key = this.state.active.clone();
                 let current_rev = this.state.editor.revision;
                 let current_req_id = this.syntax_request_counter;
@@ -1615,6 +1676,7 @@ impl WorkspaceView {
                 if request.doc_key == current_doc_key
                     && request.revision == current_rev
                     && request.request_id == current_req_id
+                    && !cancel_flag.load(Ordering::Relaxed)
                 {
                     let mut retry_blocks = Vec::new();
                     let mut new_ready = std::collections::HashMap::new();
@@ -1624,13 +1686,14 @@ impl WorkspaceView {
                             zmark_core::syntax::ParseResult::Ready(spans) => {
                                 // Admission below uses only the current ordered candidates;
                                 // results outside that snapshot are dropped with this map.
+                                this.syntax_attempts.remove(&key);
                                 new_ready.insert(key, spans);
                             }
                             zmark_core::syntax::ParseResult::BudgetExceeded => {
-                                let (_gen, count) =
-                                    this.syntax_attempts.entry(key.clone()).or_insert((0, 1));
+                                let (_, count) =
+                                    this.syntax_attempts.entry(key.clone()).or_insert((0, 0));
+                                *count = count.saturating_add(1);
                                 if *count < 2 {
-                                    *count += 1;
                                     retry_blocks.push(key);
                                 } else {
                                     this.syntax_block_states
@@ -1653,45 +1716,12 @@ impl WorkspaceView {
                         }
                     }
 
-                    let snapshot_matches = request.ordered_candidates
-                        == this.current_ordered_candidates
-                        && request.reading_pane == this.current_reading_pane;
-
-                    let eval_order = if snapshot_matches {
-                        request.ordered_candidates.clone()
-                    } else {
-                        this.current_ordered_candidates.clone()
-                    };
-
-                    let mut cache = this.syntax_cache.lock().unwrap();
-                    let mut retained = std::collections::HashSet::new();
-
-                    for candidate in &eval_order {
-                        if let Some(spans) = new_ready.remove(candidate) {
-                            if cache.insert(candidate.clone(), spans, &retained) {
-                                retained.insert(candidate.clone());
-                                this.syntax_block_states
-                                    .insert(candidate.clone(), SyntaxBlockState::Ready);
-                            } else {
-                                this.syntax_block_states.insert(
-                                    candidate.clone(),
-                                    SyntaxBlockState::ResourceConstrained,
-                                );
-                            }
-                        } else if let Some(spans) = cache.get(candidate) {
-                            if cache.insert(candidate.clone(), spans, &retained) {
-                                retained.insert(candidate.clone());
-                                this.syntax_block_states
-                                    .insert(candidate.clone(), SyntaxBlockState::Ready);
-                            } else {
-                                this.syntax_block_states.insert(
-                                    candidate.clone(),
-                                    SyntaxBlockState::ResourceConstrained,
-                                );
-                            }
-                        }
-                    }
-                    drop(cache);
+                    Self::admit_visible(
+                        &mut this.syntax_cache.lock().unwrap(),
+                        &mut this.syntax_block_states,
+                        &this.current_ordered_candidates,
+                        new_ready,
+                    );
 
                     if !retry_blocks.is_empty() {
                         this.syntax_request_counter += 1;
@@ -3545,6 +3575,7 @@ impl WorkspaceView {
         self.local_images.lock().unwrap().refresh();
         self.syntax_cancel_flag.store(true, Ordering::Relaxed);
         self.syntax_active_task = None;
+        self.syntax_in_flight = None;
         self.syntax_pending_request = None;
         self.schedule_parse(cx);
     }
