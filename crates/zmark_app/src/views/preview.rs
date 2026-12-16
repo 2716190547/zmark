@@ -223,17 +223,7 @@ pub fn render_preview_pane_with_callbacks(
             });
     }
 
-    let has_toc = item_parsed
-        .blocks
-        .iter()
-        .any(|b| matches!(b, BlockElement::TableOfContents));
-    let toc_headings: Vec<zmark_core::ast::HeadingItem> = if has_toc {
-        item_parsed.headings()
-    } else {
-        Vec::new()
-    };
-
-    let item_toc = toc_headings;
+    let item_toc = std::cell::OnceCell::new();
     let item_images = images.clone();
     let motion_for_build = block_motions.clone();
     let block_scroll_handle = scroll_handle.clone();
@@ -260,7 +250,7 @@ pub fn render_preview_pane_with_callbacks(
             syntax_cache: &item_syntax_cache,
             images: &item_images,
             code_blocks: &item_parsed.code_blocks,
-            flat: &flat,
+            segments: SegmentLookup::new(&flat.segments),
             reduce_motion,
             reading_mode,
             show_line_numbers,
@@ -285,7 +275,7 @@ pub fn render_preview_pane_with_callbacks(
             )
             .child(match block {
                 BlockElement::TableOfContents => render_toc_block(
-                    &item_toc,
+                    item_toc.get_or_init(|| item_parsed.headings()).as_slice(),
                     item_callbacks.on_select_heading.as_ref(),
                     &item_theme,
                     strings,
@@ -307,9 +297,10 @@ pub fn render_preview_pane_with_callbacks(
             }))
             .child(block_container);
 
+        let hit_text = Arc::new(flat.text);
         if let Some(ref on_right_click) = item_callbacks.on_right_click {
             let on_right = on_right_click.clone();
-            let text_for_right: Arc<str> = Arc::from(flat.text.as_str());
+            let text_for_right = hit_text.clone();
             let bounds_cell_right = block_bounds_cell.clone();
             let regions_right = item_regions.clone();
             item = item.on_mouse_down(
@@ -341,7 +332,7 @@ pub fn render_preview_pane_with_callbacks(
             let on_sel_move = on_selection_change.clone();
             let on_autoscroll = item_callbacks.on_autoscroll.clone();
             let on_block_press = item_callbacks.on_block_press.clone();
-            let text_for_down: Arc<str> = Arc::from(flat.text.as_str());
+            let text_for_down = hit_text;
             let text_for_move = Arc::clone(&text_for_down);
             let bounds_cell_down = block_bounds_cell.clone();
             let bounds_cell_move = block_bounds_cell.clone();
@@ -872,6 +863,30 @@ fn intersect_selection(
     (local_start < local_end).then_some(local_start..local_end)
 }
 
+struct SegmentLookup<'a> {
+    segments: &'a [zmark_core::ast::FlattenSegment],
+    index: Option<std::collections::HashMap<&'a str, usize>>,
+}
+
+impl<'a> SegmentLookup<'a> {
+    fn new(segments: &'a [zmark_core::ast::FlattenSegment]) -> Self {
+        let index = (segments.len() > 8).then(|| {
+            segments
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.child_path.as_str(), i))
+                .collect()
+        });
+        Self { segments, index }
+    }
+    fn get(&self, path: &str) -> Option<&'a zmark_core::ast::FlattenSegment> {
+        match &self.index {
+            Some(index) => index.get(path).map(|&i| &self.segments[i]),
+            None => self.segments.iter().find(|s| s.child_path == path),
+        }
+    }
+}
+
 struct PreviewRenderCtx<'a> {
     theme: &'a ThemeColors,
     strings: &'static I18nStrings,
@@ -885,7 +900,7 @@ struct PreviewRenderCtx<'a> {
     syntax_cache: &'a Arc<std::sync::Mutex<zmark_core::syntax::SyntaxCache>>,
     images: &'a crate::local_images::SharedImages,
     code_blocks: &'a [zmark_core::ast::ParsedCodeBlock],
-    flat: &'a zmark_core::ast::FlattenResult,
+    segments: SegmentLookup<'a>,
     reduce_motion: bool,
     reading_mode: zmark_core::config::ReadingMode,
     show_line_numbers: bool,
@@ -906,7 +921,7 @@ fn render_block_element(
     let extends_past_end = ctx.extends_past_end;
     let block_ix = ctx.block_ix;
     let regions = ctx.regions;
-    let flat = ctx.flat;
+
     let reduce_motion = ctx.reduce_motion;
     let reading_mode = ctx.reading_mode;
     let preview_font = ctx.preview_font;
@@ -934,7 +949,7 @@ fn render_block_element(
 
             let font_size = base_font_size * size_mult;
 
-            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let seg = ctx.segments.get(&path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let el_range = seg.and_then(|s| {
                 intersect_selection(
@@ -1044,7 +1059,7 @@ fn render_block_element(
             }
         }
         BlockElement::Paragraph(content) => {
-            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let seg = ctx.segments.get(&path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let el_range = seg.and_then(|s| {
                 intersect_selection(
@@ -1097,7 +1112,7 @@ fn render_block_element(
             .into_any_element()
         }
         BlockElement::FencedCode { lang, code } => {
-            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let seg = ctx.segments.get(&path);
             let el_range = seg.and_then(|s| {
                 intersect_selection(
                     selected_char_range.as_ref(),
@@ -1215,7 +1230,7 @@ fn render_block_element(
         ),
         BlockElement::Table { headers, rows } => {
             let (col_layout, min_table_w) = compute_table_column_layout(headers, rows);
-            let seg = flat.segments.iter().find(|s| s.child_path == path);
+            let seg = ctx.segments.get(&path);
             let mut cur_offset = seg.map_or(0, |s| s.char_range.start);
             let mut header_cells = Vec::new();
             for (col_idx, h) in headers.iter().enumerate() {
@@ -2377,7 +2392,7 @@ fn render_list_element(
     let extends_past_end = ctx.extends_past_end;
     let block_ix = ctx.block_ix;
     let regions = ctx.regions;
-    let flat = ctx.flat;
+
     let reading_mode = ctx.reading_mode;
     let preview_font = ctx.preview_font;
     let list_line_height = (crate::platform::preview_reading_line_height(reading_mode)
@@ -2462,7 +2477,7 @@ fn render_list_element(
 
         for (ci, child) in item.body.iter().enumerate() {
             let child_path = format!("{}.{}.{}", path, idx, ci);
-            let seg = flat.segments.iter().find(|s| s.child_path == child_path);
+            let seg = ctx.segments.get(&child_path);
             let flat_char_offset = seg.map(|s| s.char_range.start).unwrap_or(0);
             let child_range = seg.and_then(|s| {
                 intersect_selection(

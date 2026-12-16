@@ -1778,10 +1778,8 @@ impl WorkspaceView {
         let phys_line_idx = vl_opt.map(|vl| vl.physical_line_idx).unwrap_or(0);
         let phys_line = phys_line_idx + 1;
         let subline_idx = vl_opt.map(|vl| vl.subline_idx).unwrap_or(0);
-        let total_sublines = visual_lines
-            .iter()
-            .filter(|vl| vl.physical_line_idx == phys_line_idx)
-            .count()
+        let total_sublines = crate::editor_engine::visual_range(phys_line_idx, visual_lines)
+            .len()
             .max(1);
         let (block_index, inner_progress) = match self.sync_scroll_map() {
             Some(map) => map.source_line_to_preview_progress(phys_line),
@@ -1920,14 +1918,13 @@ impl WorkspaceView {
             let phys_pos = (exact_line - 1.0).max(0.0);
             let phys0 = phys_pos.floor() as usize;
             let phys_frac = (phys_pos - phys0 as f32).clamp(0.0, 1.0);
-            let first_vis = visual_lines
-                .iter()
-                .position(|vl| vl.physical_line_idx == phys0)
-                .unwrap_or(max_vis);
-            let next_vis = visual_lines
-                .iter()
-                .position(|vl| vl.physical_line_idx > phys0)
-                .unwrap_or(visual_lines.len());
+            let range = crate::editor_engine::visual_range(phys0, &visual_lines);
+            let first_vis = if range.is_empty() {
+                max_vis
+            } else {
+                range.start
+            };
+            let next_vis = range.end;
             let exact_vis =
                 first_vis as f32 + (next_vis.saturating_sub(first_vis)) as f32 * phys_frac;
             (first_vis, exact_vis)
@@ -2385,7 +2382,7 @@ impl WorkspaceView {
         Self::render_overlay_scrollbar(
             "preview_scrollbar_native",
             "preview_scrollbar",
-            &self.preview_list,
+            self.preview_list.scrollbar(),
         )
     }
 

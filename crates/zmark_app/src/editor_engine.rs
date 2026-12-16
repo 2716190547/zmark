@@ -167,13 +167,18 @@ pub fn wrap_line_to_visual_with_tab_width(
     )
 }
 
+pub fn visual_range(phys_line: usize, visual_lines: &[VisualLine]) -> std::ops::Range<usize> {
+    let start = visual_lines.partition_point(|line| line.physical_line_idx < phys_line);
+    let end = visual_lines.partition_point(|line| line.physical_line_idx <= phys_line);
+    start..end
+}
+
 pub fn physical_to_visual(
     phys_line: usize,
     phys_col: usize,
     visual_lines: &[VisualLine],
 ) -> (usize, usize) {
-    let start = visual_lines.partition_point(|line| line.physical_line_idx < phys_line);
-    let end = visual_lines.partition_point(|line| line.physical_line_idx <= phys_line);
+    let std::ops::Range { start, end } = visual_range(phys_line, visual_lines);
     let sublines = &visual_lines[start..end];
     if sublines.is_empty() {
         return (0, 0);

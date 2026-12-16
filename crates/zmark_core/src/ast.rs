@@ -65,21 +65,25 @@ impl InlineGroup {
         self.0.push(item);
     }
 
+    fn parts(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|item| match item {
+            InlineItem::Text(s)
+            | InlineItem::Bold(s)
+            | InlineItem::Italic(s)
+            | InlineItem::Strikethrough(s)
+            | InlineItem::Code(s) => s.as_str(),
+            InlineItem::Link { text, .. } => text.as_str(),
+            InlineItem::Image { alt, .. } => alt.as_str(),
+            InlineItem::LineBreak => "\n",
+        })
+    }
+
     pub fn plain_text(&self) -> String {
-        let mut out = String::new();
-        for item in &self.0 {
-            match item {
-                InlineItem::Text(s)
-                | InlineItem::Bold(s)
-                | InlineItem::Italic(s)
-                | InlineItem::Strikethrough(s)
-                | InlineItem::Code(s) => out.push_str(s),
-                InlineItem::Link { text, .. } => out.push_str(text),
-                InlineItem::Image { alt, .. } => out.push_str(alt),
-                InlineItem::LineBreak => out.push('\n'),
-            }
-        }
-        out
+        self.parts().collect()
+    }
+
+    pub fn plain_char_count(&self) -> usize {
+        self.parts().map(|part| part.chars().count()).sum()
     }
 
     /// Returns `(char_range, url)` for every link in this group using `plain_text()` character offsets.
@@ -175,85 +179,52 @@ pub struct FlattenResult {
     pub segments: Vec<FlattenSegment>,
 }
 
-fn push_ensuring_single_lf(out: &mut String) {
+fn push_ensuring_single_lf(out: &mut String, chars: &mut usize) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
+        *chars += 1;
     }
-}
-
-fn indent_text(s: &str) -> String {
-    let mut o = String::new();
-    for line in s.split_inclusive('\n') {
-        o.push_str("  ");
-        o.push_str(line);
-    }
-    o
 }
 
 fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
+fn flatten_leaf(text: String, path: &str) -> FlattenResult {
+    let len = text.chars().count();
+    let segments = if len == 0 {
+        Vec::new()
+    } else {
+        vec![FlattenSegment {
+            child_path: path.to_owned(),
+            char_range: 0..len,
+        }]
+    };
+    FlattenResult { text, segments }
+}
+
 pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
     match block {
-        BlockElement::Heading { content, .. } => {
-            let text = content.plain_text();
-            let len = char_len(&text);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text,
-            }
+        BlockElement::Heading { content, .. } | BlockElement::Paragraph(content) => {
+            flatten_leaf(content.plain_text(), path)
         }
-        BlockElement::Paragraph(content) => {
-            let text = content.plain_text();
-            let len = char_len(&text);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text,
-            }
-        }
-        BlockElement::FencedCode { code, .. } => {
-            let len = char_len(code);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text: code.to_string(),
-            }
-        }
+        BlockElement::FencedCode { code, .. } => flatten_leaf(code.to_string(), path),
         BlockElement::BlockQuote(children) => {
             let mut out = String::new();
             let mut segs = Vec::new();
+            let mut chars = 0;
             for (i, c) in children.iter().enumerate() {
                 let child = flatten_block(c, &format!("{}.{}", path, i));
                 if child.text.is_empty() {
                     segs.extend(child.segments);
                     continue;
                 }
-                push_ensuring_single_lf(&mut out);
-                let start = char_len(&out);
+                push_ensuring_single_lf(&mut out, &mut chars);
+                let start = chars;
                 out.push_str(&child.text);
                 let shift = start;
-                let total = char_len(&out) - start;
+                let total = child.text.chars().count();
+                chars += total;
                 segs.push(FlattenSegment {
                     child_path: format!("{}.{}.all", path, i),
                     char_range: start..start + total,
@@ -271,8 +242,9 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
         BlockElement::List { ordered, items } => {
             let mut out = String::new();
             let mut segs = Vec::new();
+            let mut chars = 0;
             for (idx, item) in items.iter().enumerate() {
-                push_ensuring_single_lf(&mut out);
+                push_ensuring_single_lf(&mut out, &mut chars);
                 let marker = if let Some(checked) = item.checked {
                     format!("- [{}] ", if checked { "x" } else { " " })
                 } else if *ordered {
@@ -281,10 +253,11 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
                     "- ".to_string()
                 };
                 out.push_str(&marker);
+                chars += marker.len();
                 for (ci, child) in item.body.iter().enumerate() {
                     let child_flat = flatten_block(child, &format!("{}.{}.{}", path, idx, ci));
                     if child_flat.text.is_empty() {
-                        let cur = char_len(&out);
+                        let cur = chars;
                         segs.extend(child_flat.segments.into_iter().map(|s| FlattenSegment {
                             child_path: s.child_path,
                             char_range: cur..cur,
@@ -292,44 +265,30 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
                         continue;
                     }
                     if ci > 0 {
-                        push_ensuring_single_lf(&mut out);
+                        push_ensuring_single_lf(&mut out, &mut chars);
                     }
-                    let start = char_len(&out);
-                    if ci == 0 {
-                        let mut pieces = child_flat.text.split_inclusive('\n').peekable();
-                        let mut first_piece = true;
-                        while let Some(piece) = pieces.next() {
-                            if first_piece {
-                                out.push_str(piece);
-                                first_piece = false;
-                            } else {
-                                out.push_str("  ");
-                                out.push_str(piece);
-                            }
+                    let start = chars;
+                    // Count each piece once, recording where indentation shifts
+                    // nested ranges. Segment offsets are characters, not bytes.
+                    let mut line_starts = Vec::new();
+                    let mut offset = 0;
+                    for piece in child_flat.text.split_inclusive('\n') {
+                        if ci != 0 || offset != 0 {
+                            line_starts.push(offset);
+                            out.push_str("  ");
+                            chars += 2;
                         }
-                    } else {
-                        out.push_str(&indent_text(&child_flat.text));
+                        out.push_str(piece);
+                        let len = piece.chars().count();
+                        chars += len;
+                        offset += len;
                     }
-                    let total = char_len(&out) - start;
                     segs.push(FlattenSegment {
                         child_path: format!("{}.{}.{}.all", path, idx, ci),
-                        char_range: start..start + total,
+                        char_range: start..chars,
                     });
-                    let child_text = &child_flat.text;
-                    let is_first = ci == 0;
-                    let map_child_offset = |c: usize| -> usize {
-                        let c_clamped = c.min(char_len(child_text));
-                        let newlines = child_text
-                            .chars()
-                            .take(c_clamped)
-                            .filter(|&ch| ch == '\n')
-                            .count();
-                        if is_first {
-                            start + c + 2 * newlines
-                        } else {
-                            start + c + 2 * (newlines + 1)
-                        }
-                    };
+                    let map_child_offset =
+                        |c: usize| start + c + 2 * line_starts.partition_point(|&line| line <= c);
                     segs.extend(child_flat.segments.into_iter().map(|s| FlattenSegment {
                         child_path: s.child_path,
                         char_range: map_child_offset(s.char_range.start)
