@@ -208,8 +208,16 @@ pub fn visual_to_physical(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EditorSnapshot {
+struct Change {
+    // Byte range in the resulting text, relative to the first affected line.
+    range: std::ops::Range<usize>,
     text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EditorSnapshot {
+    line: usize,
+    changes: Vec<Change>,
     cursor: (usize, usize),
     anchor: Option<(usize, usize)>,
     columns: Vec<std::ops::Range<usize>>,
@@ -217,8 +225,12 @@ struct EditorSnapshot {
 
 impl EditorSnapshot {
     fn bytes(&self) -> usize {
-        self.text.len()
-            + self.columns.len() * std::mem::size_of::<std::ops::Range<usize>>()
+        self.changes
+            .iter()
+            .map(|change| change.text.capacity())
+            .sum::<usize>()
+            + self.changes.capacity() * std::mem::size_of::<Change>()
+            + self.columns.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
             + std::mem::size_of::<Self>()
     }
 }
@@ -255,6 +267,7 @@ pub struct EditorEngine {
     /// Character count including line breaks, cached so the status pill does not
     /// rescan every line on every frame.
     pub char_count: usize,
+    pub byte_count: usize,
     pub cursor_line: usize,
     pub cursor_col: usize,
     selection_anchor: Option<(usize, usize)>,
@@ -273,6 +286,7 @@ impl EditorEngine {
         let last_col = lines[last_line_idx].chars().count();
         Self {
             char_count: count_chars(&lines),
+            byte_count: initial_text.len(),
             lines: Arc::new(lines),
             cursor_line: last_line_idx,
             cursor_col: last_col,
@@ -322,6 +336,7 @@ impl EditorEngine {
 
     pub fn reset_text(&mut self, text: &str) {
         self.lines = Arc::new(split_lines(text));
+        self.byte_count = text.len();
         self.clear_selection();
         self.char_count = count_chars(&self.lines);
         self.cursor_line = self.cursor_line.min(self.lines.len() - 1);
@@ -429,23 +444,72 @@ impl EditorEngine {
         self.cursor_col = self.cursor_col.min(max_col);
     }
 
-    fn snapshot(&self) -> EditorSnapshot {
+    fn snapshot(&self, line: usize, changes: Vec<Change>) -> EditorSnapshot {
         EditorSnapshot {
-            text: self.to_text(),
+            line,
+            changes,
             cursor: self.cursor(),
             anchor: self.selection_anchor,
             columns: self.column_ranges.clone(),
         }
     }
 
-    fn restore_snapshot(&mut self, snapshot: EditorSnapshot) {
-        self.lines = Arc::new(split_lines(&snapshot.text));
-        self.char_count = count_chars(&self.lines);
+    // Apply all ranges in their original coordinate space and construct the inverse.
+    fn restore_snapshot(&mut self, snapshot: EditorSnapshot) -> EditorSnapshot {
+        let line = snapshot.line;
+        let mut inverse = self.snapshot(line, Vec::with_capacity(snapshot.changes.len()));
+        if snapshot.changes.len() == 1
+            && snapshot.changes[0].range.end <= self.lines[line].len()
+            && !snapshot.changes[0].text.contains('\n')
+        {
+            let change = &snapshot.changes[0];
+            inverse
+                .changes
+                .push(self.edit_line(line, change.range.clone(), &change.text));
+        } else {
+            let source = self.lines[line..].join("\n");
+            let mut output = String::with_capacity(source.len());
+            let mut previous = 0;
+            for change in snapshot.changes {
+                output.push_str(&source[previous..change.range.start]);
+                let start = output.len();
+                output.push_str(&change.text);
+                previous = change.range.end;
+                inverse.changes.push(Change {
+                    range: start..output.len(),
+                    text: source[change.range].to_owned(),
+                });
+            }
+            output.push_str(&source[previous..]);
+            self.byte_count = self.byte_count - source.len() + output.len();
+            self.char_count = self.char_count - source.chars().count() + output.chars().count();
+            Arc::make_mut(&mut self.lines).splice(line.., split_lines(&output));
+            self.revision += 1;
+        }
         (self.cursor_line, self.cursor_col) = snapshot.cursor;
         self.selection_anchor = snapshot.anchor;
         self.column_ranges = snapshot.columns;
         self.clamp_cursor();
+        inverse
+    }
+
+    fn edit_line(&mut self, line: usize, range: std::ops::Range<usize>, text: &str) -> Change {
+        let target = &mut Arc::make_mut(&mut self.lines)[line];
+        let old = target[range.clone()].to_owned();
+        let start = range.start;
+        target.replace_range(range, text);
+        self.char_count = self.char_count - old.chars().count() + text.chars().count();
+        self.byte_count = self.byte_count - old.len() + text.len();
         self.revision += 1;
+        Change {
+            range: start..start + text.len(),
+            text: old,
+        }
+    }
+
+    fn replace_line(&mut self, line: usize, range: std::ops::Range<usize>, text: &str) {
+        let inverse = self.edit_line(line, range, text);
+        self.record(line, vec![inverse]);
     }
 
     pub fn can_undo(&self) -> bool {
@@ -455,8 +519,8 @@ impl EditorEngine {
         !self.redo_stack.is_empty()
     }
 
-    pub fn push_snapshot(&mut self) {
-        let snapshot = self.snapshot();
+    fn record(&mut self, line: usize, changes: Vec<Change>) {
+        let snapshot = self.snapshot(line, changes);
         self.undo_bytes += snapshot.bytes();
         self.undo_stack.push(snapshot);
         trim_stack(&mut self.undo_stack, &mut self.undo_bytes);
@@ -471,27 +535,28 @@ impl EditorEngine {
         expected: &str,
         replacement: &str,
     ) -> bool {
-        let source = self.to_text();
         if range.start > range.end
-            || source.get(range.clone()) != Some(expected)
             || expected.contains('\n')
             || replacement.contains('\n')
+            || expected.len().max(replacement.len()) > MAX_UNDO_BYTES
         {
             return false;
         }
-        let Some(new_len) = source
-            .len()
-            .checked_sub(range.len())
-            .and_then(|n| n.checked_add(replacement.len()))
-        else {
+        let mut start = range.start;
+        let Some(line) = self.lines.iter().position(|text| {
+            if start <= text.len() {
+                return true;
+            }
+            start -= text.len() + 1;
+            false
+        }) else {
             return false;
         };
-        if source.len() > MAX_UNDO_BYTES || new_len > MAX_UNDO_BYTES {
+        let bytes = start..start + range.len();
+        if self.lines[line].get(bytes.clone()) != Some(expected) {
             return false;
         }
-        let prefix = &source[..range.start];
-        let line = prefix.bytes().filter(|&b| b == b'\n').count();
-        let start_col = prefix.rsplit('\n').next().unwrap_or("").chars().count();
+        let start_col = self.lines[line][..start].chars().count();
         let old_end = start_col + expected.chars().count();
         let new_end = start_col + replacement.chars().count();
         let cursor_col = if self.cursor_line == line {
@@ -505,15 +570,10 @@ impl EditorEngine {
         } else {
             self.cursor_col
         };
-        let mut updated = source;
-        updated.replace_range(range, replacement);
-        self.push_snapshot();
-        self.lines = Arc::new(split_lines(&updated));
-        self.char_count = count_chars(&self.lines);
+        self.replace_line(line, bytes, replacement);
         self.cursor_col = cursor_col;
         self.clear_selection();
         self.clamp_cursor();
-        self.revision += 1;
         true
     }
 
@@ -628,28 +688,46 @@ impl EditorEngine {
             return;
         }
         if self.cursor_col > 0 {
-            self.push_snapshot();
-            let line = &mut Arc::make_mut(&mut self.lines)[self.cursor_line];
-            let mut chars: Vec<char> = line.chars().collect();
-            chars.remove(self.cursor_col - 1);
-            *line = chars.into_iter().collect();
+            self.delete_char(self.cursor_col - 1);
             self.cursor_col -= 1;
-            self.revision += 1;
         } else if self.cursor_line > 0 {
-            self.push_snapshot();
-            let lines = Arc::make_mut(&mut self.lines);
-            let current = lines.remove(self.cursor_line);
-            let prev_line = &mut lines[self.cursor_line - 1];
-            if prev_line.ends_with('\r') {
-                prev_line.pop();
-            }
-            let prev_len = prev_line.chars().count();
-            prev_line.push_str(&current);
-            self.cursor_line -= 1;
-            self.cursor_col = prev_len;
-            self.revision += 1;
+            self.join_next(self.cursor_line - 1);
         }
-        self.char_count = count_chars(&self.lines);
+    }
+
+    fn delete_char(&mut self, col: usize) {
+        let line = &self.lines[self.cursor_line];
+        let Some((start, ch)) = line.char_indices().nth(col) else {
+            return;
+        };
+        self.replace_line(self.cursor_line, start..start + ch.len_utf8(), "");
+    }
+
+    fn join_next(&mut self, line: usize) {
+        let lines = Arc::make_mut(&mut self.lines);
+        let next = lines.remove(line + 1);
+        let target = &mut lines[line];
+        let eol = if target.ends_with('\r') {
+            target.pop();
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let col = target.chars().count();
+        let start = target.len();
+        target.push_str(&next);
+        self.record(
+            line,
+            vec![Change {
+                range: start..start,
+                text: eol.to_owned(),
+            }],
+        );
+        self.cursor_line = line;
+        self.cursor_col = col;
+        self.char_count -= eol.len();
+        self.byte_count -= eol.len();
+        self.revision += 1;
     }
 
     pub fn delete_forward(&mut self) {
@@ -668,25 +746,11 @@ impl EditorEngine {
             let _ = self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
             return;
         }
-        let line_len = self.line_len(self.cursor_line);
-        if self.cursor_col < line_len {
-            self.push_snapshot();
-            let line = &mut Arc::make_mut(&mut self.lines)[self.cursor_line];
-            let mut chars: Vec<char> = line.chars().collect();
-            chars.remove(self.cursor_col);
-            *line = chars.into_iter().collect();
-            self.revision += 1;
+        if self.cursor_col < self.line_len(self.cursor_line) {
+            self.delete_char(self.cursor_col);
         } else if self.cursor_line + 1 < self.lines.len() {
-            self.push_snapshot();
-            let lines = Arc::make_mut(&mut self.lines);
-            let next = lines.remove(self.cursor_line + 1);
-            if lines[self.cursor_line].ends_with('\r') {
-                lines[self.cursor_line].pop();
-            }
-            lines[self.cursor_line].push_str(&next);
-            self.revision += 1;
+            self.join_next(self.cursor_line);
         }
-        self.char_count = count_chars(&self.lines);
     }
 
     pub fn move_left(&mut self) {
@@ -743,11 +807,10 @@ impl EditorEngine {
     pub fn undo(&mut self) -> bool {
         if let Some(prev) = self.undo_stack.pop() {
             self.undo_bytes = self.undo_bytes.saturating_sub(prev.bytes());
-            let current = self.snapshot();
+            let current = self.restore_snapshot(prev);
             self.redo_bytes += current.bytes();
             self.redo_stack.push(current);
             trim_stack(&mut self.redo_stack, &mut self.redo_bytes);
-            self.restore_snapshot(prev);
             true
         } else {
             false
@@ -757,11 +820,10 @@ impl EditorEngine {
     pub fn redo(&mut self) -> bool {
         if let Some(next) = self.redo_stack.pop() {
             self.redo_bytes = self.redo_bytes.saturating_sub(next.bytes());
-            let current = self.snapshot();
+            let current = self.restore_snapshot(next);
             self.undo_bytes += current.bytes();
             self.undo_stack.push(current);
             trim_stack(&mut self.undo_stack, &mut self.undo_bytes);
-            self.restore_snapshot(next);
             true
         } else {
             false
@@ -837,8 +899,40 @@ mod tests {
         }
 
         assert!(editor.undo_bytes <= MAX_UNDO_BYTES);
+        assert_eq!(editor.undo_stack.len(), 12);
+        assert!(editor.undo_bytes < 4096);
+        for _ in 0..12 {
+            assert!(editor.undo());
+        }
+        assert_eq!(editor.byte_count, 1024 * 1024);
+        for _ in 0..12 {
+            editor.set_selection_offsets(0, 1024 * 1024, false);
+            editor.insert_text(&"Y".repeat(1024 * 1024));
+            editor.set_selection_offsets(0, 1024 * 1024, false);
+            editor.insert_text(&"x".repeat(1024 * 1024));
+        }
+        assert!(editor.undo_bytes <= MAX_UNDO_BYTES);
         assert!(editor.undo_stack.len() <= 8);
         assert!(editor.undo());
+    }
+
+    #[test]
+    fn large_file_small_edits_and_line_joins_are_reversible() {
+        let mut editor = EditorEngine::new(&format!("[ ]中\r\n{}", "x".repeat(MAX_UNDO_BYTES)));
+        assert!(editor.replace_source_range(0..3, "[ ]", "[x]"));
+        editor.set_cursor(1, 0);
+        editor.delete_backward();
+        editor.delete_backward();
+        assert_eq!(editor.char_count, MAX_UNDO_BYTES + 3);
+        for _ in 0..3 {
+            assert!(editor.undo());
+        }
+        assert_eq!(editor.lines[0], "[ ]中\r");
+        for _ in 0..3 {
+            assert!(editor.redo());
+        }
+        assert_eq!(editor.byte_count, MAX_UNDO_BYTES + 3);
+        assert!(editor.lines[0].starts_with("[x]x"));
     }
 
     #[test]

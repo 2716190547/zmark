@@ -627,6 +627,25 @@ impl DocumentLayoutCache {
         max_width_px: f32,
         font_size: f32,
     ) -> Vec<VisualLine> {
+        self.update_rows(
+            text_system,
+            lines.len(),
+            |index| &lines[index],
+            fenced_lines,
+            max_width_px,
+            font_size,
+        )
+    }
+
+    pub(crate) fn update_rows<'a>(
+        &mut self,
+        text_system: &gpui::WindowTextSystem,
+        total_lines: usize,
+        row: impl Fn(usize) -> &'a str,
+        fenced_lines: &[bool],
+        max_width_px: f32,
+        font_size: f32,
+    ) -> Vec<VisualLine> {
         let width_bits = max_width_px.round().to_bits();
         let font_bits = crate::platform::font_layout_key(font_size);
 
@@ -642,15 +661,15 @@ impl DocumentLayoutCache {
 
         let mut shaped_count = 0;
         let mut reused_count = 0;
-        let total_lines = lines.len();
+
         let mut mono_metrics: Option<MonoMetrics> = None;
 
         let old_entries = std::mem::take(&mut self.entries);
-        let mut new_entries = Vec::with_capacity(lines.len());
+        let mut new_entries = Vec::with_capacity(total_lines);
 
-        if !font_changed && old_entries.len() == lines.len() {
-            for (i, ((line, &is_fenced), old)) in lines
-                .iter()
+        if !font_changed && old_entries.len() == total_lines {
+            for (i, ((line, &is_fenced), old)) in (0..total_lines)
+                .map(&row)
                 .zip(fenced_lines.iter())
                 .zip(old_entries.into_iter())
                 .enumerate()
@@ -701,20 +720,20 @@ impl DocumentLayoutCache {
             };
 
             let mut prefix = 0;
-            while prefix < lines.len()
+            while prefix < total_lines
                 && prefix < old_entries.len()
-                && matches(&old_entries[prefix], &lines[prefix], fenced_lines[prefix])
+                && matches(&old_entries[prefix], row(prefix), fenced_lines[prefix])
             {
                 prefix += 1;
             }
 
             let mut suffix = 0;
-            while suffix < (lines.len() - prefix)
+            while suffix < (total_lines - prefix)
                 && suffix < (old_entries.len() - prefix)
                 && matches(
                     &old_entries[old_entries.len() - 1 - suffix],
-                    &lines[lines.len() - 1 - suffix],
-                    fenced_lines[lines.len() - 1 - suffix],
+                    row(total_lines - 1 - suffix),
+                    fenced_lines[total_lines - 1 - suffix],
                 )
             {
                 suffix += 1;
@@ -726,7 +745,7 @@ impl DocumentLayoutCache {
                 let (entry, is_reused) = evaluate_matching_line(
                     old,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     width_changed,
@@ -743,12 +762,12 @@ impl DocumentLayoutCache {
                 }
             }
 
-            let middle_end = lines.len() - suffix;
+            let middle_end = total_lines - suffix;
             for i in prefix..middle_end {
                 new_entries.push(shape_single_line_with_budget(
                     text_system,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     max_width_px,
@@ -763,7 +782,7 @@ impl DocumentLayoutCache {
                 let (entry, is_reused) = evaluate_matching_line(
                     old,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     width_changed,
@@ -780,7 +799,11 @@ impl DocumentLayoutCache {
                 }
             }
         } else {
-            for (i, (line, &is_fenced)) in lines.iter().zip(fenced_lines.iter()).enumerate() {
+            for (i, (line, &is_fenced)) in (0..total_lines)
+                .map(&row)
+                .zip(fenced_lines.iter())
+                .enumerate()
+            {
                 new_entries.push(shape_single_line_with_budget(
                     text_system,
                     i,
@@ -1017,7 +1040,7 @@ pub(crate) fn append_source_row_layers(
 }
 
 pub fn render_editor_pane(
-    lines: Arc<Vec<String>>,
+    lines: crate::views::workspace::DisplayLines,
     char_count: usize,
     visual_lines: Arc<Vec<VisualLine>>,
     line_offsets: Arc<Vec<usize>>,

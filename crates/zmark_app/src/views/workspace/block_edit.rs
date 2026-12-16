@@ -736,7 +736,9 @@ impl WorkspaceView {
         let text_hash = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            display[edit.start_line..=end].hash(&mut hasher);
+            for line in edit.start_line..=end {
+                display[line].hash(&mut hasher);
+            }
             edit.start_offset.hash(&mut hasher);
             hasher.finish() as usize
         };
@@ -754,9 +756,13 @@ impl WorkspaceView {
                 let mut visual = Vec::new();
                 let mut rows = Vec::new();
                 let mut line_offset = edit.start_offset;
-                let code_tokens = edit
-                    .code
-                    .then(|| code_block_tokens(&display[edit.start_line..=end]));
+                let code_tokens = edit.code.then(|| {
+                    code_block_tokens(
+                        &(edit.start_line..=end)
+                            .map(|i| display[i].clone())
+                            .collect::<Vec<_>>(),
+                    )
+                });
                 for phys in edit.start_line..=end {
                     let line = &display[phys];
                     let tokens = match &code_tokens {

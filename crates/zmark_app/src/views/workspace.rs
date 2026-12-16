@@ -25,7 +25,7 @@ mod find;
 mod source;
 mod tabs;
 pub use block_edit::{BlockEdit, BlockEditorSlot};
-pub use source::{SourceCommand, SourceComposition, SourceDrag, SourceRow};
+pub use source::{DisplayLines, SourceCommand, SourceComposition, SourceDrag, SourceRow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScrollOrigin {
@@ -901,7 +901,7 @@ impl WorkspaceView {
             cx.notify();
             return;
         }
-        let debounce = parse_debounce(self.state.doc().buffer.len());
+        let debounce = parse_debounce(self.state.editor.byte_count);
         self.parse_task = None;
         self.parse_paused = debounce.is_none();
         self.schedule_syntax_parse(cx);
@@ -1310,9 +1310,10 @@ impl WorkspaceView {
 
         let display = self.source_display_lines();
         let fenced_lines = self.compute_fenced_lines(display.len());
-        let lines = self.document_layout_cache.update(
+        let lines = self.document_layout_cache.update_rows(
             window.text_system(),
-            &display,
+            display.len(),
+            |index| &display[index],
             &fenced_lines,
             max_width_px,
             font_size,
@@ -2511,7 +2512,7 @@ impl WorkspaceView {
         // A click expects an immediate result: parse now instead of waiting for
         // the typing debounce. Documents too large for automatic parsing keep
         // the normal paused path.
-        if crate::state::parse_debounce(self.state.doc().buffer.len()).is_some() {
+        if crate::state::parse_debounce(self.state.editor.byte_count).is_some() {
             self.parse_task = None;
             self.parse_paused = false;
             if self.state.parse_now() {

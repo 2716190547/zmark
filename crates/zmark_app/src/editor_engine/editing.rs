@@ -96,10 +96,7 @@ impl EditorEngine {
                 let a = byte_offset_for_char(line, start.1).ok_or("Invalid start")?;
                 let b = byte_offset_for_char(line, end.1).ok_or("Invalid end")?;
                 if &line[a..b] != replacement {
-                    self.push_snapshot();
-                    Arc::make_mut(&mut self.lines)[start.0].replace_range(a..b, replacement);
-                    self.char_count = self.char_count - range.len() + replacement.chars().count();
-                    self.revision += 1;
+                    self.replace_line(start.0, a..b, replacement);
                 }
                 self.clear_selection();
                 (self.cursor_line, self.cursor_col) =
@@ -111,6 +108,7 @@ impl EditorEngine {
         let mut updated =
             String::with_capacity(source.len().saturating_add(inserted_bytes.unwrap()));
         let mut previous_byte = 0;
+        let mut inverse = Vec::with_capacity(ranges.len());
         let mut carets = Vec::with_capacity(ranges.len());
         let mut delta: isize = 0;
         let mut boundaries = source
@@ -144,7 +142,14 @@ impl EditorEngine {
                 .ok_or("Invalid end")?;
             let inserted = replacement.chars().count();
             updated.push_str(&source[previous_byte..start]);
+            let changed_start = updated.len();
             updated.push_str(replacement);
+            if &source[start..end] != replacement {
+                inverse.push(Change {
+                    range: changed_start..updated.len(),
+                    text: source[start..end].to_owned(),
+                });
+            }
             carets.push((range.start as isize + delta) as usize + inserted);
             delta += inserted as isize - range.len() as isize;
             previous_byte = end;
@@ -153,7 +158,8 @@ impl EditorEngine {
         let changed = updated != source;
         let column = self.is_column_selection();
         if changed {
-            self.push_snapshot();
+            self.record(0, inverse);
+            self.byte_count = updated.len();
             self.lines = Arc::new(split_lines(&updated));
             self.char_count = count_chars(&self.lines);
         }
@@ -201,34 +207,50 @@ impl EditorEngine {
     }
 
     pub fn move_by_word(&mut self, right: bool, extend: bool) {
-        let text = self.to_text();
-        let chars: Vec<_> = text.chars().collect();
-        let mut offset = self.offset_for_position(self.cursor());
+        let (mut line, mut col) = self.cursor();
         let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+        let byte = byte_offset_for_char(&self.lines[line], col).unwrap_or(self.lines[line].len());
         if right {
-            if offset < chars.len() && is_word(chars[offset]) {
-                while offset < chars.len() && is_word(chars[offset]) {
-                    offset += 1;
+            let mut tail = self.lines[line][byte..].chars().peekable();
+            if tail.peek().copied().is_some_and(is_word) {
+                while tail.next_if(|ch| is_word(*ch)).is_some() {
+                    col += 1;
                 }
-            } else if offset < chars.len() && !chars[offset].is_whitespace() {
-                offset += 1;
+            } else if tail.next_if(|ch| !ch.is_whitespace()).is_some() {
+                col += 1;
             }
-            while offset < chars.len() && chars[offset].is_whitespace() {
-                offset += 1;
+            loop {
+                while tail.next_if(|ch| ch.is_whitespace()).is_some() {
+                    col += 1;
+                }
+                if tail.peek().is_some() || line + 1 == self.lines.len() {
+                    break;
+                }
+                line += 1;
+                col = 0;
+                tail = self.lines[line].chars().peekable();
             }
         } else {
-            while offset > 0 && chars[offset - 1].is_whitespace() {
-                offset -= 1;
+            let mut head = self.lines[line][..byte].chars().rev().peekable();
+            loop {
+                while head.next_if(|ch| ch.is_whitespace()).is_some() {
+                    col -= 1;
+                }
+                if head.peek().is_some() || line == 0 {
+                    break;
+                }
+                line -= 1;
+                col = self.lines[line].chars().count();
+                head = self.lines[line].chars().rev().peekable();
             }
-            if offset > 0 && is_word(chars[offset - 1]) {
-                while offset > 0 && is_word(chars[offset - 1]) {
-                    offset -= 1;
+            if head.peek().copied().is_some_and(is_word) {
+                while head.next_if(|ch| is_word(*ch)).is_some() {
+                    col -= 1;
                 }
             } else {
-                offset = offset.saturating_sub(1);
+                col = col.saturating_sub(1);
             }
         }
-        let (line, col) = self.position_for_offset(offset);
         if extend {
             self.select_to(line, col, true);
         } else {
@@ -271,53 +293,54 @@ impl EditorEngine {
         }
     }
 
-    fn selected_physical_lines(&self) -> Vec<usize> {
+    fn line_starts(&self, last: usize) -> Vec<usize> {
+        let mut starts = Vec::with_capacity(last + 1);
+        starts.push(0);
+        for line in self.lines.iter().take(last) {
+            starts.push(starts.last().unwrap() + line.chars().count() + 1);
+        }
+        starts
+    }
+
+    fn selected_physical_lines(&self, starts: &[usize]) -> Vec<usize> {
         let mut result = Vec::new();
-        let mut ranges = self.selection_ranges();
+        let ranges = self.selection_ranges();
         if ranges.is_empty() {
-            let pos = self.offset_for_position(self.cursor());
-            ranges.push(pos..pos);
+            return vec![self.cursor_line];
         }
         for range in ranges {
-            let (first, _) = self.position_for_offset(range.start);
-            let (mut last, col) = self.position_for_offset(range.end);
-            if last > first && col == 0 {
-                last -= 1;
-            }
-            result.extend(first..=last);
+            let first = starts.partition_point(|&pos| pos <= range.start) - 1;
+            let last = starts
+                .partition_point(|&pos| pos < range.end)
+                .saturating_sub(1);
+            result.extend(first..=last.max(first));
         }
-        result.sort_unstable();
         result.dedup();
         result
     }
 
     pub fn indent_lines(&mut self, tab_size: usize, outdent: bool) {
-        let lines = self.selected_physical_lines();
         if self.selection().is_none() && !self.is_column_selection() && !outdent {
             self.insert_text(&" ".repeat(tab_size.clamp(1, 16)));
             return;
         }
-        let selected = self.selection().map(|(start, end)| {
-            (
-                self.position_for_offset(start),
-                self.position_for_offset(end),
-            )
-        });
+        let starts = self.line_starts(self.lines.len() - 1);
+        let lines = self.selected_physical_lines(&starts);
+        let position = |offset| {
+            let line = starts.partition_point(|&pos| pos <= offset) - 1;
+            (line, offset - starts[line])
+        };
+        let selected = self.selection().map(|(a, b)| (position(a), position(b)));
         let columns: Vec<_> = self
             .column_ranges
             .iter()
-            .map(|range| {
-                (
-                    self.position_for_offset(range.start),
-                    self.position_for_offset(range.end),
-                )
-            })
+            .map(|r| (position(r.start), position(r.end)))
             .collect();
         let reversed = self.selection_reversed();
         let mut ranges = Vec::new();
         let mut replacements = Vec::new();
         for line in lines.iter().copied() {
-            let offset = self.offset_for_position((line, 0));
+            let offset = starts[line];
             let remove = if outdent {
                 if self.lines[line].starts_with('\t') {
                     1
@@ -341,13 +364,17 @@ impl EditorEngine {
         if self.replace_ranges(&ranges, &replacements).is_err() {
             return;
         }
+        if selected.is_none() && columns.is_empty() {
+            return;
+        }
+        let starts = self.line_starts(self.lines.len() - 1);
         let adjusted = |(line, col): (usize, usize)| {
             let col = if let Ok(index) = lines.binary_search(&line) {
                 col.saturating_sub(ranges[index].len()) + replacements[index].chars().count()
             } else {
                 col
             };
-            self.offset_for_position((line, col.min(self.line_len(line))))
+            starts[line] + col.min(self.line_len(line))
         };
         if let Some((start, end)) = selected {
             let (start, end) = (adjusted(start), adjusted(end));
@@ -365,7 +392,8 @@ impl EditorEngine {
         if self.is_column_selection() {
             return;
         }
-        let lines = self.selected_physical_lines();
+        let starts = self.line_starts(self.lines.len() - 1);
+        let lines = self.selected_physical_lines(&starts);
         let parsed = zmark_core::ast::parse_markdown(&self.to_text());
         let eligible: Vec<_> = lines
             .into_iter()
@@ -393,7 +421,7 @@ impl EditorEngine {
                 .chars()
                 .take_while(|ch| *ch == ' ' || *ch == '\t')
                 .count();
-            let offset = self.offset_for_position((line, indent));
+            let offset = starts[line] + indent;
             let marker = ordered_marker(text.trim_start()).map_or(0, |(_, len)| len);
             ranges.push(offset..offset + marker);
             replacements.push(if remove {

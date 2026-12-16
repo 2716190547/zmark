@@ -13,12 +13,58 @@ pub struct SourceRow {
     pub tokens: Vec<MarkdownToken>,
 }
 
+/// A preedit replaces just the intersected lines and shares both untouched sides.
+#[derive(Clone)]
+pub struct DisplayLines {
+    original: Arc<Vec<String>>,
+    replaced: Range<usize>,
+    marked: Arc<[String]>,
+}
+
+impl DisplayLines {
+    pub fn len(&self) -> usize {
+        self.original.len() - self.replaced.len() + self.marked.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &String> {
+        self.original[..self.replaced.start]
+            .iter()
+            .chain(self.marked.iter())
+            .chain(self.original[self.replaced.end..].iter())
+    }
+
+    pub fn join(&self, separator: &str) -> String {
+        self.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
+    pub fn get(&self, index: usize) -> Option<&String> {
+        if index < self.replaced.start {
+            self.original.get(index)
+        } else if index - self.replaced.start < self.marked.len() {
+            self.marked.get(index - self.replaced.start)
+        } else {
+            self.original
+                .get(index - self.marked.len() + self.replaced.len())
+        }
+    }
+}
+
+impl std::ops::Index<usize> for DisplayLines {
+    type Output = String;
+    fn index(&self, index: usize) -> &String {
+        self.get(index).expect("display line out of range")
+    }
+}
+
 pub struct SourceComposition {
     pub ranges: Vec<Range<usize>>,
     pub active: Range<usize>,
     pub text: String,
     pub selected: Range<usize>,
-    pub display: Arc<Vec<String>>,
+    pub display: DisplayLines,
     pub cursor: (usize, usize),
 }
 
@@ -62,7 +108,7 @@ pub enum SourceCommand {
     Outdent,
 }
 
-fn chars_in_lines(lines: &[String]) -> impl Iterator<Item = char> + '_ {
+fn chars_in_lines(lines: &DisplayLines) -> impl Iterator<Item = char> + '_ {
     lines.iter().enumerate().flat_map(move |(index, line)| {
         line.chars()
             .chain((index + 1 < lines.len()).then_some('\n'))
@@ -97,7 +143,7 @@ fn byte_for_char(text: &str, offset: usize) -> Option<usize> {
     }
 }
 
-fn position_in_lines(lines: &[String], mut offset: usize) -> (usize, usize) {
+fn position_in_lines(lines: &DisplayLines, mut offset: usize) -> (usize, usize) {
     for (index, line) in lines.iter().enumerate() {
         let length = line.chars().count();
         if offset <= length {
@@ -197,9 +243,13 @@ impl WorkspaceView {
         }
     }
 
-    pub fn source_display_lines(&self) -> Arc<Vec<String>> {
+    pub fn source_display_lines(&self) -> DisplayLines {
         self.source_composition.as_ref().map_or_else(
-            || self.state.editor.lines.clone(),
+            || DisplayLines {
+                original: self.state.editor.lines.clone(),
+                replaced: 0..0,
+                marked: Arc::default(),
+            },
             |composition| composition.display.clone(),
         )
     }
@@ -1278,11 +1328,13 @@ impl EntityInputHandler for WorkspaceView {
         if replacement.len() > 8 * 1024 * 1024 {
             return;
         }
-        let original = self.state.editor.to_text();
+        let original = &self.state.editor.lines;
         let active = ranges.last().unwrap().clone();
+        let (first, start) = self.state.editor.position_for_offset(active.start);
+        let (last, end) = self.state.editor.position_for_offset(active.end);
         let (Some(a), Some(b)) = (
-            byte_for_char(&original, active.start),
-            byte_for_char(&original, active.end),
+            byte_for_char(&original[first], start),
+            byte_for_char(&original[last], end),
         ) else {
             return;
         };
@@ -1298,9 +1350,17 @@ impl EntityInputHandler for WorkspaceView {
         let Some(cursor_char) = utf16_to_char(replacement.chars(), selected.end) else {
             return;
         };
-        let mut display = original;
-        display.replace_range(a..b, &replacement);
-        let display = Arc::new(display.split('\n').map(str::to_owned).collect::<Vec<_>>());
+        let mut marked = replacement
+            .split('\n')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        marked[0].insert_str(0, &original[first][..a]);
+        marked.last_mut().unwrap().push_str(&original[last][b..]);
+        let display = DisplayLines {
+            original: original.clone(),
+            replaced: first..last + 1,
+            marked: marked.into(),
+        };
         let cursor = position_in_lines(&display, active.start + cursor_char);
         self.source_composition = Some(SourceComposition {
             ranges,
