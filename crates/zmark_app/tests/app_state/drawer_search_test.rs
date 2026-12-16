@@ -606,3 +606,25 @@ async fn test_search_input_selection_reversal_and_movement(cx: &mut gpui::TestAp
         assert_eq!(input.cursor(), 3);
     });
 }
+
+#[test]
+fn repeated_queries_charge_one_root_only_once() {
+    let dir = tempdir().unwrap();
+    for i in 0..50 {
+        fs::write(dir.path().join(format!("note-{i}.md")), "").unwrap();
+    }
+    let mut state = AppState::new_isolated(Document::new_scratch());
+    state.add_workspace_root(dir.path().to_owned()).unwrap();
+    let available = state.scan_budget.clone();
+    for i in 0..11 {
+        if i == 10 {
+            state.clear_search();
+        }
+        state.set_search_query(&format!("note-{i}"));
+        assert!(state.execute_search());
+        assert!(state.has_search_matches());
+        assert!(!state.search_truncated);
+        assert_eq!(state.workspace_roots[0].files_used, 50);
+        assert_eq!(state.scan_budget, available);
+    }
+}

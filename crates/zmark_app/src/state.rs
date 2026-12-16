@@ -435,6 +435,7 @@ pub struct AppState {
     /// Key of the open welcome guide, if any. Closing it hides it on later launches.
     welcome_key: Option<DocKey>,
     pub(crate) open_docs: Vec<OpenDoc>,
+    path_aliases: HashMap<PathBuf, PathBuf>,
     pub(crate) active: Option<DocKey>,
     pub next_scratch_id: u64,
     pub pending_close: Option<PendingClose>,
@@ -574,6 +575,14 @@ impl AppState {
         let active = Some(key);
 
         let mut state = Self {
+            path_aliases: open_docs
+                .iter()
+                .filter_map(|open| {
+                    let p = open.doc.path.as_ref()?;
+                    let resolved = resolve_cmp_path(p);
+                    (resolved != *p).then(|| (p.clone(), resolved))
+                })
+                .collect(),
             open_docs,
             active,
             next_scratch_id: 2,
@@ -954,8 +963,7 @@ impl AppState {
             if r.is_missing {
                 continue;
             }
-            let r_cmp = resolve_cmp_path(&r.path);
-            if cmp_path.starts_with(&r_cmp) || path.starts_with(&r.path) {
+            if cmp_path.starts_with(&r.path) || path.starts_with(&r.path) {
                 return Some(idx);
             }
         }
@@ -967,7 +975,14 @@ impl AppState {
             .filter_map(|od| match &od.key {
                 DocKey::Scratch(_) => None,
                 DocKey::Path(p) => {
-                    if self.find_root_index_for_path(p).is_none() {
+                    if !self.workspace_roots.iter().any(|root| {
+                        !root.is_missing
+                            && (p.starts_with(&root.path)
+                                || self
+                                    .path_aliases
+                                    .get(p)
+                                    .is_some_and(|real| real.starts_with(&root.path)))
+                    }) {
                         Some(od.key.clone())
                     } else {
                         None
@@ -1907,6 +1922,9 @@ impl AppState {
         };
 
         self.open_docs.remove(pos);
+        if let DocKey::Path(path) = key {
+            self.path_aliases.remove(path);
+        }
         if self.welcome_key.as_ref() == Some(key) {
             self.welcome_key = None;
             // Discarding during quit is not a request to hide the guide.
@@ -2361,6 +2379,11 @@ impl AppState {
             ));
         };
         doc.save_to(path.clone())?;
+        let resolved = resolve_cmp_path(&path);
+        self.path_aliases.remove(&path);
+        if resolved != path {
+            self.path_aliases.insert(path.clone(), resolved);
+        }
 
         if let Some(od) = self.open_docs.iter_mut().find(|d| &d.key == key) {
             od.key = new_key.clone();
@@ -2481,44 +2504,41 @@ impl AppState {
 
         let query_lower = self.search_query.to_lowercase();
 
-        for res_root in result.roots {
-            if let Some(existing) = self
+        for res in result.roots {
+            let Some(root) = self
                 .workspace_roots
                 .iter_mut()
-                .find(|r| r.path == res_root.path)
+                .find(|r| r.path == res.before.path)
+            else {
+                continue;
+            };
+            // A rename, refresh or expansion while scanning wins over the snapshot.
+            let available = ScanBudget::new(
+                self.scan_budget.entries_left + root.entries_used,
+                self.scan_budget.files_left + root.files_used,
+            );
+            if res.before == SearchRootSpec::from(&*root)
+                && res.entries_used <= available.entries_left
+                && res.files_used <= available.files_left
             {
-                if existing.tree.is_empty() {
-                    existing.tree = res_root.tree;
-                    existing.deferred = res_root.deferred;
-                    existing.is_expanded = res_root.is_expanded;
-                    apply_expanded_paths(&mut existing.tree, &res_root.matching_expanded_paths);
-                } else {
-                    merge_node_trees(
-                        &mut existing.tree,
-                        res_root.tree,
-                        &res_root.matching_expanded_paths,
-                    );
-                    if res_root.is_expanded {
-                        existing.is_expanded = true;
-                    }
-                    if !res_root.deferred {
-                        existing.deferred = false;
-                    }
-                }
-
-                if expand_ancestors_for_query(&mut existing.tree, &query_lower) {
-                    existing.is_expanded = true;
-                }
-
-                existing.truncated = existing.truncated || res_root.truncated;
-                existing.entries_used = existing.entries_used.max(res_root.entries_used);
-                existing.files_used = existing.files_used.max(res_root.files_used);
+                let expanded = root.expanded_folders();
+                root.tree = res.tree;
+                root.set_expanded_folders(&expanded);
+                root.truncated = res.truncated;
+                root.deferred = false;
+                root.entries_used = res.entries_used;
+                root.files_used = res.files_used;
+                self.scan_budget.entries_left = available.entries_left - root.entries_used;
+                self.scan_budget.files_left = available.files_left - root.files_used;
             }
         }
-
-        self.scan_budget = result.scan_budget;
-        self.search_truncated =
-            result.search_truncated || self.workspace_roots.iter().any(|r| r.truncated);
+        for root in &mut self.workspace_roots {
+            root.is_expanded |= expand_ancestors_for_query(&mut root.tree, &query_lower);
+        }
+        self.search_truncated = self
+            .workspace_roots
+            .iter()
+            .any(|r| r.truncated || r.deferred);
         self.search_in_progress = false;
         true
     }
@@ -2587,6 +2607,7 @@ impl AppState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchRootSpec {
+    tree_stamp: u64,
     pub path: PathBuf,
     pub is_missing: bool,
     pub truncated: bool,
@@ -2595,9 +2616,24 @@ pub struct SearchRootSpec {
     pub deferred: bool,
 }
 
+fn tree_stamp(nodes: &[FileTreeNode]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn visit(nodes: &[FileTreeNode], hash: &mut impl Hasher) {
+        for node in nodes {
+            node.path.hash(hash);
+            node.is_dir.hash(hash);
+            visit(&node.children, hash);
+        }
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    visit(nodes, &mut hash);
+    hash.finish()
+}
+
 impl From<&WorkspaceRoot> for SearchRootSpec {
     fn from(r: &WorkspaceRoot) -> Self {
         Self {
+            tree_stamp: tree_stamp(&r.tree),
             path: r.path.clone(),
             is_missing: r.is_missing,
             truncated: r.truncated,
@@ -2610,14 +2646,11 @@ impl From<&WorkspaceRoot> for SearchRootSpec {
 
 #[derive(Debug, Clone)]
 pub struct SearchRootResult {
-    pub path: PathBuf,
+    before: SearchRootSpec,
     pub tree: Vec<FileTreeNode>,
-    pub is_expanded: bool,
     pub truncated: bool,
     pub entries_used: usize,
     pub files_used: usize,
-    pub deferred: bool,
-    pub matching_expanded_paths: HashSet<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -2639,268 +2672,42 @@ pub struct SearchJobResult {
 
 impl SearchJob {
     pub fn execute(mut self) -> SearchJobResult {
-        let query_lower = self.query.to_lowercase();
-        let mut any_truncated = false;
         let mut result_roots = Vec::with_capacity(self.roots.len());
-
         for root in self.roots {
             if root.is_missing {
-                result_roots.push(SearchRootResult {
-                    path: root.path,
-                    tree: Vec::new(),
-                    is_expanded: false,
-                    truncated: root.truncated,
-                    entries_used: root.entries_used,
-                    files_used: root.files_used,
-                    deferred: root.deferred,
-                    matching_expanded_paths: HashSet::new(),
-                });
                 continue;
             }
-
-            if root.truncated {
-                any_truncated = true;
-            }
-
-            let root_rem_entries = ScanBudget::PER_ROOT_ENTRY_CAP.saturating_sub(root.entries_used);
-            let root_rem_files = ScanBudget::PER_ROOT_FILE_CAP.saturating_sub(root.files_used);
-            let avail_entries = root_rem_entries.min(self.scan_budget.entries_left);
-            let avail_files = root_rem_files.min(self.scan_budget.files_left);
-
-            let mut budget = ScanBudget::new(avail_entries, avail_files);
-            let mut is_truncated = root.truncated;
-            let mut entries_used = 0;
-            let mut files_used = 0;
-            let mut matching_expanded_paths = HashSet::new();
-
-            let (tree, root_matched) = scan_dir_for_search(
-                &root.path,
-                0,
-                4,
-                &query_lower,
-                &mut budget,
-                &mut entries_used,
-                &mut files_used,
-                &mut is_truncated,
-                &mut matching_expanded_paths,
+            // Reuse this root's allocation without borrowing other roots' reservations.
+            let entries = self.scan_budget.entries_left + root.entries_used;
+            let files = self.scan_budget.files_left + root.files_used;
+            let mut budget = ScanBudget::new(
+                entries.min(ScanBudget::PER_ROOT_ENTRY_CAP),
+                files.min(ScanBudget::PER_ROOT_FILE_CAP),
             );
-
-            let total_entries = root.entries_used + entries_used;
-            let total_files = root.files_used + files_used;
-            self.scan_budget.entries_left =
-                self.scan_budget.entries_left.saturating_sub(entries_used);
-            self.scan_budget.files_left = self.scan_budget.files_left.saturating_sub(files_used);
-
-            if is_truncated {
-                any_truncated = true;
-            }
-
+            let initial = budget.clone();
+            let Ok((tree, truncated)) = scan_layer(&root.path, 0, &mut budget, None, 4) else {
+                continue;
+            };
+            let entries_used = initial.entries_left - budget.entries_left;
+            let files_used = initial.files_left - budget.files_left;
+            self.scan_budget.entries_left = entries - entries_used;
+            self.scan_budget.files_left = files - files_used;
             result_roots.push(SearchRootResult {
-                path: root.path,
+                before: root,
                 tree,
-                is_expanded: root_matched,
-                truncated: is_truncated,
-                entries_used: total_entries,
-                files_used: total_files,
-                deferred: false,
-                matching_expanded_paths,
+                truncated,
+                entries_used,
+                files_used,
             });
         }
-
         SearchJobResult {
             generation: self.generation,
             query: self.query,
+            search_truncated: result_roots.iter().any(|r| r.truncated),
             roots: result_roots,
             scan_budget: self.scan_budget,
-            search_truncated: any_truncated,
         }
     }
-}
-
-pub fn scan_dir_for_search(
-    dir: &Path,
-    depth: usize,
-    max_depth: usize,
-    query_lower: &str,
-    budget: &mut ScanBudget,
-    entries_used: &mut usize,
-    files_used: &mut usize,
-    is_truncated: &mut bool,
-    expanded_paths: &mut HashSet<PathBuf>,
-) -> (Vec<FileTreeNode>, bool) {
-    if depth > max_depth {
-        return (Vec::new(), false);
-    }
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return (Vec::new(), false),
-    };
-
-    let mut dir_entries = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let name = match p.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n.to_string(),
-            None => continue,
-        };
-        if is_ignored_dir_entry_name(&name) {
-            continue;
-        }
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-        dir_entries.push((p, name, file_type));
-    }
-
-    dir_entries.sort_by(|a, b| match (a.2.is_dir(), b.2.is_dir()) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
-    });
-
-    let mut nodes = Vec::new();
-    let mut dir_has_match = false;
-
-    for (p, name, file_type) in dir_entries {
-        if file_type.is_dir() {
-            if !budget.consume_entry() {
-                *is_truncated = true;
-                break;
-            }
-            *entries_used += 1;
-
-            let name_matches = name.to_lowercase().contains(query_lower);
-            let (children, child_has_match) = if depth < max_depth {
-                scan_dir_for_search(
-                    &p,
-                    depth + 1,
-                    max_depth,
-                    query_lower,
-                    budget,
-                    entries_used,
-                    files_used,
-                    is_truncated,
-                    expanded_paths,
-                )
-            } else {
-                (Vec::new(), false)
-            };
-
-            let is_matched = name_matches || child_has_match;
-            if is_matched {
-                dir_has_match = true;
-                expanded_paths.insert(p.clone());
-            }
-
-            let has_notes = if depth < max_depth {
-                children.iter().any(|c| !c.is_dir || c.has_notes)
-            } else {
-                let mut probe = 64;
-                dir_contains_supported_text(&p, 3, &mut probe)
-            };
-
-            let raw_mtime = fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-            let mtime = format_mtime(raw_mtime, std::time::SystemTime::now());
-            nodes.push(FileTreeNode {
-                path: p,
-                name,
-                is_dir: true,
-                is_expanded: is_matched,
-                children,
-                mtime,
-                has_notes,
-            });
-        } else if file_type.is_file() {
-            if zmark_core::file_ops::is_supported_text(&p) {
-                if !budget.consume_file() {
-                    *is_truncated = true;
-                    break;
-                }
-                *files_used += 1;
-
-                let name_matches = name.to_lowercase().contains(query_lower);
-                if name_matches {
-                    dir_has_match = true;
-                }
-
-                let raw_mtime = fs::metadata(&p).ok().and_then(|m| m.modified().ok());
-                let mtime = format_mtime(raw_mtime, std::time::SystemTime::now());
-                nodes.push(FileTreeNode {
-                    path: p,
-                    name,
-                    is_dir: false,
-                    is_expanded: false,
-                    children: Vec::new(),
-                    mtime,
-                    has_notes: false,
-                });
-            } else {
-                if !budget.consume_entry() {
-                    *is_truncated = true;
-                    break;
-                }
-                *entries_used += 1;
-            }
-        }
-    }
-
-    sort_tree_nodes(&mut nodes);
-    (nodes, dir_has_match)
-}
-
-fn merge_node_trees(
-    existing: &mut Vec<FileTreeNode>,
-    scanned: Vec<FileTreeNode>,
-    expanded_paths: &HashSet<PathBuf>,
-) {
-    for scanned_node in scanned {
-        if let Some(existing_node) = existing.iter_mut().find(|n| n.path == scanned_node.path) {
-            if scanned_node.mtime.is_some() {
-                existing_node.mtime = scanned_node.mtime;
-            }
-            if scanned_node.is_dir {
-                if expanded_paths.contains(&existing_node.path) || scanned_node.is_expanded {
-                    existing_node.is_expanded = true;
-                }
-                if existing_node.children.is_empty() {
-                    let mut children = scanned_node.children;
-                    for child in children.iter_mut() {
-                        if child.is_dir && expanded_paths.contains(&child.path) {
-                            child.is_expanded = true;
-                        }
-                    }
-                    existing_node.children = children;
-                } else if !scanned_node.children.is_empty() {
-                    merge_node_trees(
-                        &mut existing_node.children,
-                        scanned_node.children,
-                        expanded_paths,
-                    );
-                }
-                existing_node.has_notes = scanned_node.has_notes
-                    || existing_node
-                        .children
-                        .iter()
-                        .any(|c| !c.is_dir || c.has_notes);
-            }
-        } else {
-            let parent_exists = scanned_node
-                .path
-                .parent()
-                .map(|p| p.exists())
-                .unwrap_or(false);
-            if scanned_node.path.exists() || !parent_exists {
-                let mut new_node = scanned_node;
-                if new_node.is_dir && expanded_paths.contains(&new_node.path) {
-                    new_node.is_expanded = true;
-                }
-                existing.push(new_node);
-            }
-        }
-    }
-
-    sort_tree_nodes(existing);
 }
 
 fn expand_ancestors_for_query(nodes: &mut [FileTreeNode], query_lower: &str) -> bool {
@@ -3094,11 +2901,7 @@ fn tree_node_sort_group(node: &FileTreeNode) -> u8 {
 }
 
 fn sort_tree_nodes(nodes: &mut [FileTreeNode]) {
-    nodes.sort_by(|a, b| {
-        tree_node_sort_group(a)
-            .cmp(&tree_node_sort_group(b))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    nodes.sort_by_cached_key(|n| (tree_node_sort_group(n), n.name.to_lowercase()));
 }
 
 pub fn scan_root_layer(
@@ -3108,50 +2911,59 @@ pub fn scan_root_layer(
     expanded_paths: &HashSet<PathBuf>,
     max_depth: usize,
 ) -> (Vec<FileTreeNode>, bool) {
-    if depth > max_depth {
-        return (Vec::new(), false);
-    }
-    let read_res = fs::read_dir(dir);
-    let entries = match read_res {
-        Ok(e) => e,
-        Err(_) => return (Vec::new(), false),
-    };
+    scan_layer(dir, depth, budget, Some(expanded_paths), max_depth).unwrap_or_default()
+}
 
-    let mut dir_entries = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let name = match p.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n.to_string(),
-            None => continue,
+// Search descends into every directory. Ordinary browsing follows expanded paths.
+fn scan_layer(
+    dir: &Path,
+    depth: usize,
+    budget: &mut ScanBudget,
+    expanded_paths: Option<&HashSet<PathBuf>>,
+    max_depth: usize,
+) -> std::io::Result<(Vec<FileTreeNode>, bool)> {
+    if depth > max_depth {
+        return Ok((Vec::new(), false));
+    }
+    // Every retained candidate consumes one of the two quotas. Keep one extra
+    // to distinguish exact fits. Enumeration order breaks case-folding ties.
+    let limit = budget
+        .entries_left
+        .saturating_add(budget.files_left)
+        .saturating_add(1);
+    let mut dir_entries = std::collections::BinaryHeap::new();
+    for (ordinal, entry) in fs::read_dir(dir)?.flatten().enumerate() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
         };
         if is_ignored_dir_entry_name(&name) {
             continue;
         }
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
+        let Ok(kind) = entry.file_type() else {
+            continue;
         };
-        dir_entries.push((p, name, file_type));
+        if !kind.is_dir() && !kind.is_file() {
+            continue;
+        }
+        dir_entries.push((kind.is_file(), name.to_lowercase(), ordinal, name));
+        if dir_entries.len() > limit {
+            dir_entries.pop();
+        }
     }
-
-    dir_entries.sort_by(|a, b| match (a.2.is_dir(), b.2.is_dir()) {
-        (true, false) => std::cmp::Ordering::Less,
-        (false, true) => std::cmp::Ordering::Greater,
-        _ => a.1.to_lowercase().cmp(&b.1.to_lowercase()),
-    });
 
     let mut nodes = Vec::new();
     let mut truncated = false;
 
-    for (p, name, file_type) in dir_entries {
-        if file_type.is_dir() {
+    for (is_file, _, _, name) in dir_entries.into_sorted_vec() {
+        let p = dir.join(&name);
+        if !is_file {
             if !budget.consume_entry() {
                 truncated = true;
                 break;
             }
-            let is_expanded = expanded_paths.contains(&p);
+            let is_expanded = expanded_paths.is_none_or(|paths| paths.contains(&p));
             let (children, child_truncated) = if is_expanded && depth < max_depth {
-                scan_root_layer(&p, depth + 1, budget, expanded_paths, max_depth)
+                scan_layer(&p, depth + 1, budget, expanded_paths, max_depth).unwrap_or_default()
             } else {
                 (Vec::new(), false)
             };
@@ -3175,7 +2987,7 @@ pub fn scan_root_layer(
                 mtime,
                 has_notes,
             });
-        } else if file_type.is_file() {
+        } else {
             if zmark_core::file_ops::is_supported_text(&p) {
                 if !budget.consume_file() {
                     truncated = true;
@@ -3203,7 +3015,7 @@ pub fn scan_root_layer(
     }
 
     sort_tree_nodes(&mut nodes);
-    (nodes, truncated)
+    Ok((nodes, truncated))
 }
 
 #[cfg(test)]

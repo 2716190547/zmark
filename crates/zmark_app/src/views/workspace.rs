@@ -200,6 +200,7 @@ pub struct WorkspaceView {
     pub lightbox: LightboxState,
     pub(crate) lightbox_effects: Option<LightboxEffects>,
     pub window_handle: Option<AnyWindowHandle>,
+    search_task: Option<Task<()>>,
     disk_check_task: Option<Task<()>>,
     window_activation_subscription: Option<Subscription>,
     window_was_active: bool,
@@ -429,6 +430,7 @@ impl WorkspaceView {
             lightbox: LightboxState::new(),
             lightbox_effects: None,
             window_handle: None,
+            search_task: None,
             disk_check_task: None,
             window_activation_subscription: None,
             window_was_active: false,
@@ -679,8 +681,16 @@ impl WorkspaceView {
 
     pub fn update_search_query(&mut self, query: &str, cx: &mut Context<Self>) {
         self.state.set_search_query(query);
-        if let Some(job) = self.state.prepare_search_job() {
-            cx.spawn(async move |this, app| {
+        self.search_task = None;
+        if !query.is_empty() {
+            self.search_task = Some(cx.spawn(async move |this, app| {
+                app.background_executor()
+                    .timer(std::time::Duration::from_millis(80))
+                    .await;
+                let Ok(Some(job)) = this.update(app, |view, _| view.state.prepare_search_job())
+                else {
+                    return;
+                };
                 let result = app
                     .background_executor()
                     .spawn(async move { job.execute() })
@@ -690,8 +700,7 @@ impl WorkspaceView {
                         cx.notify();
                     }
                 });
-            })
-            .detach();
+            }));
         }
         cx.notify();
     }
