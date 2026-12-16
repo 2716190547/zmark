@@ -101,8 +101,8 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
             ))
         })?;
     }
-    let bytes = std::fs::read(&installer).map_err(|e| UpdateError::Io(e.to_string()))?;
-    if sha256_hex(&bytes) != manifest.sha256.to_lowercase() {
+    let digest = file_sha256(&installer).map_err(|e| UpdateError::Io(e.to_string()))?;
+    if digest != manifest.sha256.to_lowercase() {
         return Err(UpdateError::HashMismatch);
     }
     let path = staging.keep().join("setup.exe");
@@ -114,8 +114,8 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
 }
 
 pub fn spawn_install_helper(prepared: &PreparedUpdate, target: &Path) -> std::io::Result<()> {
-    let bytes = std::fs::read(&prepared.staging_bundle)?;
-    if sha256_hex(&bytes) != prepared.sha256.to_lowercase() {
+    let digest = file_sha256(&prepared.staging_bundle)?;
+    if digest != prepared.sha256.to_lowercase() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "installer hash mismatch",

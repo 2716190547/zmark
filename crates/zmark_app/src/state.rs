@@ -2401,19 +2401,23 @@ impl AppState {
     }
 
     pub fn export_standalone_html(&self) -> String {
-        let title = self
-            .doc()
+        self.html_export()()
+    }
+
+    /// Capture the document at invocation time, even if the user switches tabs in the picker.
+    pub(crate) fn html_export(&self) -> impl FnOnce() -> String + Send + 'static {
+        let doc = self.doc();
+        let parsed = doc.parsed.clone();
+        let title = doc
             .path
-            .as_ref()
-            .and_then(|p| p.file_name())
+            .as_deref()
+            .and_then(Path::file_name)
             .and_then(|n| n.to_str())
-            .unwrap_or(self.strings.untitled);
-        export_html_with_options(
-            &self.doc().parsed,
-            title,
-            self.preferences.effective_column_width(),
-            self.preferences.reading_mode,
-        )
+            .unwrap_or(self.strings.untitled)
+            .to_owned();
+        let width = self.preferences.effective_column_width();
+        let mode = self.preferences.reading_mode;
+        move || export_html_with_options(&parsed, &title, width, mode)
     }
 
     pub fn is_dirty(&self) -> bool {

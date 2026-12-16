@@ -148,7 +148,7 @@ pub fn render_drawer_with_search(
     loose_docs: &[DocKey],
     open_docs: &[OpenDoc],
     active_key: Option<&DocKey>,
-    headings: &[HeadingItem],
+    outline_tree: &[OutlineTreeNode],
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     scroll_handle: &ScrollHandle,
@@ -1037,7 +1037,7 @@ pub fn render_drawer_with_search(
                     content.into_any_element()
                 }
                 DrawerTab::Outline => {
-                    if headings.is_empty() {
+                    if outline_tree.is_empty() {
                         div()
                             .p_4()
                             .flex()
@@ -1048,11 +1048,10 @@ pub fn render_drawer_with_search(
                             .child(strings.outline_empty)
                             .into_any_element()
                     } else {
-                        let outline_tree = build_outline_tree(headings);
-                        let min_level = headings.iter().map(|h| h.level).min().unwrap_or(1);
+                        let min_level = outline_tree.iter().map(|h| h.level).min().unwrap_or(1);
                         let mut outline_elements = Vec::new();
                         render_outline_nodes(
-                            &outline_tree,
+                            outline_tree,
                             min_level,
                             theme,
                             tooltip_colors,

@@ -143,8 +143,8 @@ impl Render for SidebarView {
         };
 
         let mut outline_motions = HashMap::new();
-        if !outline_headings.is_empty() {
-            let outline_tree = build_outline_tree(&outline_headings);
+        let outline_tree = build_outline_tree(&outline_headings);
+        if !outline_tree.is_empty() {
             let mut parent_states = Vec::new();
             collect_outline_parent_states(&outline_tree, &collapsed_outline, &mut parent_states);
             let valid_keys: HashSet<_> = parent_states.iter().map(|(k, _, _)| k.clone()).collect();
@@ -519,7 +519,7 @@ impl Render for SidebarView {
             &loose_docs,
             &ws.state.open_docs,
             ws.state.active.as_ref(),
-            &outline_headings,
+            &outline_tree,
             &ws.state.theme,
             ws.state.strings,
             &ws.drawer_scroll_handle,

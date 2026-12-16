@@ -64,7 +64,7 @@ type PreviewBlockSpan = (usize, usize, usize);
 
 #[derive(Default)]
 struct FindMatches {
-    text: String,
+    text: Arc<String>,
     text_chars: usize,
     query: String,
     query_chars: usize,
@@ -84,7 +84,8 @@ struct FindMatch {
 }
 
 impl FindMatches {
-    fn new(text: String, query: &str) -> Self {
+    fn new(text: impl Into<Arc<String>>, query: &str) -> Self {
+        let text = text.into();
         if query.is_empty() {
             return Self::default();
         }
@@ -113,9 +114,6 @@ impl FindMatches {
             line += prefix.bytes().filter(|&b| b == b'\n').count();
             byte = start;
             checkpoints.push(FindCheckpoint { byte, chars, line });
-        }
-        if count == 0 {
-            return Self::default();
         }
         let text_chars = chars + text[byte..].chars().count();
         Self {
@@ -162,7 +160,7 @@ impl FindState {
         self.current = 0;
         self.matches = Arc::default();
         self.preview_selection = None;
-        self.preview_blocks.clear();
+        self.preview_blocks = Vec::new();
     }
 }
 
@@ -255,8 +253,6 @@ impl WorkspaceView {
                 |this, input, event, window, cx| match event {
                     InputEvent::Change => {
                         this.find.query = input.read(cx).value().to_string();
-                        this.find.revision = None;
-                        this.find.parsed_revision = None;
                         this.find.current = 0;
                         this.refresh_find();
                         this.jump_find(0, window, cx);
@@ -295,25 +291,28 @@ impl WorkspaceView {
             .find
             .preview_target
             .then(|| self.state.doc().parse_revision());
-        if self.find.preview_target {
-            if self.find.parsed_revision == parsed_revision {
-                return;
-            }
-        } else if self.find.revision == Some(self.state.editor.revision) {
+        let same_text = if self.find.preview_target {
+            self.find.parsed_revision == parsed_revision
+        } else {
+            self.find.revision == Some(self.state.editor.revision)
+        };
+        if same_text && self.find.matches.query == self.find.query {
             return;
         }
         self.find.matches = if self.find.query.is_empty() {
-            self.find.preview_blocks.clear();
+            self.find.preview_blocks = Vec::new();
             Arc::default()
-        } else if self.find.preview_target {
-            let (text, spans) = preview_plain_text_and_spans(&self.state.doc().parsed);
-            self.find.preview_blocks = spans;
-            Arc::new(FindMatches::new(text, &self.find.query))
         } else {
-            Arc::new(FindMatches::new(
-                self.state.editor.to_text(),
-                &self.find.query,
-            ))
+            let text = if same_text && !self.find.matches.query.is_empty() {
+                self.find.matches.text.clone()
+            } else if self.find.preview_target {
+                let (text, spans) = preview_plain_text_and_spans(&self.state.doc().parsed);
+                self.find.preview_blocks = spans;
+                Arc::new(text)
+            } else {
+                Arc::new(self.state.editor.to_text())
+            };
+            Arc::new(FindMatches::new(text, &self.find.query))
         };
         self.find.current = self
             .find
@@ -673,6 +672,14 @@ mod tests {
             dense.get(dense.count - 1).unwrap().range,
             dense.count - 1..dense.count
         );
+    }
+
+    #[test]
+    fn unmatched_query_still_shares_the_document_for_the_next_query() {
+        let first = FindMatches::new("标题\n正文".to_owned(), "missing");
+        let next = FindMatches::new(first.text.clone(), "正文");
+        assert!(std::sync::Arc::ptr_eq(&first.text, &next.text));
+        assert_eq!(next.get(0).unwrap().range, 3..5);
     }
 
     #[test]

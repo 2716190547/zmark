@@ -198,6 +198,22 @@ pub fn is_newer_for_channel(current: &str, candidate: &str, include_beta: bool) 
     cand > cur
 }
 
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hex::encode(hash.finish()))
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
 }
@@ -677,8 +693,8 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
             })?;
         }
     }
-    let zip_bytes = std::fs::read(&zip_path).map_err(|e| UpdateError::Io(e.to_string()))?;
-    if sha256_hex(&zip_bytes) != manifest.sha256.to_lowercase() {
+    let digest = file_sha256(&zip_path).map_err(|e| UpdateError::Io(e.to_string()))?;
+    if digest != manifest.sha256.to_lowercase() {
         let _ = std::fs::remove_dir_all(&staging_root);
         return Err(UpdateError::HashMismatch);
     }

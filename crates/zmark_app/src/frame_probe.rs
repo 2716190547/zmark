@@ -143,8 +143,11 @@ fn long_document(lines: usize) -> String {
         md.push_str(&format!(
             "- item {block}.a\n- item {block}.b with `inline code`\n\n"
         ));
-        written += 9;
+        written += 7;
         block += 1;
+    }
+    if let Some((end, _)) = md.match_indices('\n').nth(lines.saturating_sub(1)) {
+        md.truncate(end + 1);
     }
     md
 }
@@ -152,12 +155,15 @@ fn long_document(lines: usize) -> String {
 fn task_document(lines: usize) -> String {
     let mut md = String::with_capacity(lines * 48);
     let mut block = 0;
-    while md.lines().count() < lines {
+    while block * 5 < lines {
         md.push_str(&format!("Tasks for section {block}:\n\n"));
         md.push_str(&format!(
             "- [ ] task {block}.a with a description long enough to wrap\n- [x] task {block}.b\n\n"
         ));
         block += 1;
+    }
+    if let Some((end, _)) = md.match_indices('\n').nth(lines.saturating_sub(1)) {
+        md.truncate(end + 1);
     }
     md
 }
@@ -190,6 +196,7 @@ fn table_document(rows: usize, cols: usize) -> String {
 }
 
 struct ProbeState {
+    document: serde_json::Value,
     started: Instant,
     last: Instant,
     samples: Vec<f64>,
@@ -207,7 +214,7 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
     window.activate_window();
     match scenario {
         Scenario::Modes => {
-            start_recording(scenario, window, view.entity_id());
+            start_recording(scenario, window, &view, cx);
             cx.spawn(async move |app| {
                 let modes = [
                     ViewMode::Split,
@@ -296,7 +303,7 @@ pub fn run(scenario: Scenario, view: Entity<WorkspaceView>, window: &mut Window,
                     let ready = cx.update(|window, cx| {
                         let bounds = view.read(cx).preview_content_bounds;
                         if bounds.is_some() {
-                            start_recording(scenario, window, view.entity_id());
+                            start_recording(scenario, window, &view, cx);
                         }
                         bounds
                     });
@@ -547,12 +554,21 @@ fn finish(
     );
 }
 
-fn start_recording(scenario: Scenario, window: &mut Window, view_id: EntityId) {
+fn start_recording(
+    scenario: Scenario,
+    window: &mut Window,
+    view: &Entity<WorkspaceView>,
+    cx: &App,
+) {
+    let view_id = view.entity_id();
+    let doc = view.read(cx).state.doc();
+    let document = serde_json::json!({"bytes": doc.buffer.len(), "lines": doc.buffer.lines().count(), "blocks": doc.parsed.blocks.len()});
     let Some(path) = output_path(Some(scenario)) else {
         return;
     };
     let now = Instant::now();
     *PROBE.lock().unwrap() = Some(ProbeState {
+        document,
         started: now,
         last: now,
         samples: Vec::new(),
@@ -600,6 +616,7 @@ fn tick(window: &mut Window, cx: &mut App, view_id: EntityId) {
         let samples = std::mem::take(&mut state.samples);
         let path = state.path.clone();
         let scenario = state.scenario;
+        let document = state.document.take();
         *guard = None;
         drop(guard);
         let summary = summary(&samples);
@@ -610,6 +627,7 @@ fn tick(window: &mut Window, cx: &mut App, view_id: EntityId) {
         );
         let value = serde_json::json!({
             "scenario": scenario.name(),
+            "document": document,
             "summary": summary,
             "samples_ms": samples,
         });

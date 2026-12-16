@@ -3688,7 +3688,7 @@ impl WorkspaceView {
             self.state.strings.untitled_file,
             &home,
         );
-        let html = self.state.export_standalone_html();
+        let render_html = self.state.html_export();
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested_name));
         cx.spawn(async move |this, app| {
             let Ok(Ok(Some(path))) = rx.await else {
@@ -3697,7 +3697,7 @@ impl WorkspaceView {
             let write_path = path.clone();
             let result = app
                 .background_executor()
-                .spawn(async move { std::fs::write(&write_path, html) })
+                .spawn(async move { std::fs::write(&write_path, render_html()) })
                 .await;
             let _ = this.update(app, |this, cx| match result {
                 Ok(()) => this.show_export_notice(path, cx),
