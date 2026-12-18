@@ -36,6 +36,27 @@ fn source_window<'a>(
 }
 
 #[gpui::test]
+fn find_and_drawer_search_share_height_and_alignment(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = source_window(cx, "match");
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            ws.state.drawer_open = true;
+            cx.notify();
+        })
+    });
+    draw(cx);
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("match");
+    draw(cx);
+    let sidebar = cx.debug_bounds("drawer_search_container").unwrap();
+    let field = cx.debug_bounds("find_input").unwrap();
+    assert_eq!(field.size.height, sidebar.size.height);
+    assert_eq!(field.origin.y, sidebar.origin.y);
+    let result = cx.debug_bounds("find_result_0").unwrap();
+    assert!(result.size.width >= field.size.width);
+}
+
+#[gpui::test]
 fn find_tracks_the_visible_pane_when_switching_modes(cx: &mut gpui::TestAppContext) {
     let (view, cx) = source_window(cx, "see **this** text");
     cx.simulate_keystrokes("secondary-f");

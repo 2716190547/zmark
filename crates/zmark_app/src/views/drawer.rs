@@ -141,6 +141,49 @@ pub struct DrawerSearchParams {
     pub on_toggle_outline: Option<Arc<dyn Fn(&OutlineNodeKey, &mut Window, &mut App)>>,
 }
 
+pub(super) const SEARCH_HEIGHT: f32 = 28.;
+pub(super) const SEARCH_TEXT_INSET: f32 = 8. + 14. + 8.; // padding, icon, gap
+
+pub(super) fn search_field(
+    id: &'static str,
+    theme: &ThemeColors,
+    focused: bool,
+    content: impl IntoElement,
+) -> Stateful<Div> {
+    let row = div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .h(ui_rem(SEARCH_HEIGHT))
+        .px(ui_rem(8.))
+        .rounded_full()
+        .bg(theme.text_primary.opacity(0.04))
+        .hover(|s| s.bg(theme.text_primary.opacity(0.06)))
+        .when(focused, |s| {
+            s.border(px(1.))
+                .border_color(theme.text_primary.opacity(0.08))
+        })
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_1p5();
+
+    let search_left = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w(ui_rem(0.))
+        .text_color(theme.text_primary)
+        .flex_1()
+        .child(
+            svg()
+                .path("icons/search.svg")
+                .size(ui_rem(14.))
+                .text_color(theme.text_muted),
+        )
+        .child(content);
+    row.child(search_left)
+}
+
 pub fn render_drawer_with_search(
     is_fullscreen: bool,
     active_tab: DrawerTab,
@@ -181,23 +224,35 @@ pub fn render_drawer_with_search(
     let is_searching = !search.search_query.is_empty();
     let q_lower = search.search_query.to_lowercase();
 
-    let mut search_row = div()
-        .id("drawer_search_container")
-        .debug_selector(|| "drawer_search_container".to_string())
-        .w_full()
-        .h(ui_rem(28.))
-        .px(ui_rem(8.))
-        .rounded_full()
-        .bg(theme.text_primary.opacity(0.04))
-        .hover(|s| s.bg(theme.text_primary.opacity(0.06)))
-        .when(search.focused, |s| {
-            s.border(px(1.))
-                .border_color(theme.text_primary.opacity(0.08))
-        })
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_1p5();
+    let content = if let Some(ref input) = search.search_input {
+        div()
+            .id("drawer_search_input_host")
+            .min_w(ui_rem(0.))
+            .flex_1()
+            .child(render_input(input, false))
+            .into_any_element()
+    } else {
+        div()
+            .id("drawer_search_query_display")
+            .min_w(ui_rem(0.))
+            .flex_1()
+            .truncate()
+            .text_size(ui_rem(13.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(if is_searching {
+                theme.text_primary
+            } else {
+                theme.text_muted
+            })
+            .child(if is_searching {
+                search.search_query.clone()
+            } else {
+                strings.search_placeholder.to_string()
+            })
+            .into_any_element()
+    };
+    let mut search_row =
+        search_field("drawer_search_container", theme, search.focused, content).w_full();
 
     if let Some(ref on_focus) = search.on_focus_search {
         let on_focus_cb = on_focus.clone();
@@ -208,49 +263,6 @@ pub fn render_drawer_with_search(
                     on_focus_cb(window, cx);
                 });
     }
-
-    let search_left = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_w(ui_rem(0.))
-        .text_color(theme.text_primary)
-        .flex_1()
-        .child(
-            svg()
-                .path("icons/search.svg")
-                .size(ui_rem(14.))
-                .text_color(theme.text_muted),
-        )
-        .child(if let Some(ref input) = search.search_input {
-            div()
-                .id("drawer_search_input_host")
-                .min_w(ui_rem(0.))
-                .flex_1()
-                .child(render_input(input, false))
-                .into_any_element()
-        } else {
-            div()
-                .id("drawer_search_query_display")
-                .min_w(ui_rem(0.))
-                .flex_1()
-                .truncate()
-                .text_size(ui_rem(13.))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(if is_searching {
-                    theme.text_primary
-                } else {
-                    theme.text_muted
-                })
-                .child(if is_searching {
-                    search.search_query.clone()
-                } else {
-                    strings.search_placeholder.to_string()
-                })
-                .into_any_element()
-        });
-
-    search_row = search_row.child(search_left);
 
     if is_searching {
         let on_clear = search.on_clear_search.clone();

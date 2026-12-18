@@ -1,9 +1,9 @@
 use super::*;
+use crate::views::drawer::{render_input, search_field, SEARCH_HEIGHT, SEARCH_TEXT_INSET};
 use gpui_component::input::{InputEvent, InputState};
 use std::ops::Range;
 use std::time::Instant;
 
-const BAR_HEIGHT: f32 = 26.;
 const ROW_HEIGHT: f32 = 28.;
 const PANEL_PADDING: f32 = 8.;
 const RESULT_GAP: f32 = 4.;
@@ -143,13 +143,30 @@ impl FindMatches {
         })
     }
 
-    fn line_at_byte(&self, byte: usize) -> &str {
-        let pos = byte.min(self.text.len());
-        let start = self.text[..pos].rfind('\n').map_or(0, |i| i + 1);
-        let end = self.text[pos..]
-            .find('\n')
-            .map_or(self.text.len(), |i| pos + i);
-        self.text[start..end].trim_end_matches('\r')
+    // Use the same snapshot as the match index. Bound both sides even on huge single lines.
+    fn snippet(&self, byte: usize) -> (String, Range<usize>) {
+        let before = &self.text[..byte];
+        let start = before
+            .char_indices()
+            .rev()
+            .take(32)
+            .take_while(|&(_, ch)| ch != '\n')
+            .last()
+            .map_or(byte, |(i, _)| i);
+        let mut text = String::new();
+        if start > 0 && self.text.as_bytes()[start - 1] != b'\n' {
+            text.push('…');
+        }
+        text.push_str(before[start..].trim_start());
+        let hit = text.len();
+        text.extend(
+            self.text[byte..]
+                .chars()
+                .take(224)
+                .take_while(|&ch| ch != '\n' && ch != '\r'),
+        );
+        let end = text.len().min(hit + self.query.len());
+        (text, hit..end)
     }
 }
 
@@ -437,7 +454,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let rows = self.find.matches.count.min(5);
-        let bar_height = BAR_HEIGHT + 2. * PANEL_PADDING;
+        let bar_height = SEARCH_HEIGHT + 2. * PANEL_PADDING;
         let results_height = if rows == 0 {
             0.
         } else {
@@ -467,92 +484,112 @@ impl WorkspaceView {
         } else {
             self.editor_text_start_offset(window)
         };
-        let gutter = px(text_start).max(ui_px(32., window));
+        let inset = ui_px(PANEL_PADDING, window);
+        let field_offset = (px(text_start) - inset - ui_px(SEARCH_TEXT_INSET, window)).max(px(0.));
+        let gutter = field_offset + ui_px(SEARCH_TEXT_INSET, window);
+        let hover = theme.hover_bg();
         let mut panel = div()
             .key_context("FileFind")
             .flex()
             .flex_col()
-            .pr_4()
+            .px(inset)
             .py(ui_rem(PANEL_PADDING))
             .gap(ui_rem(RESULT_GAP))
             .flex_shrink_0()
             .opacity((height / bar_height).min(1.));
-        let mut bar = div().pl(gutter).flex().items_center().gap_2();
+        let mut bar = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_1()
+            .h(ui_rem(SEARCH_HEIGHT));
         if let Some(input) = &self.find.input {
-            bar = bar.child(
-                div()
-                    .flex_1()
-                    .min_w(ui_rem(0.))
-                    .child(crate::views::drawer::render_input(input, false)),
-            );
+            let focus = input.read(cx).focus_handle(cx);
+            let focused = focus.is_focused(window);
+            let mut field = search_field(
+                "find_input",
+                theme,
+                focused,
+                div().flex_1().min_w_0().child(render_input(input, false)),
+            )
+            .ml(field_offset)
+            .flex_1()
+            .min_w_0()
+            .cursor_text()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.focus(&focus, cx)
+            });
+            if !self.find.query.is_empty() {
+                let label = if count == 0 {
+                    strings.find_no_results.to_owned()
+                } else {
+                    format!("{} / {}", self.find.current + 1, count)
+                };
+                field = field.child(
+                    div()
+                        .text_size(ui_rem(11.))
+                        .whitespace_nowrap()
+                        .text_color(theme.text_muted)
+                        .child(label),
+                );
+            }
+            bar = bar.child(field);
         }
-        bar = bar.child(
-            div()
-                .text_size(ui_rem(11.))
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "{} / {}",
-                    if count == 0 { 0 } else { self.find.current + 1 },
-                    count
-                )),
-        );
-        let tooltip_colors = theme.tooltip_colors();
-        for (id, icon, label, action) in [
+        for (id, icon, label, previous) in [
             (
                 "find_previous",
                 "icons/arrow-up.svg",
                 format!("{} · ↑ / Shift+Enter", strings.find_previous),
-                0,
+                true,
             ),
             (
                 "find_next",
                 "icons/arrow-down.svg",
                 format!("{} · ↓ / Enter", strings.find_next),
-                1,
-            ),
-            (
-                "find_close",
-                "icons/x.svg",
-                format!("{} · Esc", strings.modal_cancel),
-                2,
+                false,
             ),
         ] {
-            bar = bar.child(
-                div()
-                    .id(id)
-                    .size(ui_rem(BAR_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(ui_rem(4.))
-                    .cursor_pointer()
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| crate::views::TooltipView::new(label.to_owned(), tooltip_colors))
-                            .into()
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            if action == 2 {
-                                this.close_find(window, cx);
-                            } else {
-                                this.step_find(action == 0, window, cx);
-                            }
-                        }),
-                    )
-                    .child(
-                        svg()
-                            .path(icon)
-                            .size(ui_rem(14.))
-                            .text_color(theme.text_muted),
-                    ),
-            );
+            if count == 0 {
+                bar = bar.child(
+                    div()
+                        .size(ui_rem(SEARCH_HEIGHT))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(render_toolbar_icon(icon, theme.text_muted.opacity(0.35))),
+                );
+            } else {
+                bar = bar.child(render_icon_button(
+                    id,
+                    label,
+                    false,
+                    theme,
+                    render_toolbar_icon(icon, theme.text_muted),
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.step_find(previous, window, cx);
+                    }),
+                ));
+            }
         }
+        bar = bar.child(render_icon_button(
+            "find_close",
+            format!("{} · Esc", strings.modal_cancel),
+            false,
+            theme,
+            render_toolbar_icon("icons/x.svg", theme.text_muted),
+            cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_find(window, cx);
+            }),
+        ));
         panel = panel.child(bar);
-        let lines = self.state.editor.lines.clone();
         let matches = self.find.matches.clone();
-        let preview_target = self.find.preview_target;
+        let highlight = HighlightStyle {
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
         let current = self.find.current;
         let selected = theme.control_selection_bg();
         let foreground = theme.selection_text();
@@ -564,26 +601,24 @@ impl WorkspaceView {
                         .map(|index| {
                             let found = matches.get(index).expect("result index is within count");
                             let line = found.line;
-                            let source_line = if preview_target {
-                                matches.line_at_byte(found.byte)
-                            } else {
-                                lines.get(line).map(String::as_str).unwrap_or("")
-                            };
-                            let snippet: String = source_line.trim().chars().take(240).collect();
+                            let (snippet, hit) = matches.snippet(found.byte);
+                            let snippet =
+                                StyledText::new(snippet).with_highlights([(hit, highlight)]);
                             let view = view.clone();
                             div()
                                 .id(("find_result", index))
                                 .debug_selector(move || format!("find_result_{index}"))
                                 .h(ui_rem(ROW_HEIGHT))
-                                .pr_0()
-                                .py_1()
-                                .rounded(ui_rem(4.))
+                                .w_full()
+                                .pr_2()
+                                .rounded(ui_rem(6.))
                                 .flex()
                                 .items_center()
-                                .text_size(ui_rem(12.))
+                                .text_size(ui_rem(13.))
                                 .cursor_pointer()
                                 .text_color(foreground)
                                 .when(index == current, |el| el.bg(selected))
+                                .when(index != current, |el| el.hover(|s| s.bg(hover)))
                                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                                     cx.stop_propagation();
                                     view.update(cx, |this, cx| this.jump_find(index, window, cx));
@@ -591,6 +626,8 @@ impl WorkspaceView {
                                 .child(
                                     div()
                                         .min_w(gutter)
+                                        .pl_1()
+                                        .text_size(ui_rem(11.))
                                         .flex_shrink_0()
                                         .pr_2()
                                         .whitespace_nowrap()
@@ -603,6 +640,7 @@ impl WorkspaceView {
                         .collect()
                 })
                 .h(ui_rem(ROW_HEIGHT * rows as f32))
+                .flex_shrink_0()
                 .w_full()
                 .track_scroll(&self.find.scroll),
             );
@@ -615,10 +653,8 @@ impl WorkspaceView {
                 .flex_col()
                 .flex_shrink_0()
                 .overflow_hidden()
-                .h(ui_px(height, window) + px(1.))
-                .bg(theme.surface)
-                .border_b_1()
-                .border_color(theme.text_muted.opacity(0.2))
+                .h(ui_px(height, window))
+                .bg(theme.reading_surface())
                 .child(panel)
                 .when(!self.find.open, |el| {
                     el.child(div().absolute().inset_0().occlude())
@@ -724,13 +760,28 @@ mod tests {
     }
 
     #[test]
-    fn find_matches_line_at_byte_and_text_chars_handle_unicode_lines() {
+    fn find_snippet_and_text_chars_handle_unicode_lines() {
         let text = "第一行🙂\r\n第二行 目标\n第三行".to_string();
         let expected_chars = text.chars().count();
         let matches = FindMatches::new(text, "目标");
         assert_eq!(matches.text_chars, expected_chars);
         let found = matches.get(0).unwrap();
         assert_eq!(found.line, 1);
-        assert_eq!(matches.line_at_byte(found.byte), "第二行 目标");
+        let (snippet, hit) = matches.snippet(found.byte);
+        assert_eq!(snippet, "第二行 目标");
+        assert_eq!(&snippet[hit], "目标");
+    }
+
+    #[test]
+    fn snippets_show_the_exact_occurrence_even_late_in_a_long_line() {
+        let matches = FindMatches::new(format!("{}目标🙂目标后文", "中".repeat(500)), "目标");
+        let (snippet, hit) = matches.snippet(matches.get(1).unwrap().byte);
+        assert!(snippet.starts_with('…'));
+        assert_eq!(&snippet[hit.clone()], "目标");
+        assert_eq!(&snippet[hit.end..], "后文");
+        let multi = FindMatches::new("  前面中\n文".to_owned(), "中\n文");
+        let (snippet, hit) = multi.snippet(multi.get(0).unwrap().byte);
+        assert_eq!(snippet, "前面中");
+        assert_eq!(&snippet[hit], "中");
     }
 }
