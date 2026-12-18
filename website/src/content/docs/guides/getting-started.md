@@ -17,6 +17,10 @@ GFM and standard HTML `<table>` blocks (including `<thead>`, `<tbody>`, `<tfoot>
 
 Auto-save runs when the editor is idle or the window loses focus, for files that already have a path. A new draft asks for a location on the first manual save.
 
+## Find text
+
+Press `Cmd+F` / `Ctrl+F` to search the source or rendered preview. In Split mode, click the pane you want to search first. Preview search matches visible text across Markdown formatting, so `today is sunny` also finds `today is **sunny**` in the source.
+
 ## Mermaid diagrams
 
 Write a flowchart, sequence diagram, or radial mind map in a fenced `mermaid` code block. ZMark renders it locally to SVG. Click a diagram or a local image to zoom and pan in the lightbox.

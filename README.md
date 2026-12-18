@@ -94,9 +94,9 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.21`** adds four reading modes, a full-width preview, line numbers in preview code blocks, and a shortcut for editing Markdown in place (`Cmd+E` / `Ctrl+E`). It also improves Mermaid mind map layout, lightbox rendering, and bold text next to CJK punctuation. [Release notes](docs/releases/v0.2.21.md)
+**Stable release `v0.2.22`** adds search in rendered preview text, smoother find panels, and wrapping for long Mermaid mind map labels. It also improves large-file editing, undo, background tab restoration, folder search, disk conflict handling, and update archive verification. [Release notes](docs/releases/v0.2.22.md)
 
-**Beta [v0.2.22-beta.1](docs/releases/v0.2.22-beta.1.md)** lets you search rendered text in Preview and wraps long Mermaid mind map labels. On macOS and Windows, enable **Settings → About → Receive Beta Updates** to try it.
+On macOS and Windows, check for updates in **Settings → About**, or enable **Receive Beta Updates** to try future previews.
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

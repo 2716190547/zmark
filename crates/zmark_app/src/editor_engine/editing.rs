@@ -82,10 +82,9 @@ impl EditorEngine {
         }
         let inserted_bytes = replacements
             .iter()
-            .try_fold(0usize, |bytes, text| bytes.checked_add(text.len()));
-        if inserted_bytes.is_none_or(|bytes| bytes > MAX_UNDO_BYTES) {
-            return Err("Edit exceeds the input budget");
-        }
+            .try_fold(0usize, |bytes, text| bytes.checked_add(text.len()))
+            .filter(|&bytes| bytes <= MAX_UNDO_BYTES)
+            .ok_or("Edit exceeds the input budget")?;
         if ranges.len() == 1 && !self.is_column_selection() && !replacements[0].contains('\n') {
             let range = &ranges[0];
             let start = self.position_for_offset(range.start);
@@ -106,8 +105,7 @@ impl EditorEngine {
             }
         }
         let source = self.to_text();
-        let mut updated =
-            String::with_capacity(source.len().saturating_add(inserted_bytes.unwrap()));
+        let mut updated = String::with_capacity(source.len().saturating_add(inserted_bytes));
         let mut previous_byte = 0;
         let mut removed_bytes = 0;
         let mut inverse = Vec::with_capacity(
@@ -152,7 +150,7 @@ impl EditorEngine {
             updated.push_str(replacement);
             if &source[start..end] != replacement {
                 removed_bytes += end - start;
-                self.check_history(inverse.len() + 1, removed_bytes, inserted_bytes.unwrap())?;
+                self.check_history(inverse.len() + 1, removed_bytes, inserted_bytes)?;
                 inverse.push(Change {
                     range: changed_start..updated.len(),
                     text: source[start..end].to_owned(),
