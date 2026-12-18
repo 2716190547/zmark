@@ -32,14 +32,34 @@ fn stale_or_oversized_replacements_are_rejected_without_touching_history() {
     assert_eq!(editor.to_text(), "before");
 
     let limit = 8 * 1024 * 1024;
-    let before_limit = "a".repeat(limit);
-    let mut editor = EditorEngine::new(&before_limit);
-    assert!(!editor.replace_source_range(0..1, "a", "aa"));
-    assert_eq!(editor.to_text(), before_limit);
-    assert!(!editor.undo());
-    let mut editor = EditorEngine::new(&"a".repeat(limit + 1));
-    assert!(!editor.replace_source_range(0..2, "aa", "a"));
-    assert_eq!(editor.to_text().len(), limit + 1);
+    let mut editor = EditorEngine::new("before");
+    editor.insert_text("!");
+    let before = editor.to_text();
+    assert!(!editor.replace_source_range(0..1, "b", &"a".repeat(limit)));
+    assert_eq!(editor.to_text(), before);
+    assert!(editor.undo());
+    assert_eq!(editor.to_text(), "before");
+
+    let oversized = "a".repeat(limit + 1);
+    let mut editor = EditorEngine::new(&oversized);
+    assert!(!editor.replace_source_range(0..oversized.len(), &oversized, "a"));
+    assert_eq!(editor.to_text(), oversized);
+    assert!(!editor.can_undo());
+}
+
+#[test]
+fn small_replacements_in_large_documents_preserve_undo_and_redo() {
+    let limit = 8 * 1024 * 1024;
+    for size in [limit, limit + 1] {
+        let original = "a".repeat(size);
+        let mut editor = EditorEngine::new(&original);
+        assert!(editor.replace_source_range(0..1, "a", "aa"));
+        assert_eq!(editor.byte_count, size + 1);
+        assert!(editor.undo());
+        assert_eq!(editor.to_text(), original);
+        assert!(editor.redo());
+        assert_eq!(editor.to_text(), "a".repeat(size + 1));
+    }
 }
 
 #[test]
