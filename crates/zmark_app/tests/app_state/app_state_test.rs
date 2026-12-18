@@ -1,10 +1,10 @@
+use std::fs;
+use std::path::PathBuf;
+use tempfile::tempdir;
 use zmark_app::state::{AppState, CloseDecision, DocKey, RootAddError, ViewMode};
 use zmark_core::config::ThemeMode;
 use zmark_core::document::Document;
 use zmark_core::i18n::SupportedLocale;
-use tempfile::tempdir;
-use std::fs;
-use std::path::PathBuf;
 
 #[test]
 fn isolated_preferences_are_unique_and_removed_with_the_state() {
@@ -15,9 +15,17 @@ fn isolated_preferences_are_unique_and_removed_with_the_state() {
     assert_ne!(path, second.preferences_path);
     assert!(first.workspace_roots.is_empty());
     first.set_tab_size(8);
-    assert_eq!(zmark_core::config::Preferences::load_from_path(&path).unwrap().tab_size, 8);
+    assert_eq!(
+        zmark_core::config::Preferences::load_from_path(&path)
+            .unwrap()
+            .tab_size,
+        8
+    );
     drop(first);
-    assert!(!directory.exists(), "isolated settings must not leave temporary files behind");
+    assert!(
+        !directory.exists(),
+        "isolated settings must not leave temporary files behind"
+    );
     assert!(second.preferences_path.parent().unwrap().exists());
 }
 
@@ -66,7 +74,10 @@ fn test_drawer_and_sibling_files_detection() {
     assert_eq!(idx, 0);
     assert_eq!(state.workspace_roots[0].tree.len(), 3);
     for name in ["doc1.md", "doc2.md", "ignored.txt"] {
-        assert!(state.workspace_roots[0].tree.iter().any(|node| node.name == name));
+        assert!(state.workspace_roots[0]
+            .tree
+            .iter()
+            .any(|node| node.name == name));
     }
 
     // Toggle drawer
@@ -113,7 +124,14 @@ fn test_theme_palettes_and_appearance_modes() {
 
     // Verify 8 palettes can all be set cleanly
     let palettes = [
-        "default", "claude", "macos", "tokyo-night", "nord", "github", "solarized", "one-dark",
+        "default",
+        "claude",
+        "macos",
+        "tokyo-night",
+        "nord",
+        "github",
+        "solarized",
+        "one-dark",
     ];
     for palette in palettes {
         state.set_palette(palette);
@@ -192,7 +210,10 @@ fn test_rename_file_on_disk() {
 
     // Rename to renamed.md
     state.rename_file("renamed.md").unwrap();
-    assert_eq!(state.doc().path.as_ref().unwrap().file_name().unwrap(), "renamed.md");
+    assert_eq!(
+        state.doc().path.as_ref().unwrap().file_name().unwrap(),
+        "renamed.md"
+    );
     assert!(!file.exists());
     assert!(dir.path().join("renamed.md").exists());
 }
@@ -210,11 +231,17 @@ fn test_auto_save_and_settings_tabs() {
     // Verify auto_save defaults to true and tabs can be switched
     assert!(state.preferences.auto_save);
     assert_eq!(state.preferences.auto_save_delay_ms, 1000);
-    assert_eq!(state.settings_tab, zmark_app::state::SettingsTab::Appearance);
+    assert_eq!(
+        state.settings_tab,
+        zmark_app::state::SettingsTab::Appearance
+    );
 
     // Switch tabs
     state.set_settings_tab(zmark_app::state::SettingsTab::EditorSave);
-    assert_eq!(state.settings_tab, zmark_app::state::SettingsTab::EditorSave);
+    assert_eq!(
+        state.settings_tab,
+        zmark_app::state::SettingsTab::EditorSave
+    );
 
     state.set_settings_tab(zmark_app::state::SettingsTab::Language);
     assert_eq!(state.settings_tab, zmark_app::state::SettingsTab::Language);
@@ -258,17 +285,26 @@ fn test_document_lifecycle_and_switching() {
     let mut state = AppState::new_isolated(doc);
 
     assert_eq!(state.open_documents().len(), 1);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file1.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file1.clone()))
+    );
 
     // Open second file: adds to open_docs and activates it
     state.open_file(file2.clone()).unwrap();
     assert_eq!(state.open_documents().len(), 2);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file2.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file2.clone()))
+    );
     assert_eq!(state.doc().path.as_ref(), Some(&file2));
 
     // Switch back to file 1 using DocKey
     state.switch_document(&DocKey::Path(file1.clone()));
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file1.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file1.clone()))
+    );
     assert_eq!(state.doc().path.as_ref(), Some(&file1));
 
     // Open draft slot
@@ -286,7 +322,10 @@ fn test_document_lifecycle_and_switching() {
     // Re-opening an already open file should switch to it, not duplicate
     state.open_file(file1.clone()).unwrap();
     assert_eq!(state.open_documents().len(), 2);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file1.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file1.clone()))
+    );
 }
 
 #[test]
@@ -333,39 +372,74 @@ fn test_document_transitions_and_buffer_sync() {
     state.open_file(file_b.clone()).unwrap();
     state.open_file(file_c.clone()).unwrap();
     assert_eq!(state.open_documents().len(), 3);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_c.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_c.clone()))
+    );
 
     // 1. Buffer synchronization when switching documents
     state.editor.insert_text("\nAdded to C");
     state.switch_document(&DocKey::Path(file_a.clone()));
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_a.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_a.clone()))
+    );
     assert_eq!(state.doc().path.as_ref(), Some(&file_a));
-    assert!(state.open_documents().iter().find(|d| d.key == DocKey::Path(file_c.clone())).unwrap().doc.buffer.contains("Added to C"));
+    assert!(state
+        .open_documents()
+        .iter()
+        .find(|d| d.key == DocKey::Path(file_c.clone()))
+        .unwrap()
+        .doc
+        .buffer
+        .contains("Added to C"));
 
     state.editor.insert_text("\nAdded to A");
     state.switch_document(&DocKey::Path(file_b.clone()));
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_b.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_b.clone()))
+    );
     assert_eq!(state.doc().path.as_ref(), Some(&file_b));
-    assert!(state.open_documents().iter().find(|d| d.key == DocKey::Path(file_a.clone())).unwrap().doc.buffer.contains("Added to A"));
+    assert!(state
+        .open_documents()
+        .iter()
+        .find(|d| d.key == DocKey::Path(file_a.clone()))
+        .unwrap()
+        .doc
+        .buffer
+        .contains("Added to A"));
 
     // 2. Closing inactive document: close Doc A while Doc B is active
     state.close_document_forced(&DocKey::Path(file_a.clone()));
     assert_eq!(state.open_documents().len(), 2);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_b.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_b.clone()))
+    );
 
     // 3. Re-open Doc A and close it
     state.open_file(file_a.clone()).unwrap();
     assert_eq!(state.open_documents().len(), 3);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_a.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_a.clone()))
+    );
     state.switch_document(&DocKey::Path(file_b.clone()));
     state.close_document_forced(&DocKey::Path(file_a.clone()));
     assert_eq!(state.open_documents().len(), 2);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_b.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_b.clone()))
+    );
 
     // 4. Closing the active document (Doc B): activates neighbor Doc C
     state.close_document_forced(&DocKey::Path(file_b.clone()));
     assert_eq!(state.open_documents().len(), 1);
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(file_c.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(file_c.clone()))
+    );
     assert!(state.doc().buffer.contains("Added to C"));
 
     // 5. Closing the last remaining document leaves open_docs empty and active None (Empty State)
@@ -428,7 +502,9 @@ fn test_close_dirty_document_decision() {
     // Dirty doc: prompts Save / Discard / Cancel
     let decision = state.plan_close(&key);
     match decision {
-        Some(CloseDecision::PromptDirty { key: dk, has_path, .. }) => {
+        Some(CloseDecision::PromptDirty {
+            key: dk, has_path, ..
+        }) => {
             assert_eq!(dk, key);
             assert!(has_path);
         }
@@ -505,7 +581,10 @@ fn test_draft_save_as_decision() {
     assert!(content.contains("# Brand New Draft Content"));
 
     // Key transitioned to Path; no old Scratch key left
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(target.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(target.clone()))
+    );
     assert_eq!(state.open_documents()[0].key, DocKey::Path(target));
     assert!(state.open_documents().iter().all(|od| !od.key.is_scratch()));
     assert_eq!(state.open_documents().len(), 1);
@@ -679,7 +758,11 @@ fn test_save_doc_as_target_already_open_returns_err() {
     assert_eq!(state.open_documents().len(), 2);
     assert!(state.open_documents().iter().any(|d| d.key == scratch_key));
     assert_eq!(
-        state.open_documents().iter().filter(|d| d.key == DocKey::Path(file_a.clone())).count(),
+        state
+            .open_documents()
+            .iter()
+            .filter(|d| d.key == DocKey::Path(file_a.clone()))
+            .count(),
         1
     );
 }
@@ -722,7 +805,9 @@ fn test_quit_draft_save_as_continues_exit_pipeline() {
     // 4. Resolve pathed document
     let decision = state.request_close(&DocKey::Path(f_pathed.clone()));
     assert!(matches!(decision, CloseDecision::PromptDirty { .. }));
-    let save_ok = state.confirm_close_save(&DocKey::Path(f_pathed.clone())).unwrap();
+    let save_ok = state
+        .confirm_close_save(&DocKey::Path(f_pathed.clone()))
+        .unwrap();
     assert!(save_ok);
 
     // 5. All dirty documents resolved, ready for the window callback to quit
@@ -752,7 +837,10 @@ fn test_rename_file_boundaries_and_error_handling() {
     let res_draft = state.rename_file("draft_renamed");
     assert!(res_draft.is_ok());
     assert!(state.doc().path.is_none());
-    assert_eq!(state.doc().display_name_with_fallback("Untitled"), "draft_renamed.md");
+    assert_eq!(
+        state.doc().display_name_with_fallback("Untitled"),
+        "draft_renamed.md"
+    );
 
     // 3. Normal rename to non-existing name succeeds
     state.switch_document(&DocKey::Path(f1.clone()));
@@ -839,7 +927,9 @@ fn test_workspace_folder_symlink_defense_and_robustness() {
     // Adding an empty directory works cleanly
     let empty_dir = tempdir().unwrap();
     let empty_canonical = fs::canonicalize(empty_dir.path()).unwrap();
-    let empty_idx = state.add_workspace_root(empty_dir.path().to_path_buf()).unwrap();
+    let empty_idx = state
+        .add_workspace_root(empty_dir.path().to_path_buf())
+        .unwrap();
     assert_eq!(empty_idx, 1);
     assert_eq!(state.workspace_roots[1].path, empty_canonical);
     assert!(state.workspace_roots[1].tree.is_empty());
@@ -985,7 +1075,10 @@ fn test_single_file_open_parent_fallback() {
 
     // Decoupled: Opening a file does NOT automatically add its parent to workspace_roots
     assert!(state.workspace_roots.is_empty());
-    assert_eq!(state.active_key().cloned(), Some(DocKey::Path(f_single.clone())));
+    assert_eq!(
+        state.active_key().cloned(),
+        Some(DocKey::Path(f_single.clone()))
+    );
 
     // The opened external file enters loose_docs
     let loose = state.loose_docs();
@@ -1004,11 +1097,25 @@ fn test_background_save_failure_keeps_document_state() {
     let mut state = AppState::new_isolated(Document::from_file(first.clone()).unwrap());
     state.open_file(second).unwrap();
     let key = DocKey::Path(first.clone());
-    let before = state.open_documents().iter().find(|doc| doc.key == key).unwrap().doc.clone();
+    let before = state
+        .open_documents()
+        .iter()
+        .find(|doc| doc.key == key)
+        .unwrap()
+        .doc
+        .clone();
     fs::remove_file(first).unwrap();
     fs::remove_dir(subdir).unwrap();
     assert!(state.save_doc(&key).is_err());
-    assert_eq!(state.open_documents().iter().find(|doc| doc.key == key).unwrap().doc, before);
+    assert_eq!(
+        state
+            .open_documents()
+            .iter()
+            .find(|doc| doc.key == key)
+            .unwrap()
+            .doc,
+        before
+    );
 }
 
 #[test]
@@ -1019,7 +1126,10 @@ fn test_conflicted_active_document_requires_close_and_exit_confirmation() {
     let mut state = AppState::new_isolated(doc);
     let key = state.active_key().cloned().unwrap();
     assert!(state.is_dirty());
-    assert!(matches!(state.plan_close(&key), Some(CloseDecision::PromptDirty { .. })));
+    assert!(matches!(
+        state.plan_close(&key),
+        Some(CloseDecision::PromptDirty { .. })
+    ));
     assert!(!state.handle_window_should_close());
     assert!(state.pending_close.is_some());
 }
@@ -1037,7 +1147,10 @@ fn test_conflicted_background_document_requires_confirmation() {
     let mut state = AppState::new_isolated(doc);
     let key = DocKey::Path(first);
     state.open_file(second).unwrap();
-    assert!(matches!(state.plan_close(&key), Some(CloseDecision::PromptDirty { .. })));
+    assert!(matches!(
+        state.plan_close(&key),
+        Some(CloseDecision::PromptDirty { .. })
+    ));
     assert_eq!(state.next_dirty_doc_key(), Some(key));
     assert!(!state.handle_window_should_close());
     assert!(state.pending_close.is_some());

@@ -28,7 +28,9 @@ impl Asset for SvgAsset {
             if source.code.len() > 64 * 1024 || source.code.lines().take(2001).count() > 2000 {
                 return Err(Arc::from("Mermaid 输入超过 64KiB 或 2000 行，请拆分图表"));
             }
-            let svg = source.palette.render_svg(&source.code)
+            let svg = source
+                .palette
+                .render_svg(&source.code)
                 .map_err(Arc::<str>::from)?;
             let mut file = tempfile::Builder::new()
                 .prefix("zmark-diagram-")
@@ -112,7 +114,10 @@ const MAX_KNOWN_SIZES: usize = 1024;
 
 fn display_size(svg_size: (f32, f32), width: f32) -> (f32, f32) {
     let display_width = (width - 34.0).max(1.0).min(svg_size.0);
-    (display_width, display_width * svg_size.1 / svg_size.0.max(1.0))
+    (
+        display_width,
+        display_width * svg_size.1 / svg_size.0.max(1.0),
+    )
 }
 
 static REQUESTS: LazyLock<Mutex<Requests>> = LazyLock::new(|| Mutex::new(Requests::default()));
@@ -284,7 +289,9 @@ impl RenderOnce for Mermaid {
                 let path = svg.file.path().to_path_buf();
                 {
                     let mut known = KNOWN_SIZES.lock().unwrap();
-                    if known.len() >= MAX_KNOWN_SIZES { known.clear(); }
+                    if known.len() >= MAX_KNOWN_SIZES {
+                        known.clear();
+                    }
                     known.insert(hash, svg.size);
                 }
                 let display = display_size(svg.size, self.width);
@@ -335,7 +342,11 @@ impl RenderOnce for Mermaid {
                 .p_3()
                 .rounded_lg()
                 .border_1()
-                .border_color(if self.selected { self.theme.accent } else { gpui::transparent_black() })
+                .border_color(if self.selected {
+                    self.theme.accent
+                } else {
+                    gpui::transparent_black()
+                })
                 .bg(self.theme.bg)
                 .text_color(self.theme.text_muted)
                 .text_xs()
@@ -384,7 +395,8 @@ mod tests {
     use super::{Mermaid, Source, SvgAsset};
     use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, Window};
     use std::sync::Arc;
-    const FLOWCHART: &str = "graph TD\nsubgraph Services\nStart[Start] -->|next| End[End]\nend\nstyle End fill:#de3456";
+    const FLOWCHART: &str =
+        "graph TD\nsubgraph Services\nStart[Start] -->|next| End[End]\nend\nstyle End fill:#de3456";
     struct Card {
         dark: bool,
         palette: &'static str,
@@ -407,7 +419,11 @@ mod tests {
     #[gpui::test]
     fn visible_mermaid_uses_background_asset_and_refreshes_the_theme(cx: &mut TestAppContext) {
         use zmark_core::mermaid::DiagramStyle;
-        let (view, cx) = cx.add_window_view(|_, _| Card { dark: false, palette: "default", mermaid_colors: false });
+        let (view, cx) = cx.add_window_view(|_, _| Card {
+            dark: false,
+            palette: "default",
+            mermaid_colors: false,
+        });
         for _ in 0..4 {
             cx.update(|window, cx| {
                 super::super::release_evicted_diagram_images(window, cx);
@@ -422,12 +438,23 @@ mod tests {
         };
         let old = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&source).unwrap().unwrap());
         let original = std::fs::read_to_string(old.file.path()).unwrap();
-        assert!(original.contains(&format!("fill=\"{}\"", paper.node)), "paper nodes must cover edges behind them");
+        assert!(
+            original.contains(&format!("fill=\"{}\"", paper.node)),
+            "paper nodes must cover edges behind them"
+        );
         assert!(original.contains(&format!("stroke=\"{}\"", paper.edge)));
-        assert!(!original.contains(r#"<rect width="100%""#), "the card owns the paper background");
+        assert!(
+            !original.contains(r#"<rect width="100%""#),
+            "the card owns the paper background"
+        );
         assert!(original.contains(&format!("fill=\"{}\"", paper.label_bg)));
         assert!(original.contains("#de3456"));
-        for (id, dark, mermaid_colors) in [("default", false, true), ("claude", false, false), ("default", true, false), ("default", true, true)] {
+        for (id, dark, mermaid_colors) in [
+            ("default", false, true),
+            ("claude", false, false),
+            ("default", true, false),
+            ("default", true, true),
+        ] {
             cx.update(|_, cx| {
                 view.update(cx, |card, cx| {
                     card.palette = id;
@@ -446,13 +473,21 @@ mod tests {
             let colors = crate::theme::ThemeColors::resolve(id, dark).diagram_palette();
             let themed = Source {
                 code: source.code.clone(),
-                palette: if mermaid_colors { DiagramStyle::Mermaid { dark } } else { DiagramStyle::Workspace(colors) },
+                palette: if mermaid_colors {
+                    DiagramStyle::Mermaid { dark }
+                } else {
+                    DiagramStyle::Workspace(colors)
+                },
             };
             let new = cx.update(|_, cx| cx.fetch_asset::<SvgAsset>(&themed).unwrap().unwrap());
             let svg = std::fs::read_to_string(new.file.path()).unwrap();
             if mermaid_colors {
                 assert!(svg.contains(if dark { "#7c6fbd" } else { "#9370db" }));
-                assert!(svg.contains(if dark { "fill=\"#1e1e2e\"" } else { "fill=\"#f5f3ff\"" }));
+                assert!(svg.contains(if dark {
+                    "fill=\"#1e1e2e\""
+                } else {
+                    "fill=\"#f5f3ff\""
+                }));
             } else {
                 assert!(svg.contains(&colors.group.to_string()));
                 assert!(svg.contains(&format!("stroke=\"{}\"", colors.outline)));

@@ -1,4 +1,4 @@
-use crate::ast::{parse_markdown, BlockElement, HeadingItem, InlineGroup, InlineItem, ParsedDocument};
+use crate::ast::{BlockElement, HeadingItem, InlineGroup, InlineItem, ParsedDocument};
 
 /// Render a parsed document into HTML snippet body.
 pub fn render_html(doc: &ParsedDocument) -> String {
@@ -16,7 +16,12 @@ pub fn render_html(doc: &ParsedDocument) -> String {
 
 /// Export a parsed document into a standalone single-file HTML document.
 pub fn export_html(doc: &ParsedDocument, title: &str) -> String {
-    export_html_with_options(doc, title, Some(820.0), crate::config::ReadingMode::Standard)
+    export_html_with_options(
+        doc,
+        title,
+        Some(820.0),
+        crate::config::ReadingMode::Standard,
+    )
 }
 
 /// Export a parsed document into a standalone single-file HTML document using an optional
@@ -26,7 +31,12 @@ pub fn export_html_with_column_width(
     title: &str,
     max_column_width: Option<f32>,
 ) -> String {
-    export_html_with_options(doc, title, max_column_width, crate::config::ReadingMode::Standard)
+    export_html_with_options(
+        doc,
+        title,
+        max_column_width,
+        crate::config::ReadingMode::Standard,
+    )
 }
 
 /// Export a parsed document into a standalone single-file HTML document using the active
@@ -42,9 +52,7 @@ pub fn export_html_with_options(
     let container_css = match max_column_width {
         Some(width) => {
             let px = crate::config::Preferences::sanitize_column_width(width).round() as u32;
-            format!(
-                ".markdown-container {{\n    max-width: {px}px;\n    margin: 0 auto;\n}}"
-            )
+            format!(".markdown-container {{\n    max-width: {px}px;\n    margin: 0 auto;\n}}")
         }
         None => ".markdown-container {\n    max-width: none;\n    margin: 0;\n}".to_string(),
     };
@@ -80,7 +88,8 @@ fn reading_mode_export_css(mode: crate::config::ReadingMode) -> &'static str {
     use crate::config::ReadingMode;
     match mode {
         ReadingMode::Standard => "",
-        ReadingMode::Newsprint => r#"
+        ReadingMode::Newsprint => {
+            r#"
 body {
     font-family: Georgia, "Songti SC", "Noto Serif SC", "Times New Roman", serif;
     line-height: 1.8;
@@ -117,8 +126,10 @@ img {
     display: block;
     margin: 1.25rem auto;
 }
-"#,
-        ReadingMode::Book => r#"
+"#
+        }
+        ReadingMode::Book => {
+            r#"
 body {
     font-family: Georgia, "Songti SC", "Noto Serif SC", "Times New Roman", serif;
     line-height: 1.9;
@@ -151,8 +162,10 @@ img {
     display: block;
     margin: 1.4rem auto;
 }
-"#,
-        ReadingMode::Compact => r#"
+"#
+        }
+        ReadingMode::Compact => {
+            r#"
 body {
     line-height: 1.55;
 }
@@ -174,14 +187,9 @@ h3 {
 p, ul, ol, blockquote, table, pre {
     margin-bottom: 0.85rem;
 }
-"#,
+"#
+        }
     }
-}
-
-/// Convenience function to parse and export raw markdown directly.
-pub fn export_markdown_to_html(source: &str, title: &str) -> String {
-    let doc = parse_markdown(source);
-    export_html(&doc, title)
 }
 
 fn render_block(block: &BlockElement, out: &mut String) {
@@ -332,7 +340,9 @@ fn render_inline_group(group: &InlineGroup, out: &mut String) {
                 out.push_str(&escape_html(text));
                 out.push_str("</a>");
             }
-            InlineItem::Image { alt, url, title, .. } => {
+            InlineItem::Image {
+                alt, url, title, ..
+            } => {
                 out.push_str(&format!(
                     "<img src=\"{}\" alt=\"{}\"",
                     escape_html(url),
@@ -350,11 +360,20 @@ fn render_inline_group(group: &InlineGroup, out: &mut String) {
 
 fn safe_link_url(url: &str) -> bool {
     let url = url.trim();
-    if url.chars().any(char::is_control) { return false; }
-    let Some(colon) = url.find(':') else { return true; };
+    if url.chars().any(char::is_control) {
+        return false;
+    }
+    let Some(colon) = url.find(':') else {
+        return true;
+    };
     let before_colon = &url[..colon];
-    if before_colon.contains(['/', '?', '#']) { return true; }
-    matches!(before_colon.to_ascii_lowercase().as_str(), "http" | "https" | "mailto")
+    if before_colon.contains(['/', '?', '#']) {
+        return true;
+    }
+    matches!(
+        before_colon.to_ascii_lowercase().as_str(),
+        "http" | "https" | "mailto"
+    )
 }
 
 fn escape_html(input: &str) -> String {
@@ -514,12 +533,14 @@ mod tests {
 
     #[test]
     fn test_render_html_with_fenced_code_arc_str() {
-        let doc = parse_markdown("```rust\nfn main() {}\n```");
+        let doc = crate::ast::parse_markdown("```rust\nfn main() {}\n```");
         let html = render_html(&doc);
         assert!(html.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre>"));
 
         let standalone = export_html(&doc, "Test Document");
         assert!(standalone.contains("<title>Test Document</title>"));
-        assert!(standalone.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre>"));
+        assert!(
+            standalone.contains("<pre><code class=\"language-rust\">fn main() {}\n</code></pre>")
+        );
     }
 }

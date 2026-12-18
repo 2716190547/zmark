@@ -88,18 +88,15 @@ fn main() {
             } else {
                 zmark_app::updater::UpdateConfig::production()
             };
-            let view = cx.new(|cx| {
-                WorkspaceView::new_with_update_config(state, update_config, cx)
-            });
+            let view = cx.new(|cx| WorkspaceView::new_with_update_config(state, update_config, cx));
             *ws_slot.borrow_mut() = Some(view.downgrade());
             let focus_handle = view.read(cx).focus_handle.clone();
             window.focus(&focus_handle, cx);
 
             let view_close = view.clone();
             window.on_window_should_close(cx, move |window, cx| {
-                let should_close = view_close.update(cx, |this, cx| {
-                    this.on_window_should_close(Some(window), cx)
-                });
+                let should_close =
+                    view_close.update(cx, |this, cx| this.on_window_should_close(Some(window), cx));
                 if should_close {
                     // Platform::quit is asynchronous on macOS, Windows and
                     // Linux; it does not re-enter terminate inside this
@@ -145,15 +142,13 @@ fn main() {
             cx.new(|cx| gpui_component::Root::new(view, window, cx))
         });
         let window_slot = main_window.clone();
-        cx.spawn(async move |_| {
-            match opening.await {
-                Ok(handle) => {
-                    *window_slot.borrow_mut() = Some(handle);
-                }
-                Err(err) => {
-                    eprintln!("failed to open main window: {err:#}");
-                    std::process::exit(1);
-                }
+        cx.spawn(async move |_| match opening.await {
+            Ok(handle) => {
+                *window_slot.borrow_mut() = Some(handle);
+            }
+            Err(err) => {
+                eprintln!("failed to open main window: {err:#}");
+                std::process::exit(1);
             }
         })
         .detach();

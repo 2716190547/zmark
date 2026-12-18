@@ -1,6 +1,6 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use zmark_app::state::format_mtime;
 use zmark_app::views::preview::should_wrap_code_block;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Unit tests for `should_wrap_code_block` pure function (soft-wrap by default,
 /// preserving horizontal scroll for explicit diagram tags or fixed-layout ASCII/Unicode diagrams).
@@ -83,7 +83,6 @@ fn test_should_wrap_code_block_rules_and_case_trim_insensitivity() {
         );
     }
 }
-
 
 /// Phase G P2-c: Unit tests for format_mtime pure function
 #[test]

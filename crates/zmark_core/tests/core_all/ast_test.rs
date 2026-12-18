@@ -24,7 +24,10 @@ fn test_parse_headings_and_paragraphs_with_anchors() {
     match &doc.blocks[1] {
         BlockElement::Paragraph(content) => {
             assert_eq!(content.0.len(), 3);
-            assert_eq!(content.0[0], InlineItem::Text("This is a paragraph with ".into()));
+            assert_eq!(
+                content.0[0],
+                InlineItem::Text("This is a paragraph with ".into())
+            );
             assert_eq!(content.0[1], InlineItem::Bold("bold".into()));
             assert_eq!(content.0[2], InlineItem::Text(" text.".into()));
         }
@@ -113,23 +116,32 @@ fn test_parse_links_and_images() {
 
     match &doc.blocks[0] {
         BlockElement::Paragraph(p) => {
-            assert_eq!(p.0[0], InlineItem::Link {
-                text: "Glide".into(),
-                url: "https://github.com/glide".into(),
-                title: Some("Glide Title".into()),
-            });
+            assert_eq!(
+                p.0[0],
+                InlineItem::Link {
+                    text: "Glide".into(),
+                    url: "https://github.com/glide".into(),
+                    title: Some("Glide Title".into()),
+                }
+            );
         }
         _ => panic!("Expected Paragraph with Link"),
     }
 
     match &doc.blocks[1] {
         BlockElement::Paragraph(p) => {
-            assert_eq!(p.0[0], InlineItem::Image {
-                alt: "Logo".into(),
-                url: "./assets/logo.png".into(),
-                title: None,
-                source_range: Some(source.find("![Logo]").unwrap()..source.find("![Logo]").unwrap() + "![Logo](./assets/logo.png)".len()),
-            });
+            assert_eq!(
+                p.0[0],
+                InlineItem::Image {
+                    alt: "Logo".into(),
+                    url: "./assets/logo.png".into(),
+                    title: None,
+                    source_range: Some(
+                        source.find("![Logo]").unwrap()
+                            ..source.find("![Logo]").unwrap() + "![Logo](./assets/logo.png)".len()
+                    ),
+                }
+            );
         }
         _ => panic!("Expected Paragraph with Image"),
     }
@@ -242,7 +254,10 @@ fn parses_toc_markers_and_html_line_breaks_cleanly() {
     let doc = parse_markdown(source);
 
     assert_eq!(doc.blocks[0], BlockElement::TableOfContents);
-    assert!(matches!(doc.blocks[1], BlockElement::Heading { level: 1, .. }));
+    assert!(matches!(
+        doc.blocks[1],
+        BlockElement::Heading { level: 1, .. }
+    ));
     assert_eq!(doc.blocks[2], BlockElement::Spacer { lines: 1 });
     match &doc.blocks[3] {
         BlockElement::Paragraph(inlines) => {
@@ -252,7 +267,10 @@ fn parses_toc_markers_and_html_line_breaks_cleanly() {
         other => panic!("expected paragraph with inline LineBreak, got {other:?}"),
     }
     assert_eq!(doc.blocks[4], BlockElement::TableOfContents);
-    assert!(matches!(doc.blocks[5], BlockElement::Heading { level: 2, .. }));
+    assert!(matches!(
+        doc.blocks[5],
+        BlockElement::Heading { level: 2, .. }
+    ));
 }
 
 #[test]
@@ -264,7 +282,9 @@ fn link_char_ranges_handles_multibyte_inline_and_bare_urls() {
         url: "https://example.com/docs".into(),
         title: None,
     });
-    group.push(InlineItem::Text(" 和 https://a.com?next=http://b.com 结束".into()));
+    group.push(InlineItem::Text(
+        " 和 https://a.com?next=http://b.com 结束".into(),
+    ));
 
     let ranges = group.link_char_ranges();
     assert_eq!(

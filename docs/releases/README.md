@@ -1,6 +1,8 @@
 # 版本与发布
 
-当前稳定版为 **0.2.21**，新增四种阅读模式、全宽预览和「预览中点击编辑」快捷键，改进预览选区、Mermaid 思维导图、高清灯箱与中文加粗解析。详见 [v0.2.21 发布说明](v0.2.21.md)。历史版本见 [v0.2.21-beta.2](v0.2.21-beta.2.md)、[v0.2.21-beta.1](v0.2.21-beta.1.md) 和 [v0.2.20](v0.2.20.md)。
+当前稳定版为 **0.2.22**，新增预览正文查找，改进查找面板与 Mermaid 思维导图长标签换行，优化大文件编辑、撤销、目录搜索和后台标签恢复，并加强磁盘冲突处理与更新包校验。详见 [v0.2.22 发布说明](v0.2.22.md)。
+
+本版已包含 [v0.2.22-beta.1](v0.2.22-beta.1.md) 的功能。历史稳定版见 [v0.2.21](v0.2.21.md) 和 [v0.2.20](v0.2.20.md)。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 
@@ -20,7 +22,7 @@
 ./scripts/full_gate.sh
 ```
 
-门禁覆盖 workspace 测试、串行的 Phase H/I 六目标及 rename 检查。需要本机验收包时可加 `--bundle`。脚本通过后记录当前提交，供同一工作区的发布命令复用。门禁通过后推送至 `dev`（按用户指令同步合入 `master`）。GitHub Actions `build-desktop` 生成一份覆盖三个平台的第三方许可证声明，原生文件系统检查和打包分别运行并各自缓存，所有任务通过后该 run 才可用于发布。
+门禁覆盖 rustfmt 格式检查、workspace 测试、串行的 Phase H/I 六目标及 rename 检查。需要本机验收包时可加 `--bundle`。脚本通过后记录当前提交，供同一工作区的发布命令复用。门禁通过后推送至 `dev`（按用户指令同步合入 `master`）。GitHub Actions `build-desktop` 生成一份覆盖三个平台的第三方许可证声明，原生文件系统检查和打包分别运行并各自缓存，所有任务通过后该 run 才可用于发布。
 
 ## 公开发行
 
@@ -30,7 +32,7 @@
 ./scripts/release.sh <version> <build-desktop-run-id>
 ```
 
-脚本核对 CI 提交和本地 `HEAD`，自动下载三平台产物并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验，DMG 由 CI 打包和校验。脚本直接使用 CI 生成的 DMG、Linux 软件包及其公开校验文件，在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
+脚本核对 CI 提交和本地 `HEAD`，自动下载三平台单一构建产物（`macos.zip`、`setup.exe`、`linux-x86_64.deb`）并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验后，由本机从已验签的 `ZMark.app` 打包并校验 DMG（若复用旧 CI run 中已存在的 DMG 则直接沿用）；Linux `.tar.gz` 与 `SHA256SUMS-linux` 在本机由 `scripts/deb_to_tarball.py` 从 `.deb` 无损拆包生成（旧 CI run 已存在时直接复用）。脚本在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
 
 默认发布到 `2716190547/zmark`。发布说明默认读取 `docs/releases/v<version>.md`，可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
 

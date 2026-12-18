@@ -1,10 +1,10 @@
+use gpui::{px, Focusable, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext};
+use std::time::Instant;
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::drawer::SearchInput;
 use zmark_app::views::editor::DocumentLayoutCache;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{px, Focusable, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext};
-use std::time::Instant;
 
 #[gpui::test]
 async fn test_search_input_simulate_keystrokes_pipeline(cx: &mut TestAppContext) {
@@ -95,8 +95,15 @@ async fn test_search_to_editor_focus_transition_and_typing(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update(|window, cx| {
         let ws = view.read(cx);
-        assert!(ws.search_input.as_ref().unwrap().read(cx).focus_handle(cx).is_focused(window),
-            "the real sidebar input must own focus before typing");
+        assert!(
+            ws.search_input
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "the real sidebar input must own focus before typing"
+        );
     });
 
     // 2. Type "foo" into search

@@ -10,11 +10,7 @@ use zmark_core::document::{Document, DocumentStatus};
 
 fn clean_test_state(tmp: &tempfile::TempDir) -> AppState {
     let config_path = tmp.path().join("test_config.toml");
-    AppState::new_with_preferences_at(
-        Document::new_scratch(),
-        Preferences::default(),
-        config_path,
-    )
+    AppState::new_with_preferences_at(Document::new_scratch(), Preferences::default(), config_path)
 }
 
 #[test]
@@ -43,14 +39,19 @@ fn test_workspace_root_add_canonicalize_and_dedup() {
     );
 
     // 3. Valid directory succeeds
-    let idx = state.add_workspace_root(root_a.clone()).expect("Should add root");
+    let idx = state
+        .add_workspace_root(root_a.clone())
+        .expect("Should add root");
     assert_eq!(idx, 0);
     let canonical_a = fs::canonicalize(&root_a).unwrap();
     assert_eq!(state.workspace_roots[0].path, canonical_a);
     assert!(!state.workspace_roots[0].is_missing);
     assert!(!state.workspace_roots[0].is_expanded);
     state.refresh_root(0);
-    assert!(!state.workspace_roots[0].is_expanded, "refresh must not expand an added root");
+    assert!(
+        !state.workspace_roots[0].is_expanded,
+        "refresh must not expand an added root"
+    );
 
     // 4. Duplicate addition returns AlreadyExists
     assert_eq!(
@@ -85,7 +86,10 @@ fn test_workspace_root_nested_rejection_and_parent_absorption() {
         let mut state = clean_test_state(&tmp);
         state.add_workspace_root(parent.clone()).unwrap();
         let err = state.add_workspace_root(child.clone()).unwrap_err();
-        assert_eq!(err, RootAddError::NestedInExisting(canonical_parent.clone()));
+        assert_eq!(
+            err,
+            RootAddError::NestedInExisting(canonical_parent.clone())
+        );
     }
 
     // Case 2: Existing child is absorbed in-place when adding its parent
@@ -102,9 +106,15 @@ fn test_workspace_root_nested_rejection_and_parent_absorption() {
         assert_eq!(state.workspace_roots[0].path, canonical_parent);
         assert_eq!(state.workspace_roots[1].path, canonical_sibling);
         assert!(state.workspace_roots[0].is_expanded);
-        assert_eq!(state.folder_expanded(&fs::canonicalize(&child).unwrap()), Some(true));
+        assert_eq!(
+            state.folder_expanded(&fs::canonicalize(&child).unwrap()),
+            Some(true)
+        );
         assert!(state.loose_docs().is_empty());
-        assert_eq!(state.preferences.workspace_roots, vec![canonical_parent, canonical_sibling]);
+        assert_eq!(
+            state.preferences.workspace_roots,
+            vec![canonical_parent, canonical_sibling]
+        );
     }
 }
 
@@ -186,12 +196,12 @@ fn test_normalize_loaded_roots_dedup_and_nesting() {
 
     let configured_paths = vec![
         parent.clone(),
-        child.clone(),                  // Should be dropped (nested inside parent)
-        parent.clone(),                 // Should be dropped (duplicate)
-        sibling.clone(),                // Valid sibling
-        missing_parent.clone(),         // Missing parent
-        missing_child.clone(),          // Should be dropped (nested inside missing parent)
-        missing_parent.clone(),         // Should be dropped (duplicate missing)
+        child.clone(),          // Should be dropped (nested inside parent)
+        parent.clone(),         // Should be dropped (duplicate)
+        sibling.clone(),        // Valid sibling
+        missing_parent.clone(), // Missing parent
+        missing_child.clone(),  // Should be dropped (nested inside missing parent)
+        missing_parent.clone(), // Should be dropped (duplicate missing)
     ];
 
     let normalized = normalize_loaded_roots(&configured_paths);
@@ -260,7 +270,10 @@ fn test_workspace_root_missing_root_blocks_nesting() {
     let idx = state2.add_workspace_root(real_parent.clone()).unwrap();
     assert_eq!(idx, 0);
     assert_eq!(state2.workspace_roots.len(), 1);
-    assert_eq!(state2.workspace_roots[0].path, fs::canonicalize(&real_parent).unwrap());
+    assert_eq!(
+        state2.workspace_roots[0].path,
+        fs::canonicalize(&real_parent).unwrap()
+    );
     assert!(!state2.workspace_roots[0].is_missing);
 }
 
@@ -454,7 +467,11 @@ fn test_lazy_tree_expand_on_demand() {
 
     // Toggle again to collapse (children preserved, not re-scanned)
     assert!(state.toggle_root_folder(idx, &canonical_docs));
-    let docs_collapsed = state.workspace_roots[idx].tree.iter().find(|n| n.name == "docs").unwrap();
+    let docs_collapsed = state.workspace_roots[idx]
+        .tree
+        .iter()
+        .find(|n| n.name == "docs")
+        .unwrap();
     assert!(!docs_collapsed.is_expanded);
     assert_eq!(docs_collapsed.children.len(), 2);
 }
@@ -498,7 +515,10 @@ fn test_refresh_root_preserves_expanded_state() {
     let sub0_refreshed = &state.workspace_roots[idx0].tree[0];
     assert!(sub0_refreshed.is_expanded);
     assert_eq!(sub0_refreshed.children.len(), 2);
-    assert!(sub0_refreshed.children.iter().any(|c| c.name == "f0_new.md"));
+    assert!(sub0_refreshed
+        .children
+        .iter()
+        .any(|c| c.name == "f0_new.md"));
 
     // Root 1 was NOT refreshed (does not see root1_new.md or f1_new.md)
     let root1_tree = &state.workspace_roots[idx1].tree;
@@ -600,8 +620,14 @@ fn test_global_budget_enforced_across_multiple_adds() {
     );
 
     // Global budget left must match remaining
-    assert_eq!(state.scan_budget.files_left + total_files_used, initial_files);
-    assert_eq!(state.scan_budget.entries_left + total_entries_used, initial_entries);
+    assert_eq!(
+        state.scan_budget.files_left + total_files_used,
+        initial_files
+    );
+    assert_eq!(
+        state.scan_budget.entries_left + total_entries_used,
+        initial_entries
+    );
 
     // Total files used is 400, files_left reaches 0
     assert_eq!(total_files_used, 400);
@@ -807,8 +833,7 @@ fn test_refresh_root_refunds_quota_before_check_preventing_accidental_deferred()
 
     // 3. state.workspace_roots[0].files_used == 5
     assert_eq!(
-        state.workspace_roots[0].files_used,
-        5,
+        state.workspace_roots[0].files_used, 5,
         "files_used should be 5 after re-scanning with refunded quota"
     );
 
@@ -830,7 +855,9 @@ fn test_remove_workspace_root_preserves_open_docs_in_loose_docs() {
     let mut state = clean_test_state(&tmp);
 
     // 1. Add workspace root root_a
-    let idx = state.add_workspace_root(root_a.clone()).expect("add root_a");
+    let idx = state
+        .add_workspace_root(root_a.clone())
+        .expect("add root_a");
     assert_eq!(idx, 0);
 
     // 2. Open doc_a inside root_a
@@ -909,7 +936,9 @@ fn test_open_external_file_does_not_pollute_roots_and_enters_loose_docs() {
     let mut state = clean_test_state(&tmp);
 
     // 1. Add root_a
-    let idx = state.add_workspace_root(root_a.clone()).expect("add root_a");
+    let idx = state
+        .add_workspace_root(root_a.clone())
+        .expect("add root_a");
     assert_eq!(idx, 0);
     assert_eq!(state.workspace_roots.len(), 1);
 
@@ -917,7 +946,9 @@ fn test_open_external_file_does_not_pollute_roots_and_enters_loose_docs() {
     let files_used_before = state.workspace_roots[0].files_used;
 
     // 2. Open external file
-    state.open_file(external_file.clone()).expect("open external file");
+    state
+        .open_file(external_file.clone())
+        .expect("open external file");
 
     // 3. Verify: state.workspace_roots.len() remains 1, no pollution
     assert_eq!(
@@ -946,8 +977,7 @@ fn test_open_external_file_does_not_pollute_roots_and_enters_loose_docs() {
         "Root tree must remain unchanged"
     );
     assert_eq!(
-        state.workspace_roots[0].files_used,
-        files_used_before,
+        state.workspace_roots[0].files_used, files_used_before,
         "Files used quota must remain unchanged"
     );
     assert!(
@@ -1236,7 +1266,11 @@ fn directory_rename_preserves_dirty_buffers_cursor_undo_and_rejects_old_search()
     let cursor = (state.editor.cursor_line, state.editor.cursor_col);
     state.set_search_query("a");
     let old_result = state.prepare_search_job().unwrap().execute();
-    state.pending_close = Some(zmark_app::state::PendingClose { key: DocKey::Path(a), title: "a.md".into(), has_path: true });
+    state.pending_close = Some(zmark_app::state::PendingClose {
+        key: DocKey::Path(a),
+        title: "a.md".into(),
+        has_path: true,
+    });
     state.rename_path(&old, "renamed").unwrap();
     let new = old.with_file_name("renamed");
     assert!(!old.exists());
@@ -1244,14 +1278,26 @@ fn directory_rename_preserves_dirty_buffers_cursor_undo_and_rejects_old_search()
     assert_eq!(state.doc().path.as_ref(), Some(&new.join("a.md")));
     assert_eq!(state.editor.to_text(), text);
     assert_eq!((state.editor.cursor_line, state.editor.cursor_col), cursor);
-    assert_eq!(state.pending_close.as_ref().unwrap().key, DocKey::Path(new.join("a.md")));
-    let inactive = state.open_documents().iter().find(|d| d.key == DocKey::Path(new.join("nested/b.md"))).unwrap();
+    assert_eq!(
+        state.pending_close.as_ref().unwrap().key,
+        DocKey::Path(new.join("a.md"))
+    );
+    let inactive = state
+        .open_documents()
+        .iter()
+        .find(|d| d.key == DocKey::Path(new.join("nested/b.md")))
+        .unwrap();
     assert_eq!(inactive.doc.buffer, "未保存😀beta");
     assert_eq!(inactive.doc.status, DocumentStatus::Modified);
     assert!(!state.apply_search_result(old_result));
     assert!(state.editor.undo());
     assert_eq!(state.editor.to_text(), "alpha");
-    assert_eq!(Preferences::load_from_path(&state.preferences_path).unwrap().workspace_roots, vec![new]);
+    assert_eq!(
+        Preferences::load_from_path(&state.preferences_path)
+            .unwrap()
+            .workspace_roots,
+        vec![new]
+    );
 }
 
 #[test]
@@ -1269,18 +1315,26 @@ fn inactive_file_rename_never_switches_or_reloads_the_active_editor() {
     state.editor.insert_text("dirty");
     state.mark_editor_dirty();
     let before = state.editor.to_text();
-    state.rename_document(&DocKey::Path(b.clone()), "other").unwrap();
+    state
+        .rename_document(&DocKey::Path(b.clone()), "other")
+        .unwrap();
     assert_eq!(state.doc().path.as_ref(), Some(&a));
     assert_eq!(state.editor.to_text(), before);
     assert!(state.editor.undo());
     assert!(!b.exists());
-    assert_eq!(fs::read_to_string(tmp.path().join("other.md")).unwrap(), "beta");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("other.md")).unwrap(),
+        "beta"
+    );
     for name in ["", ".", "..", "../escape", "a/b", "a\\b"] {
         assert!(state.rename_path(&a, name).is_err());
     }
     assert_eq!(fs::read_to_string(&a).unwrap(), "alpha");
     assert!(state.rename_path(&a, "other").is_err());
-    assert_eq!(fs::read_to_string(tmp.path().join("other.md")).unwrap(), "beta");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("other.md")).unwrap(),
+        "beta"
+    );
 }
 
 #[test]
@@ -1316,6 +1370,7 @@ fn failed_rollback_keeps_the_real_new_path_and_unsaved_content() {
     fs::create_dir(&root).unwrap();
     fs::write(root.join("a.md"), "original").unwrap();
     let mut state = clean_test_state(&tmp);
+    state.set_locale(zmark_core::i18n::SupportedLocale::ZhCn);
     state.add_workspace_root(root).unwrap();
     let old = state.workspace_roots[0].path.clone();
     state.open_file(old.join("a.md")).unwrap();
@@ -1323,19 +1378,24 @@ fn failed_rollback_keeps_the_real_new_path_and_unsaved_content() {
     state.mark_editor_dirty();
     let before = state.editor.to_text();
     let parent = old.parent().unwrap();
-    state.workspace_roots.push(WorkspaceRoot { path: parent.join(std::ffi::OsString::from_vec(vec![0xff])), is_missing: true, ..Default::default() });
+    state.workspace_roots.push(WorkspaceRoot {
+        path: parent.join(std::ffi::OsString::from_vec(vec![0xff])),
+        is_missing: true,
+        ..Default::default()
+    });
     // mkdir runs before serialization: it recreates old; non-UTF8 forces config failure.
     state.preferences_path = parent.join("new/../old/config.toml");
     let warning = state.rename_path(&old, "new").unwrap().unwrap();
     assert!(warning.contains("回滚失败"));
     let new = old.with_file_name("new");
+    assert!(warning.contains(&new.display().to_string()));
     assert!(old.is_dir() && new.is_dir());
     assert_eq!(state.workspace_roots[0].path, new);
     assert_eq!(state.doc().path.as_ref(), Some(&new.join("a.md")));
     assert_eq!(state.editor.to_text(), before);
     assert_eq!(fs::read_to_string(new.join("a.md")).unwrap(), "original");
-    assert!(!old.join("a.md").exists(), "rollback must not overwrite another directory");
+    assert!(
+        !old.join("a.md").exists(),
+        "rollback must not overwrite another directory"
+    );
 }
-
-
-

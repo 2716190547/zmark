@@ -1,10 +1,10 @@
+use std::fs;
+use tempfile::tempdir;
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::theme::ThemeColors;
 use zmark_app::views::workspace::{adaptive_header_padding, mode_tab_colors};
 use zmark_core::document::Document;
 use zmark_core::i18n::{get_strings, SupportedLocale};
-use std::fs;
-use tempfile::tempdir;
 
 #[test]
 fn test_header_view_mode_states_and_warm_pill_palette() {
@@ -40,8 +40,7 @@ fn test_header_view_mode_states_and_warm_pill_palette() {
             "Active mode tab background must equal control_selection_bg"
         );
         assert_ne!(
-            active_bg,
-            theme.surface,
+            active_bg, theme.surface,
             "Active mode tab background must NOT be theme.surface"
         );
         assert_eq!(
@@ -50,8 +49,7 @@ fn test_header_view_mode_states_and_warm_pill_palette() {
             "Active mode tab text must equal selection_text"
         );
         assert_eq!(
-            inactive_text,
-            theme.text_muted,
+            inactive_text, theme.text_muted,
             "Inactive mode tab text must equal text_muted"
         );
     }
@@ -144,7 +142,11 @@ fn test_document_title_display_name_and_i18n_fallback() {
     );
 
     // Deep nested file path
-    let nested_file = dir.path().join("nested").join("subfolder").join("custom_design.markdown");
+    let nested_file = dir
+        .path()
+        .join("nested")
+        .join("subfolder")
+        .join("custom_design.markdown");
     fs::create_dir_all(nested_file.parent().unwrap()).unwrap();
     fs::write(&nested_file, "# Design").unwrap();
 

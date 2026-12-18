@@ -19,7 +19,11 @@ fn get_source_line(source: &str, line_idx: usize) -> &str {
     if current_idx == line_idx && current_start <= source.len() {
         return &source[current_start..];
     }
-    panic!("Line index {} out of range for source len {}", line_idx, source.len());
+    panic!(
+        "Line index {} out of range for source len {}",
+        line_idx,
+        source.len()
+    );
 }
 
 // -----------------------------------------------------------------------------
@@ -32,16 +36,37 @@ fn test_stage_a_12_case_mapping_table() {
     let cases = [
         ("1. Top-level LF", "```rust\nfn a() {}\n```\n"),
         ("2. Top-level CRLF", "```rust\r\nfn a() {}\r\n```\r\n"),
-        ("3. List space nested", "- item\n\n  ```rust\n  fn a() {}\n  ```\n"),
-        ("4. List space nested CRLF", "- item\r\n\r\n  ```rust\r\n  fn a() {}\r\n  ```\r\n"),
-        ("5. List Tab nested", "- item\n\n\t```rust\n\tfn a() {}\n\t```\n"),
+        (
+            "3. List space nested",
+            "- item\n\n  ```rust\n  fn a() {}\n  ```\n",
+        ),
+        (
+            "4. List space nested CRLF",
+            "- item\r\n\r\n  ```rust\r\n  fn a() {}\r\n  ```\r\n",
+        ),
+        (
+            "5. List Tab nested",
+            "- item\n\n\t```rust\n\tfn a() {}\n\t```\n",
+        ),
         ("6. BlockQuote nested", "> ```rust\n> fn a() {}\n> ```\n"),
-        ("7. BlockQuote nested list", "> - item\n>   ```rust\n>   fn a() {}\n>   ```\n"),
+        (
+            "7. BlockQuote nested list",
+            "> - item\n>   ```rust\n>   fn a() {}\n>   ```\n",
+        ),
         ("8. No trailing LF", "```rust\nfn a() {}\n```"),
-        ("9. Indented code inside block", "```rust\n    let x = 1;\n```\n"),
+        (
+            "9. Indented code inside block",
+            "```rust\n    let x = 1;\n```\n",
+        ),
         ("10. Empty code block", "```rust\n```\n"),
-        ("11. Blank line in code", "```rust\nfn a() {}\n\nfn b() {}\n```\n"),
-        ("12. CRLF blank line in code", "```rust\r\nfn a() {}\r\n\r\nfn b() {}\r\n```\r\n"),
+        (
+            "11. Blank line in code",
+            "```rust\nfn a() {}\n\nfn b() {}\n```\n",
+        ),
+        (
+            "12. CRLF blank line in code",
+            "```rust\r\nfn a() {}\r\n\r\nfn b() {}\r\n```\r\n",
+        ),
     ];
 
     for (name, src) in cases {
@@ -53,12 +78,20 @@ fn test_stage_a_12_case_mapping_table() {
             name
         );
         let block = &doc.code_blocks[0];
-        assert!(block.is_valid, "Case '{}' block.is_valid must be true", name);
+        assert!(
+            block.is_valid,
+            "Case '{}' block.is_valid must be true",
+            name
+        );
 
         let payload_lines: Vec<&str> = if block.key.payload.is_empty() {
             Vec::new()
         } else {
-            let p = block.key.payload.strip_suffix('\n').unwrap_or(&block.key.payload);
+            let p = block
+                .key
+                .payload
+                .strip_suffix('\n')
+                .unwrap_or(&block.key.payload);
             p.split('\n').collect()
         };
 
@@ -138,10 +171,16 @@ fn test_stage_a_canonical_bash_resolution() {
     );
 
     // 3. parse_code_spans_bounded with canonical name produces shell syntax spans (NOT plain fallback)
-    let res_canonical = parse_code_spans_bounded("echo 'hello' && exit 0", Some("Bourne Again Shell (bash)"), None);
+    let res_canonical = parse_code_spans_bounded(
+        "echo 'hello' && exit 0",
+        Some("Bourne Again Shell (bash)"),
+        None,
+    );
     let res_alias = parse_code_spans_bounded("echo 'hello' && exit 0", Some("bash"), None);
     assert_eq!(res_canonical, res_alias);
-    let spans_canonical = res_canonical.spans().expect("canonical bash parsing should produce Ready spans");
+    let spans_canonical = res_canonical
+        .spans()
+        .expect("canonical bash parsing should produce Ready spans");
     assert!(
         spans_canonical.iter().any(|s| s.role != SyntaxRole::Plain),
         "Bourne Again Shell (bash) must produce syntax-highlighted roles, not plain fallback: {:?}",
@@ -160,7 +199,11 @@ fn sql_function_calls_get_their_own_role_distinct_from_keywords() {
     let spans = zmark_core::syntax::parse_code_spans(code, Some("sql"));
     let role_of = |word: &str| {
         let at = code.find(word).unwrap();
-        spans.iter().find(|s| s.range.contains(&at)).map(|s| s.role).unwrap()
+        spans
+            .iter()
+            .find(|s| s.range.contains(&at))
+            .map(|s| s.role)
+            .unwrap()
     };
     assert_eq!(role_of("SUM"), SyntaxRole::Function);
     assert_eq!(role_of("SELECT"), SyntaxRole::Keyword);

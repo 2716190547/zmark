@@ -1,11 +1,11 @@
 //! Tall images must not own a whole viewport of preview height.
 
+use gpui::TestAppContext;
+use image::{Rgb, RgbImage};
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::preview::MAX_IMAGE_DISPLAY_HEIGHT;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::TestAppContext;
-use image::{Rgb, RgbImage};
 
 fn write_png(path: &std::path::Path, width: u32, height: u32) {
     let mut img = RgbImage::new(width, height);
@@ -52,7 +52,10 @@ async fn tall_image_block_is_capped(cx: &mut TestAppContext) {
     }
 
     let count = cx.update(|_, cx| view.read(cx).state.doc().parsed.blocks.len());
-    assert!(count >= 4, "expected heading + 2 images + paragraphs, got {count}");
+    assert!(
+        count >= 4,
+        "expected heading + 2 images + paragraphs, got {count}"
+    );
 
     let mut image_heights = Vec::new();
     for ix in 0..count {

@@ -1,18 +1,23 @@
-use zmark_app::local_images::*;
-use zmark_app::state::{AppState, DocKey, ViewMode};
-use zmark_app::views::workspace::WorkspaceView;
-use zmark_core::document::Document;
 use gpui::{TestAppContext, VisualTestContext};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use std::path::Path;
 use std::sync::Arc;
+use zmark_app::local_images::*;
+use zmark_app::state::{AppState, DocKey, ViewMode};
+use zmark_app::views::workspace::WorkspaceView;
+use zmark_core::document::Document;
 
 fn bitmap(image: &LocalImage) -> RgbaImage {
-    let render = image.render.as_ref().expect("raster bypasses the resource loader");
+    let render = image
+        .render
+        .as_ref()
+        .expect("raster bypasses the resource loader");
     assert!(image.snapshot.is_none(), "raster writes no snapshot");
     assert_eq!(render.frame_count(), 1);
     let mut pixels = render.as_bytes(0).unwrap().to_vec();
-    for pixel in pixels.chunks_exact_mut(4) { pixel.swap(0, 2); }
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
     RgbaImage::from_raw(image.width, image.height, pixels).unwrap()
 }
 
@@ -101,7 +106,10 @@ fn raster_direct_pixels_preserve_transparency_without_premultiplying() {
     let path = dir.path().join("alpha.png");
     write_image(&path, ImageFormat::Png, [240, 80, 20, 128]);
     let image = load_image(path.to_str().unwrap(), None).unwrap();
-    assert_eq!(&image.render.as_ref().unwrap().as_bytes(0).unwrap()[..4], &[20, 80, 240, 128]);
+    assert_eq!(
+        &image.render.as_ref().unwrap().as_bytes(0).unwrap()[..4],
+        &[20, 80, 240, 128]
+    );
     assert_eq!(bitmap(&image).get_pixel(0, 0).0, [240, 80, 20, 128]);
 }
 
@@ -115,7 +123,10 @@ fn raster_snapshots_are_downscaled_to_the_texture_budget() {
     assert!(image.width <= 1600 && image.height <= 1600);
     assert_eq!(image.height, 533);
     let decoded = bitmap(&image);
-    assert_eq!((decoded.width(), decoded.height()), (image.width, image.height));
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (image.width, image.height)
+    );
     assert_eq!(
         image.decoded_bytes,
         u64::from(image.width) * u64::from(image.height) * 4
@@ -176,10 +187,7 @@ fn input_decode_and_svg_budgets_fail_with_reasons() {
         assert_eq!(loaded.is_ok(), valid, "{body}: {loaded:?}");
         if let Ok(image) = loaded {
             assert_eq!((image.width, image.height), (4000, 4000));
-            assert_eq!(
-                std::fs::read(image.path()).unwrap(),
-                body.as_bytes()
-            );
+            assert_eq!(std::fs::read(image.path()).unwrap(), body.as_bytes());
         }
     }
 }
@@ -208,7 +216,10 @@ fn cache_rejects_stale_results_evicts_and_enforces_the_texture_budget() {
     let old_generation = cache.generation;
     cache.loading = Some((old_generation, "pending".into(), image.clone()));
     cache.begin_frame(Some(DocKey::Scratch(2)), None);
-    assert!(cache.loading.is_none(), "switching documents retires a pending native decode");
+    assert!(
+        cache.loading.is_none(),
+        "switching documents retires a pending native decode"
+    );
     assert!(cache.retired.iter().any(|i| Arc::ptr_eq(i, &image)));
     cache.request("a");
     assert!(!cache.complete(old_generation, "a".into(), Ok(image.clone())));
@@ -387,7 +398,8 @@ async fn switching_documents_with_an_image_in_flight_uses_current_base(cx: &mut 
         std::fs::write(base.join("note.md"), "![same](same.png)").unwrap();
     }
     let window = cx.add_window(|_, cx| {
-        let mut state = AppState::new_isolated(Document::from_file(dir.path().join("a/note.md")).unwrap());
+        let mut state =
+            AppState::new_isolated(Document::from_file(dir.path().join("a/note.md")).unwrap());
         state.set_view_mode(ViewMode::Preview);
         WorkspaceView::new(state, cx)
     });
@@ -431,7 +443,9 @@ async fn switching_documents_with_an_image_in_flight_uses_current_base(cx: &mut 
 #[gpui::test]
 async fn clicking_a_preview_image_opens_the_lightbox_and_escape_closes_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    DynamicImage::new_rgba8(2000, 500).save(dir.path().join("pic.png")).unwrap();
+    DynamicImage::new_rgba8(2000, 500)
+        .save(dir.path().join("pic.png"))
+        .unwrap();
     std::fs::write(dir.path().join("vector.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"><rect width="12" height="8" fill="red"/></svg>"#).unwrap();
     let docpath = dir.path().join("note.md");
     std::fs::write(&docpath, "![pic](pic.png)\n\n![vec](vector.svg)").unwrap();
@@ -447,28 +461,62 @@ async fn clicking_a_preview_image_opens_the_lightbox_and_escape_closes_it(cx: &m
     draw(cx);
 
     for (name, selector, container_selector, wanted_ext, natural_size) in [
-        ("pic.png", "local_image:pic.png", "local_image_container:pic.png", "png", (2000., 500.)),
-        ("vector.svg", "local_image:vector.svg", "local_image_container:vector.svg", "svg", (12., 8.)),
+        (
+            "pic.png",
+            "local_image:pic.png",
+            "local_image_container:pic.png",
+            "png",
+            (2000., 500.),
+        ),
+        (
+            "vector.svg",
+            "local_image:vector.svg",
+            "local_image_container:vector.svg",
+            "svg",
+            (12., 8.),
+        ),
     ] {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{name} laid out"));
-        let container = cx.debug_bounds(container_selector).expect("image hit target laid out");
-        assert_eq!(bounds, container, "image and click target share the same geometry");
-        assert!((f32::from(bounds.size.width) / f32::from(bounds.size.height) - natural_size.0 / natural_size.1).abs() < 0.01);
+        let container = cx
+            .debug_bounds(container_selector)
+            .expect("image hit target laid out");
+        assert_eq!(
+            bounds, container,
+            "image and click target share the same geometry"
+        );
+        assert!(
+            (f32::from(bounds.size.width) / f32::from(bounds.size.height)
+                - natural_size.0 / natural_size.1)
+                .abs()
+                < 0.01
+        );
         cx.simulate_click(bounds.center(), gpui::Modifiers::none());
         cx.update(|_, cx| {
             let ws = view.read(cx);
             assert!(ws.lightbox.is_open, "clicking {name} opens the lightbox");
-            assert_eq!(ws.lightbox.natural_size, natural_size, "100% must use source dimensions, not the resized snapshot");
-            let shown = ws.lightbox.displayed_path().expect("lightbox shows an image");
+            assert_eq!(
+                ws.lightbox.natural_size, natural_size,
+                "100% must use source dimensions, not the resized snapshot"
+            );
+            let shown = ws
+                .lightbox
+                .displayed_path()
+                .expect("lightbox shows an image");
             if wanted_ext == "png" {
                 let image = ws.lightbox_local_image.as_ref().unwrap();
-                assert_eq!((image.width, image.height), (1600, 400), "texture budget stays unchanged");
+                assert_eq!(
+                    (image.width, image.height),
+                    (1600, 400),
+                    "texture budget stays unchanged"
+                );
                 assert!(image.snapshot.is_none());
             }
             assert!(
-                shown.extension().is_some_and(|e| e.eq_ignore_ascii_case(wanted_ext)),
+                shown
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(wanted_ext)),
                 "{name} is shown as its own snapshot, got {shown:?}"
             );
         });
@@ -477,14 +525,17 @@ async fn clicking_a_preview_image_opens_the_lightbox_and_escape_closes_it(cx: &m
             let ws = view.read(cx);
             assert!(!ws.lightbox.is_open, "escape closes the lightbox");
         });
-        cx.executor().advance_clock(std::time::Duration::from_millis(170));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(170));
         draw(cx);
         cx.update(|_, cx| {
             let ws = view.read(cx);
             assert!(ws.lightbox_local_image.is_none());
             if name.ends_with("png") {
                 let images = ws.local_images.lock().unwrap();
-                let Some(ImageState::Ready(image)) = images.entries.get(name) else { panic!("preview image must remain ready"); };
+                let Some(ImageState::Ready(image)) = images.entries.get(name) else {
+                    panic!("preview image must remain ready");
+                };
                 assert!(image.render.is_some());
             }
         });
@@ -508,33 +559,60 @@ fn direct_bitmap_is_pinned_by_lightbox_then_released_when_hidden(cx: &mut TestAp
         view
     });
     draw(cx);
-    let weak = cx.update(|window, cx| view.update(cx, |ws, cx| {
-        let image = match ws.local_images.lock().unwrap().entries.get("image.png").unwrap() {
-            ImageState::Ready(image) => image.clone(), _ => panic!("bitmap ready"),
-        };
-        assert!(window.has_image_atlas_entry(image.render.as_ref().unwrap()));
-        ws.open_image_lightbox(path.clone(), window, cx);
-        assert!(Arc::ptr_eq(ws.lightbox_local_image.as_ref().unwrap(), &image));
-        ws.state.editor.select_all();
-        ws.state.editor.insert_text("image removed");
-        ws.parse_now_and_refresh();
-        cx.notify();
-        Arc::downgrade(&image)
-    }));
+    let weak = cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            let image = match ws
+                .local_images
+                .lock()
+                .unwrap()
+                .entries
+                .get("image.png")
+                .unwrap()
+            {
+                ImageState::Ready(image) => image.clone(),
+                _ => panic!("bitmap ready"),
+            };
+            assert!(window.has_image_atlas_entry(image.render.as_ref().unwrap()));
+            ws.open_image_lightbox(path.clone(), window, cx);
+            assert!(Arc::ptr_eq(
+                ws.lightbox_local_image.as_ref().unwrap(),
+                &image
+            ));
+            ws.state.editor.select_all();
+            ws.state.editor.insert_text("image removed");
+            ws.parse_now_and_refresh();
+            cx.notify();
+            Arc::downgrade(&image)
+        })
+    });
     draw(cx);
-    assert!(weak.upgrade().is_some(), "lightbox pins a removed preview image");
-    let render = cx.update(|window, cx| view.update(cx, |ws, cx| {
-        let render = ws.lightbox_local_image.as_ref().unwrap().render.clone().unwrap();
-        ws.close_lightbox(window, cx);
-        cx.notify();
-        render
-    }));
+    assert!(
+        weak.upgrade().is_some(),
+        "lightbox pins a removed preview image"
+    );
+    let render = cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            let render = ws
+                .lightbox_local_image
+                .as_ref()
+                .unwrap()
+                .render
+                .clone()
+                .unwrap();
+            ws.close_lightbox(window, cx);
+            cx.notify();
+            render
+        })
+    });
     draw(cx);
     cx.update(|window, _| {
         assert!(!window.has_image_atlas_entry(&render));
     });
     drop(render);
-    assert!(weak.upgrade().is_none(), "last CPU owner disappears after closing lightbox");
+    assert!(
+        weak.upgrade().is_none(),
+        "last CPU owner disappears after closing lightbox"
+    );
 }
 
 #[test]
@@ -550,7 +628,11 @@ fn lightbox_caches_natural_image_size_and_falls_back_for_missing_files() {
     assert_eq!(state.natural_size, (1600.0, 400.0));
     std::fs::remove_file(wide).unwrap();
     state.update_viewport(gpui::size(gpui::px(1000.), gpui::px(700.)));
-    assert_eq!(state.natural_size, (1600.0, 400.0), "resizing must not reread image metadata");
+    assert_eq!(
+        state.natural_size,
+        (1600.0, 400.0),
+        "resizing must not reread image metadata"
+    );
     state.open(tall, 0);
     assert_eq!(state.natural_size, (300.0, 1200.0));
     state.open(dir.path().join("missing.png"), 0);
@@ -559,38 +641,49 @@ fn lightbox_caches_natural_image_size_and_falls_back_for_missing_files() {
     assert!(state.zoom.is_finite() && state.zoom > 0.0);
 }
 
-
 #[test]
 fn large_opaque_images_keep_corner_order_and_alpha_images_keep_precision() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("opaque.png");
-    let pixels = image::RgbImage::from_fn(3000, 1000, |x, y| image::Rgb(match (x < 1500, y < 500) {
-        (true, true) => [255, 0, 0], (false, true) => [0, 255, 0],
-        (true, false) => [0, 0, 255], (false, false) => [255, 255, 0],
-    }));
+    let pixels = image::RgbImage::from_fn(3000, 1000, |x, y| {
+        image::Rgb(match (x < 1500, y < 500) {
+            (true, true) => [255, 0, 0],
+            (false, true) => [0, 255, 0],
+            (true, false) => [0, 0, 255],
+            (false, false) => [255, 255, 0],
+        })
+    });
     pixels.save(&path).unwrap();
     let loaded = load_image(path.to_str().unwrap(), None).unwrap();
     assert_eq!(loaded.natural_size, (3000.0, 1000.0));
     assert!(loaded.width <= 1600 && loaded.height <= 534);
     let pixels = bitmap(&loaded);
-    for (x, y, color) in [(10, 10, [255, 0, 0, 255]), (loaded.width-11, 10, [0, 255, 0, 255]),
-        (10, loaded.height-11, [0, 0, 255, 255]), (loaded.width-11, loaded.height-11, [255, 255, 0, 255])] {
+    for (x, y, color) in [
+        (10, 10, [255, 0, 0, 255]),
+        (loaded.width - 11, 10, [0, 255, 0, 255]),
+        (10, loaded.height - 11, [0, 0, 255, 255]),
+        (loaded.width - 11, loaded.height - 11, [255, 255, 0, 255]),
+    ] {
         assert_eq!(pixels.get_pixel(x, y).0, color);
     }
     let path = dir.path().join("large-alpha.png");
-    RgbaImage::from_pixel(3000, 10, Rgba([240, 80, 20, 128])).save(&path).unwrap();
+    RgbaImage::from_pixel(3000, 10, Rgba([240, 80, 20, 128]))
+        .save(&path)
+        .unwrap();
     let loaded = load_image(path.to_str().unwrap(), None).unwrap();
     assert_eq!(bitmap(&loaded).get_pixel(5, 2).0, [240, 80, 20, 128]);
 }
-
 
 #[cfg(target_os = "macos")]
 #[test]
 fn large_jpeg_thumbnail_applies_exif_orientation_to_pixels_and_natural_size() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rotated.jpg");
-    image::RgbImage::from_fn(2000, 60, |x, _| image::Rgb(if x < 1000 { [255, 0, 0] } else { [0, 255, 0] }))
-        .save(&path).unwrap();
+    image::RgbImage::from_fn(2000, 60, |x, _| {
+        image::Rgb(if x < 1000 { [255, 0, 0] } else { [0, 255, 0] })
+    })
+    .save(&path)
+    .unwrap();
     let original = std::fs::read(&path).unwrap();
     let exif = b"Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
     let mut bytes = original[..2].to_vec();

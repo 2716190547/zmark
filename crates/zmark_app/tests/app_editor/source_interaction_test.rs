@@ -36,23 +36,86 @@ fn source_window<'a>(
 }
 
 #[gpui::test]
-fn find_results_scroll_independently_and_click_keeps_the_selected_match(cx: &mut gpui::TestAppContext) {
-    let text = (0..80).map(|index| format!("match {index}")).collect::<Vec<_>>().join("\n");
+fn find_and_drawer_search_share_height_and_alignment(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = source_window(cx, "match");
+    cx.update(|_, cx| {
+        view.update(cx, |ws, cx| {
+            ws.state.drawer_open = true;
+            cx.notify();
+        })
+    });
+    draw(cx);
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("match");
+    draw(cx);
+    let sidebar = cx.debug_bounds("drawer_search_container").unwrap();
+    let field = cx.debug_bounds("find_input").unwrap();
+    assert_eq!(field.size.height, sidebar.size.height);
+    assert_eq!(field.origin.y, sidebar.origin.y);
+    let result = cx.debug_bounds("find_result_0").unwrap();
+    assert!(result.size.width >= field.size.width);
+}
+
+#[gpui::test]
+fn find_tracks_the_visible_pane_when_switching_modes(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = source_window(cx, "see **this** text");
+    cx.simulate_keystrokes("secondary-f");
+    cx.simulate_input("see this");
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_none());
+
+    cx.update(|_, cx| view.update(cx, |ws, cx| ws.set_view_mode(ViewMode::Preview, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_some());
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        view.read_with(cx, |ws, _| ws.state.view_mode),
+        ViewMode::Preview
+    );
+
+    cx.update(|_, cx| view.update(cx, |ws, cx| ws.set_view_mode(ViewMode::Source, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("find_result_0").is_none());
+}
+
+#[gpui::test]
+fn find_results_scroll_independently_and_click_keeps_the_selected_match(
+    cx: &mut gpui::TestAppContext,
+) {
+    let text = (0..80)
+        .map(|index| format!("match {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let (view, cx) = source_window(cx, &text);
     cx.simulate_keystrokes("secondary-f");
     cx.simulate_input("match");
     draw(cx);
     let first = cx.debug_bounds("find_result_0").unwrap();
     let before = view.read_with(cx, |ws, _| ws.state.editor.cursor());
-    cx.simulate_event(gpui::ScrollEvent { position: first.center(), delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100.))),
-        modifiers: Modifiers::none(), touch_phase: gpui::TouchPhase::Moved, source: gpui::ScrollSource::Pointer });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: first.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-100.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
     draw(cx);
-    assert_eq!(view.read_with(cx, |ws, _| ws.state.editor.cursor()), before, "wheel on results must not edit or jump source");
-    let later = cx.debug_bounds("find_result_6").expect("scroll exposes later result");
+    assert_eq!(
+        view.read_with(cx, |ws, _| ws.state.editor.cursor()),
+        before,
+        "wheel on results must not edit or jump source"
+    );
+    let later = cx
+        .debug_bounds("find_result_6")
+        .expect("scroll exposes later result");
     cx.simulate_click(later.center(), Modifiers::none());
     draw(cx);
     assert_eq!(view.read_with(cx, |ws, _| ws.state.editor.cursor().0), 6);
-    assert_eq!(view.read_with(cx, |ws, _| ws.state.editor.selected_text().unwrap()), "match");
+    assert_eq!(
+        view.read_with(cx, |ws, _| ws.state.editor.selected_text().unwrap()),
+        "match"
+    );
 }
 
 #[gpui::test]
@@ -73,7 +136,13 @@ fn find_arrows_cycle_matches_only_while_search_input_is_focused(cx: &mut gpui::T
     ] {
         cx.simulate_keystrokes(keys);
         draw(cx);
-        cx.update(|_, cx| assert_eq!(view.read(cx).state.editor.selection(), Some(expected), "{keys}"));
+        cx.update(|_, cx| {
+            assert_eq!(
+                view.read(cx).state.editor.selection(),
+                Some(expected),
+                "{keys}"
+            )
+        });
     }
     cx.update(|window, cx| {
         view.update(cx, |ws, _| ws.state.editor.set_cursor(1, 2));
@@ -84,7 +153,11 @@ fn find_arrows_cycle_matches_only_while_search_input_is_focused(cx: &mut gpui::T
     draw(cx);
     cx.update(|_, cx| {
         let editor = &view.read(cx).state.editor;
-        assert_eq!(editor.cursor(), (2, 2), "source arrows must still move the caret");
+        assert_eq!(
+            editor.cursor(),
+            (2, 2),
+            "source arrows must still move the caret"
+        );
         assert!(editor.selection().is_none());
         assert_eq!(editor.to_text(), "match\nmatch\nmatch");
     });
@@ -123,56 +196,76 @@ fn caret_point(
 }
 
 #[gpui::test]
-fn native_source_utf16_queries_match_the_display_across_crlf_and_emoji(cx: &mut gpui::TestAppContext) {
+fn native_source_utf16_queries_match_the_display_across_crlf_and_emoji(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = source_window(cx, "中🙂\r\n\nend🎉");
-    cx.update(|window, cx| view.update(cx, |ws, cx| {
-        for composing in [false, true] {
-            if composing {
-                ws.state.editor.set_cursor(2, 1);
-                ws.replace_and_mark_text_in_range(None, "字🙂", Some(1..1), window, cx);
-            }
-            let display = ws.source_display_lines().join("\n");
-            let mut boundaries = vec![(0, 0)];
-            let mut units = 0;
-            for (byte, ch) in display.char_indices() {
-                units += ch.len_utf16();
-                boundaries.push((units, byte + ch.len_utf8()));
-            }
-            assert_eq!(ws.text_length_utf16(window, cx), Some(units));
-            for &(start, a) in &boundaries {
-                for &(end, b) in &boundaries {
-                    let mut adjusted = None;
-                    let got = ws.text_for_range(start..end, &mut adjusted, window, cx);
-                    if start <= end {
-                        assert_eq!(got.as_deref(), Some(&display[a..b]));
-                        assert_eq!(adjusted, Some(start..end));
-                    } else {
-                        assert!(got.is_none());
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            for composing in [false, true] {
+                if composing {
+                    ws.state.editor.set_cursor(2, 1);
+                    ws.replace_and_mark_text_in_range(None, "字🙂", Some(1..1), window, cx);
+                }
+                let display = ws.source_display_lines().join("\n");
+                let mut boundaries = vec![(0, 0)];
+                let mut units = 0;
+                for (byte, ch) in display.char_indices() {
+                    units += ch.len_utf16();
+                    boundaries.push((units, byte + ch.len_utf8()));
+                }
+                assert_eq!(ws.text_length_utf16(window, cx), Some(units));
+                for &(start, a) in &boundaries {
+                    for &(end, b) in &boundaries {
+                        let mut adjusted = None;
+                        let got = ws.text_for_range(start..end, &mut adjusted, window, cx);
+                        if start <= end {
+                            assert_eq!(got.as_deref(), Some(&display[a..b]));
+                            assert_eq!(adjusted, Some(start..end));
+                        } else {
+                            assert!(got.is_none());
+                        }
+                    }
+                }
+                for offset in 0..=units + 1 {
+                    if !boundaries.iter().any(|&(unit, _)| unit == offset) {
+                        assert!(ws
+                            .text_for_range(offset..offset, &mut None, window, cx)
+                            .is_none());
                     }
                 }
             }
-            for offset in 0..=units + 1 {
-                if !boundaries.iter().any(|&(unit, _)| unit == offset) {
-                    assert!(ws.text_for_range(offset..offset, &mut None, window, cx).is_none());
-                }
-            }
-        }
-    }));
+        })
+    });
 }
 
 #[gpui::test]
-fn native_source_hit_testing_uses_actual_rows_with_open_and_closed_drawer(cx: &mut gpui::TestAppContext) {
+fn native_source_hit_testing_uses_actual_rows_with_open_and_closed_drawer(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = source_window(cx, "abcdef\n你好世界\n🦀Rust\nabc `code` end");
     for open in [true, false] {
-        cx.update(|_, cx| view.update(cx, |ws, cx| { ws.state.drawer_open = open; cx.notify(); }));
+        cx.update(|_, cx| {
+            view.update(cx, |ws, cx| {
+                ws.state.drawer_open = open;
+                cx.notify();
+            })
+        });
         draw(cx);
-        for (line, text) in ["abcdef", "你好世界", "🦀Rust", "abc `code` end"].iter().enumerate() {
+        for (line, text) in ["abcdef", "你好世界", "🦀Rust", "abc `code` end"]
+            .iter()
+            .enumerate()
+        {
             for col in 0..=text.chars().count() {
                 let pos = caret_point(&view, line, col, cx);
                 cx.simulate_mouse_down(pos, MouseButton::Left, Modifiers::none());
                 cx.simulate_mouse_up(pos, MouseButton::Left, Modifiers::none());
                 draw(cx);
-                assert_eq!(view.read_with(cx, |ws, _| ws.state.editor.cursor()), (line, col), "drawer={open} {text:?}");
+                assert_eq!(
+                    view.read_with(cx, |ws, _| ws.state.editor.cursor()),
+                    (line, col),
+                    "drawer={open} {text:?}"
+                );
             }
         }
     }
@@ -795,7 +888,9 @@ fn native_source_format_actions_and_hidden_source_isolation(cx: &mut gpui::TestA
 }
 
 #[gpui::test]
-fn source_press_in_padding_or_below_text_moves_the_caret_and_clears_the_selection(cx: &mut gpui::TestAppContext) {
+fn source_press_in_padding_or_below_text_moves_the_caret_and_clears_the_selection(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = source_window(cx, "alpha beta\ngamma delta");
     // Select a range by dragging inside the text.
     let first = caret_point(&view, 0, 1, cx);
@@ -807,8 +902,13 @@ fn source_press_in_padding_or_below_text_moves_the_caret_and_clears_the_selectio
     assert!(view.read_with(cx, |ws, _| ws.state.editor.selected_text().is_some()));
 
     // Press in the empty space far below the last line: the selection must go away.
-    let bounds = view.read_with(cx, |ws, _| ws.editor_content_bounds).expect("editor bounds");
-    let below = gpui::point(bounds.left() + gpui::px(200.), bounds.bottom() - gpui::px(6.));
+    let bounds = view
+        .read_with(cx, |ws, _| ws.editor_content_bounds)
+        .expect("editor bounds");
+    let below = gpui::point(
+        bounds.left() + gpui::px(200.),
+        bounds.bottom() - gpui::px(6.),
+    );
     cx.simulate_mouse_down(below, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
     draw(cx);
@@ -822,7 +922,9 @@ fn source_press_in_padding_or_below_text_moves_the_caret_and_clears_the_selectio
 #[gpui::test]
 fn source_drag_started_in_the_left_padding_selects_text(cx: &mut gpui::TestAppContext) {
     let (view, cx) = source_window(cx, "alpha beta\ngamma delta");
-    let bounds = view.read_with(cx, |ws, _| ws.editor_content_bounds).expect("editor bounds");
+    let bounds = view
+        .read_with(cx, |ws, _| ws.editor_content_bounds)
+        .expect("editor bounds");
     let start = gpui::point(bounds.left() + gpui::px(2.), caret_point(&view, 0, 0, cx).y);
     let end = caret_point(&view, 1, 5, cx);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());

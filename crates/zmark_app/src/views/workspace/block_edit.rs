@@ -10,7 +10,10 @@
 use super::{SourceRow, WorkspaceView};
 use crate::editor_engine::VisualLine;
 use crate::state::ViewMode;
-use crate::views::editor::{calculate_line_row_height, slice_tokens_for_visual_subline, token_char_positions, tokenize_markdown_line};
+use crate::views::editor::{
+    calculate_line_row_height, slice_tokens_for_visual_subline, token_char_positions,
+    tokenize_markdown_line,
+};
 use gpui::*;
 use std::{ops::Range, sync::Arc};
 use zmark_core::ast::BlockElement;
@@ -24,7 +27,14 @@ pub const CLICK_SLOP: f32 = 4.0;
 const MOTION: std::time::Duration = std::time::Duration::from_millis(220);
 
 /// Wrapped rows of the block editor: visual line, char offset, tokens, char x positions.
-pub type BlockRows = Arc<Vec<(VisualLine, usize, Vec<crate::views::editor::MarkdownToken>, Arc<Vec<f32>>)>>;
+pub type BlockRows = Arc<
+    Vec<(
+        VisualLine,
+        usize,
+        Vec<crate::views::editor::MarkdownToken>,
+        Arc<Vec<f32>>,
+    )>,
+>;
 /// Hash of the block text and caret base offset, range, width, font and line-height bits the rows were built for.
 pub type BlockLayoutKey = (usize, usize, usize, usize, u32, u32);
 
@@ -133,11 +143,23 @@ fn is_fence(line: &str) -> bool {
 /// text, which is only the code: skips the opening fence line and stays before the
 /// closing one.
 fn code_source_offset(lines: &[String], offset: usize) -> usize {
-    let total: usize = lines.iter().map(|l| l.chars().count() + 1).sum::<usize>().saturating_sub(1);
+    let total: usize = lines
+        .iter()
+        .map(|l| l.chars().count() + 1)
+        .sum::<usize>()
+        .saturating_sub(1);
     let fenced = lines.first().is_some_and(|l| is_fence(l));
-    let start = if fenced { lines[0].chars().count() + 1 } else { 0 };
+    let start = if fenced {
+        lines[0].chars().count() + 1
+    } else {
+        0
+    };
     let closed = lines.len() > 1 && lines.last().is_some_and(|l| is_fence(l));
-    let end = if closed { total - lines[lines.len() - 1].chars().count() - 1 } else { total };
+    let end = if closed {
+        total - lines[lines.len() - 1].chars().count() - 1
+    } else {
+        total
+    };
     (start + offset).min(end.max(start))
 }
 
@@ -149,7 +171,7 @@ const LIVE_SYNTAX_MAX_LINES: usize = 600;
 /// Tokens for every line of a code block being edited: fences are muted, code lines
 /// carry syntax roles for the fence's language (plain code colour when it is unknown
 /// or the block is too large).
-pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::editor::MarkdownToken>> {
+pub(crate) fn code_block_tokens(lines: &[&str]) -> Vec<Vec<crate::views::editor::MarkdownToken>> {
     use crate::views::editor::{spans_to_code_tokens, MarkdownToken, MarkdownTokenKind};
     let fenced = lines.first().is_some_and(|l| is_fence(l));
     let closed = fenced && lines.len() > 1 && lines.last().is_some_and(|l| is_fence(l));
@@ -157,13 +179,24 @@ pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::edito
     let end = lines.len() - usize::from(closed);
     let code = &lines[first.min(end)..end];
     let info = if fenced {
-        lines[0].trim_start().trim_start_matches(['`', '~']).trim().to_string()
+        lines[0]
+            .trim_start()
+            .trim_start_matches(['`', '~'])
+            .trim()
+            .to_string()
     } else {
         String::new()
     };
-    let payload = code.join("\n");
-    let spans = if !info.is_empty() && !payload.is_empty() && payload.len() <= LIVE_SYNTAX_MAX_BYTES && code.len() <= LIVE_SYNTAX_MAX_LINES {
-        zmark_core::syntax::parse_code_spans_bounded(&payload, Some(&info), None).spans().cloned()
+    let spans = if !info.is_empty()
+        && !code.is_empty()
+        && code.len() <= LIVE_SYNTAX_MAX_LINES
+        && code.iter().map(|line| line.len()).sum::<usize>() + code.len() - 1
+            <= LIVE_SYNTAX_MAX_BYTES
+    {
+        let payload = code.join("\n");
+        zmark_core::syntax::parse_code_spans_bounded(&payload, Some(&info), None)
+            .spans()
+            .cloned()
     } else {
         None
     };
@@ -171,17 +204,30 @@ pub(crate) fn code_block_tokens(lines: &[String]) -> Vec<Vec<crate::views::edito
     let mut payload_start = 0;
     for (ix, line) in lines.iter().enumerate() {
         if ix < first || ix >= end {
-            tokens.push(vec![MarkdownToken { text: line.clone(), kind: MarkdownTokenKind::CodeDelimiter }]);
+            tokens.push(vec![MarkdownToken {
+                text: (*line).to_owned(),
+                kind: MarkdownTokenKind::CodeDelimiter,
+            }]);
             continue;
         }
         let len = line.len();
         let line_tokens = if line.is_empty() {
             Vec::new()
         } else {
-            let line_spans: Vec<_> = spans.iter().flat_map(|spans| spans.iter()).filter_map(|span| {
-                let (a, b) = (span.range.start.max(payload_start), span.range.end.min(payload_start + len));
-                (a < b).then(|| zmark_core::syntax::SyntaxSpan { range: a - payload_start..b - payload_start, role: span.role })
-            }).collect();
+            let line_spans: Vec<_> = spans
+                .iter()
+                .flat_map(|spans| spans.iter())
+                .filter_map(|span| {
+                    let (a, b) = (
+                        span.range.start.max(payload_start),
+                        span.range.end.min(payload_start + len),
+                    );
+                    (a < b).then(|| zmark_core::syntax::SyntaxSpan {
+                        range: a - payload_start..b - payload_start,
+                        role: span.role,
+                    })
+                })
+                .collect();
             spans_to_code_tokens(line, &line_spans)
         };
         tokens.push(line_tokens);
@@ -208,7 +254,8 @@ impl WorkspaceView {
     pub fn block_click_edits(&self, ix: usize) -> bool {
         self.state.preferences.preview_inline_edit
             && self.state.view_mode != ViewMode::Source
-            && !self.state.doc().is_parse_stale()
+            && !self.state.parse_is_stale()
+            && self.source_composition.is_none()
             && self
                 .state
                 .doc()
@@ -226,11 +273,14 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.block_click_edits(ix) || self.lightbox.is_open || self.workspace_shortcut_blocked() {
+        if !self.block_click_edits(ix) || self.lightbox.is_open || self.workspace_shortcut_blocked()
+        {
             return false;
         }
         let parsed = self.state.doc().parsed.clone();
-        let Some(anchor) = parsed.anchors.get(ix) else { return false };
+        let Some(anchor) = parsed.anchors.get(ix) else {
+            return false;
+        };
         let lines = self.state.editor.lines.clone();
         let (start, end) = anchor_lines(anchor);
         if start >= lines.len() {
@@ -271,7 +321,11 @@ impl WorkspaceView {
     /// Closes the block editor and parses the edit. Returns how later blocks moved.
     pub fn exit_block_edit(&mut self, cx: &mut Context<Self>) -> Option<BlockShift> {
         let edit = self.block_edit.take()?;
-        let editor_height: f32 = self.preview_list.sizes().get(edit.blocks.clone()).map_or(0.0, |s| s.iter().sum());
+        let editor_height: f32 = self
+            .preview_list
+            .sizes()
+            .get(edit.blocks.clone())
+            .map_or(0.0, |s| s.iter().sum());
         self.block_rows.lock().unwrap().clear();
         self.block_visual = Arc::new(Vec::new());
         self.block_layout = None;
@@ -292,18 +346,28 @@ impl WorkspaceView {
         }
         cx.notify();
         let after = self.state.doc().parsed.blocks.len();
-        let shift = BlockShift { after: edit.blocks.end, delta: after as isize - before as isize };
+        let shift = BlockShift {
+            after: edit.blocks.end,
+            delta: after as isize - before as isize,
+        };
         // Motions still running refer to the old parse.
         for motion in &mut self.block_motions {
             motion.range = shift.apply(motion.range.start)..shift.apply(motion.range.end);
         }
-        self.block_motions.retain(|m| m.range.end <= edit.blocks.start || m.range.start >= shift.apply(edit.blocks.end));
+        self.block_motions.retain(|m| {
+            m.range.end <= edit.blocks.start || m.range.start >= shift.apply(edit.blocks.end)
+        });
         let closed = edit.blocks.start..shift.apply(edit.blocks.end).max(edit.blocks.start);
         if !closed.is_empty() {
             self.block_motions.push(BlockMotionState {
-                range: closed, from: editor_height, opening: false, started: std::time::Instant::now(),
+                range: closed,
+                from: editor_height,
+                opening: false,
+                started: std::time::Instant::now(),
             });
-            if self.state.preferences.reduce_motion { self.block_motions.clear(); }
+            if self.state.preferences.reduce_motion {
+                self.block_motions.clear();
+            }
         }
         Some(shift)
     }
@@ -321,7 +385,9 @@ impl WorkspaceView {
     /// After a parse while editing (save, export), points the editor at the new
     /// blocks covering its lines; closes it when none remain.
     pub fn retarget_block_edit(&mut self) {
-        let Some(edit) = self.block_edit.as_mut() else { return };
+        let Some(edit) = self.block_edit.as_mut() else {
+            return;
+        };
         let Some(end) = edit.end_line(self.state.editor.lines.len()) else {
             self.discard_block_edit();
             return;
@@ -343,36 +409,61 @@ impl WorkspaceView {
     }
 
     fn start_block_motion(&mut self, range: Range<usize>, opening: bool) {
-        self.block_motions.retain(|m| m.range.end <= range.start || m.range.start >= range.end);
+        self.block_motions
+            .retain(|m| m.range.end <= range.start || m.range.start >= range.end);
         if self.state.preferences.reduce_motion {
             return;
         }
-        let from = self.preview_list.sizes().get(range.clone()).map_or(0.0, |s| s.iter().sum());
-        self.block_motions.push(BlockMotionState { range, from, opening, started: std::time::Instant::now() });
+        let from = self
+            .preview_list
+            .sizes()
+            .get(range.clone())
+            .map_or(0.0, |s| s.iter().sum());
+        self.block_motions.push(BlockMotionState {
+            range,
+            from,
+            opening,
+            started: std::time::Instant::now(),
+        });
     }
 
     /// Current eased state of the running transitions; keeps frames coming while any runs.
-    pub fn sample_block_motions(&mut self, window: &mut Window) -> Vec<crate::views::preview::BlockMotion> {
+    pub fn sample_block_motions(
+        &mut self,
+        window: &mut Window,
+    ) -> Vec<crate::views::preview::BlockMotion> {
         let now = std::time::Instant::now();
-        self.block_motions.retain(|m| now.duration_since(m.started) < MOTION);
+        self.block_motions
+            .retain(|m| now.duration_since(m.started) < MOTION);
         if self.block_motions.is_empty() {
             return Vec::new();
         }
         window.request_animation_frame();
         let ease = ease_out_quint();
-        self.block_motions.iter().map(|m| {
-            let t = now.duration_since(m.started).as_secs_f32() / MOTION.as_secs_f32();
-            crate::views::preview::BlockMotion {
-                height: crate::views::preview::HeightMotion { range: m.range.clone(), from: m.from, progress: ease(t.clamp(0.0, 1.0)) },
-                opening: m.opening,
-            }
-        }).collect()
+        self.block_motions
+            .iter()
+            .map(|m| {
+                let t = now.duration_since(m.started).as_secs_f32() / MOTION.as_secs_f32();
+                crate::views::preview::BlockMotion {
+                    height: crate::views::preview::HeightMotion {
+                        range: m.range.clone(),
+                        from: m.from,
+                        progress: ease(t.clamp(0.0, 1.0)),
+                    },
+                    opening: m.opening,
+                }
+            })
+            .collect()
     }
 
     /// Whether the caret is still on the edited lines.
     pub fn block_caret_inside(&self) -> bool {
-        let Some(edit) = &self.block_edit else { return true };
-        let Some(end) = edit.end_line(self.state.editor.lines.len()) else { return false };
+        let Some(edit) = &self.block_edit else {
+            return true;
+        };
+        let Some(end) = edit.end_line(self.state.editor.lines.len()) else {
+            return false;
+        };
         let line = self.state.editor.cursor().0;
         line >= edit.start_line && line <= end
     }
@@ -392,7 +483,9 @@ impl WorkspaceView {
         if self.lightbox.is_open {
             return;
         }
-        let ix = self.exit_block_edit(cx).map_or(ix, |shift_map| shift_map.apply(ix));
+        let ix = self
+            .exit_block_edit(cx)
+            .map_or(ix, |shift_map| shift_map.apply(ix));
         self.is_preview_selecting = true;
         self.preview_focused = true;
         self.preview_autoscroll_accum = 0.0;
@@ -403,7 +496,10 @@ impl WorkspaceView {
         if shift {
             if let Some(existing) = self.preview_selection {
                 let head = crate::views::preview::PreviewCharPosition::new(ix, offset);
-                self.preview_selection = Some(crate::views::preview::PreviewSelection::new(existing.anchor, head));
+                self.preview_selection = Some(crate::views::preview::PreviewSelection::new(
+                    existing.anchor,
+                    head,
+                ));
                 self.preview_selection_granularity = 1;
                 self.preview_selection_anchor_range = None;
                 self.pending_block_click = None;
@@ -441,16 +537,28 @@ impl WorkspaceView {
         self.preview_selection = Some(crate::views::preview::PreviewSelection::new(pos, pos));
         self.preview_selection_granularity = 1;
         self.preview_selection_anchor_range = None;
-        self.pending_block_click = self.block_click_edits(ix).then_some((ix, offset, position));
+        self.pending_block_click = self.block_click_edits(ix).then_some((
+            ix,
+            offset,
+            position,
+            self.state.doc().parse_revision(),
+        ));
         cx.notify();
     }
 
     /// Mouse release: a press that stayed in place opens its block.
-    pub fn finish_block_click(&mut self, position: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((ix, offset, origin)) = self.pending_block_click.take() else { return };
+    pub fn finish_block_click(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((ix, offset, origin, revision)) = self.pending_block_click.take() else {
+            return;
+        };
         let moved = (f32::from(position.x - origin.x)).hypot(f32::from(position.y - origin.y));
         let collapsed = self.preview_selection.is_none_or(|s| s.anchor == s.head);
-        if moved < CLICK_SLOP && collapsed {
+        if moved < CLICK_SLOP && collapsed && revision == self.state.doc().parse_revision() {
             self.enter_block_edit(ix, offset, window, cx);
         }
     }
@@ -521,9 +629,7 @@ impl WorkspaceView {
         use gpui_component::native_menu::NativeMenu;
 
         let labels = preview_menu_labels(self.state.preferences.locale.resolve());
-        let has_selection = self
-            .preview_selection
-            .is_some_and(|s| s.anchor != s.head);
+        let has_selection = self.preview_selection.is_some_and(|s| s.anchor != s.head);
         let has_link = self.pending_preview_link.is_some();
 
         let mut menu = NativeMenu::new();
@@ -557,20 +663,43 @@ fn preview_menu_labels(locale: zmark_core::i18n::SupportedLocale) -> [&'static s
         ZhTw => ["開啟連結", "複製連結", "複製", "全選"],
         Ja => ["リンクを開く", "リンクをコピー", "コピー", "すべて選択"],
         Ko => ["링크 열기", "링크 복사", "복사", "모두 선택"],
-        Fr => ["Ouvrir le lien", "Copier le lien", "Copier", "Tout sélectionner"],
-        De => ["Link öffnen", "Link kopieren", "Kopieren", "Alles auswählen"],
-        Es => ["Abrir enlace", "Copiar enlace", "Copiar", "Seleccionar todo"],
-        Ru => ["Открыть ссылку", "Копировать ссылку", "Копировать", "Выбрать всё"],
+        Fr => [
+            "Ouvrir le lien",
+            "Copier le lien",
+            "Copier",
+            "Tout sélectionner",
+        ],
+        De => [
+            "Link öffnen",
+            "Link kopieren",
+            "Kopieren",
+            "Alles auswählen",
+        ],
+        Es => [
+            "Abrir enlace",
+            "Copiar enlace",
+            "Copiar",
+            "Seleccionar todo",
+        ],
+        Ru => [
+            "Открыть ссылку",
+            "Копировать ссылку",
+            "Копировать",
+            "Выбрать всё",
+        ],
         Pt => ["Abrir link", "Copiar link", "Copiar", "Selecionar tudo"],
         Auto | En => ["Open Link", "Copy Link", "Copy", "Select All"],
     }
 }
 
 impl WorkspaceView {
-
     /// Wraps the edited lines at the preview column width and returns the editor
     /// element builder for the preview list, or `None` when no block is open.
-    pub fn block_editor_slot(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<BlockEditorSlot> {
+    pub fn block_editor_slot(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<BlockEditorSlot> {
         let edit = self.block_edit.clone()?;
         let display = self.source_display_lines();
         let Some(end) = edit.end_line(display.len()) else {
@@ -580,7 +709,9 @@ impl WorkspaceView {
         };
         let zoom = self.state.preferences.ui_scale();
         let font_size = self.editor_font_size();
-        let line_height = zmark_core::config::Preferences::sanitize_line_height(self.state.preferences.line_height);
+        let line_height = zmark_core::config::Preferences::sanitize_line_height(
+            self.state.preferences.line_height,
+        );
         let pane_width = f32::from(self.preview_list.scroll_handle().bounds().size.width);
         let column = match self.state.preferences.effective_column_width() {
             Some(max_col) => {
@@ -606,7 +737,9 @@ impl WorkspaceView {
         let text_hash = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            display[edit.start_line..=end].hash(&mut hasher);
+            for line in edit.start_line..=end {
+                display[line].hash(&mut hasher);
+            }
             edit.start_offset.hash(&mut hasher);
             hasher.finish() as usize
         };
@@ -624,7 +757,13 @@ impl WorkspaceView {
                 let mut visual = Vec::new();
                 let mut rows = Vec::new();
                 let mut line_offset = edit.start_offset;
-                let code_tokens = edit.code.then(|| code_block_tokens(&display[edit.start_line..=end]));
+                let code_tokens = edit.code.then(|| {
+                    code_block_tokens(
+                        &(edit.start_line..=end)
+                            .map(|i| display[i].as_str())
+                            .collect::<Vec<_>>(),
+                    )
+                });
                 for phys in edit.start_line..=end {
                     let line = &display[phys];
                     let tokens = match &code_tokens {
@@ -632,11 +771,18 @@ impl WorkspaceView {
                         None => tokenize_markdown_line(line),
                     };
                     let (wrapped, _) = crate::views::editor::wrap_line_to_visual_layout_with_width(
-                        window.text_system(), phys, line, &tokens, text_width, font_size,
+                        window.text_system(),
+                        phys,
+                        line,
+                        &tokens,
+                        text_width,
+                        font_size,
                     );
                     for v in wrapped {
-                        let sub = slice_tokens_for_visual_subline(&tokens, v.char_start, v.char_len);
-                        let positions = Arc::new(token_char_positions(window.text_system(), &sub, font_size));
+                        let sub =
+                            slice_tokens_for_visual_subline(&tokens, v.char_start, v.char_len);
+                        let positions =
+                            Arc::new(token_char_positions(window.text_system(), &sub, font_size));
                         rows.push((v.clone(), line_offset + v.char_start, sub, positions));
                         visual.push(v);
                     }
@@ -660,80 +806,89 @@ impl WorkspaceView {
 
         let build = move || -> AnyElement {
             let row_count = rows.len();
-            let row_elements = rows.iter().enumerate().map(|(index, (v, offset, tokens, positions))| {
-                let (offset, len) = (*offset, v.char_len);
-                let last_of_line = rows.get(index + 1).is_none_or(|next| next.0.physical_line_idx != v.physical_line_idx);
-                let active = cursor.0 == v.physical_line_idx
-                    && cursor.1 >= v.char_start
-                    && (cursor.1 < v.char_start + len || last_of_line);
-                let quads: Vec<AnyElement> = selection.iter().filter_map(|range| {
-                    let start = range.start.max(offset);
-                    let end = range.end.min(offset + len);
-                    if start > end || (start == end && !range.is_empty()) { return None; }
-                    let (x0, x1) = (positions[start - offset], positions[end - offset]);
-                    Some(div().absolute().top_0().left(px(x0)).w(px((x1 - x0).max(2.))).h(px(row_h))
-                        .bg(theme.selection_bg()).into_any_element())
-                }).collect();
-                let mut token_offset = offset;
-                let token_elements: Vec<AnyElement> = tokens.iter().map(|tok| {
-                    let length = tok.text.chars().count();
-                    let selected: Vec<_> = selection.iter().filter_map(|range| {
-                        let start = range.start.max(token_offset);
-                        let end = range.end.min(token_offset + length);
-                        (start < end).then_some(start - token_offset..end - token_offset)
-                    }).collect();
-                    token_offset += length;
-                    crate::views::editor::render_markdown_token_element(tok, &theme, &selected).into_any_element()
-                }).collect();
-                let underline = marked.as_ref().and_then(|range| {
-                    let start = range.start.max(offset);
-                    let end = range.end.min(offset + len);
-                    (start < end).then(|| {
-                        let (x0, x1) = (positions[start - offset], positions[end - offset]);
-                        div().absolute().bottom_0().left(px(x0.min(x1))).w(px((x1 - x0).abs().max(1.))).h(px(1.))
-                            .bg(theme.text_primary).into_any_element()
-                    })
-                });
-                let caret = active.then(|| {
-                    let x = positions[cursor.1.saturating_sub(v.char_start).min(positions.len() - 1)];
-                    div().absolute().top(px(((row_h - font_size * 1.2) * 0.5).max(0.0))).left(px(x))
-                        .w(px(2.)).h(px(font_size * 1.2)).bg(theme.accent).into_any_element()
-                });
-                let press_view = view.clone();
-                let press_right = view.clone();
-                let geometry = (registry.clone(), v.clone(), tokens.clone(), positions.clone());
-                div()
-                    .debug_selector(move || format!("block_edit_row_{index}"))
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .h(px(row_h))
-                    .w_full()
-                    .text_size(px(font_size))
-                    .line_height(relative(line_height))
-                    .font_family(crate::platform::mono_font())
-                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                        cx.stop_propagation();
-                        press_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
-                    })
-                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                        cx.stop_propagation();
-                        press_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
-                    })
-                    .children(quads)
-                    .children(token_elements)
-                    .children(underline)
-                    .children(caret)
-                    .child(canvas(move |bounds, _, _| {
-                        let (registry, visual, tokens, positions) = &geometry;
-                        let mut rows = registry.lock().unwrap();
-                        rows.retain(|row| row.index != index);
-                        rows.push(SourceRow {
-                            bounds, index, visual: visual.clone(), offset, tokens: tokens.clone(), positions: positions.clone(),
-                        });
-                    }, |_, _, _, _| {}).absolute().size_full())
+            let row_elements = rows
+                .iter()
+                .enumerate()
+                .map(|(index, (v, offset, tokens, positions))| {
+                    let (offset, len) = (*offset, v.char_len);
+                    let last_of_line = rows
+                        .get(index + 1)
+                        .is_none_or(|next| next.0.physical_line_idx != v.physical_line_idx);
+                    let active = cursor.0 == v.physical_line_idx
+                        && cursor.1 >= v.char_start
+                        && (cursor.1 < v.char_start + len || last_of_line);
+                    let caret_x = active.then(|| {
+                        positions[cursor
+                            .1
+                            .saturating_sub(v.char_start)
+                            .min(positions.len() - 1)]
+                    });
+                    let press_view = view.clone();
+                    let press_right = view.clone();
+                    let geometry = (
+                        registry.clone(),
+                        v.clone(),
+                        tokens.clone(),
+                        positions.clone(),
+                    );
+                    crate::views::editor::append_source_row_layers(
+                        div()
+                            .debug_selector(move || format!("block_edit_row_{index}"))
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .h(px(row_h))
+                            .w_full()
+                            .text_size(px(font_size))
+                            .line_height(relative(line_height))
+                            .font_family(crate::platform::mono_font())
+                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                cx.stop_propagation();
+                                press_view.update(cx, |this, cx| {
+                                    this.source_mouse_down_from(event, true, window, cx)
+                                });
+                            })
+                            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                                cx.stop_propagation();
+                                press_right.update(cx, |this, cx| {
+                                    this.source_mouse_down_from(event, true, window, cx)
+                                });
+                            }),
+                        offset,
+                        len,
+                        row_h,
+                        font_size,
+                        positions,
+                        tokens,
+                        &selection,
+                        marked.as_ref(),
+                        caret_x,
+                        None,
+                        &theme,
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                let (registry, visual, tokens, positions) = &geometry;
+                                let mut rows = registry.lock().unwrap();
+                                rows.retain(|row| row.index != index);
+                                rows.push(SourceRow {
+                                    bounds,
+                                    index,
+                                    visual: visual.clone(),
+                                    offset,
+                                    tokens: tokens.clone(),
+                                    positions: positions.clone(),
+                                });
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .into_any_element()
-            }).collect::<Vec<_>>();
+                })
+                .collect::<Vec<_>>();
             debug_assert_eq!(row_elements.len(), row_count);
 
             let box_view = view.clone();
@@ -759,35 +914,58 @@ impl WorkspaceView {
                         .cursor_text()
                         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                             cx.stop_propagation();
-                            box_view.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                            box_view.update(cx, |this, cx| {
+                                this.source_mouse_down_from(event, true, window, cx)
+                            });
                         })
                         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                             cx.stop_propagation();
-                            box_right.update(cx, |this, cx| this.source_mouse_down_from(event, true, window, cx));
+                            box_right.update(cx, |this, cx| {
+                                this.source_mouse_down_from(event, true, window, cx)
+                            });
                         })
                         .children(row_elements)
-                        .child(canvas(|bounds, _, _| bounds, move |bounds, _, window, cx| {
-                            let focus = input_view.read(cx).focus_handle.clone();
-                            if input_view.read(cx).source_accepts_input(window, cx) {
-                                window.handle_input(&focus, ElementInputHandler::new(bounds, input_view.clone()), cx);
-                            }
-                            input_view.update(cx, |this, cx| this.source_after_paint(window, cx));
-                        }).absolute().size_full()),
+                        .child(
+                            canvas(
+                                |bounds, _, _| bounds,
+                                move |bounds, _, window, cx| {
+                                    let focus = input_view.read(cx).focus_handle.clone();
+                                    if input_view.read(cx).source_accepts_input(window, cx) {
+                                        window.handle_input(
+                                            &focus,
+                                            ElementInputHandler::new(bounds, input_view.clone()),
+                                            cx,
+                                        );
+                                    }
+                                    input_view
+                                        .update(cx, |this, cx| this.source_after_paint(window, cx));
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
+                        ),
                 )
                 .into_any_element()
         };
-        Some(BlockEditorSlot { blocks: edit.blocks.clone(), build: Arc::new(build) })
+        Some(BlockEditorSlot {
+            blocks: edit.blocks.clone(),
+            build: Arc::new(build),
+        })
     }
 
     /// Up/Down inside the block editor. At the first or last row the caret leaves
     /// the block, which closes it.
     pub fn block_vertical_move(&mut self, up: bool, extend: bool) {
-        let Some(edit) = self.block_edit.clone() else { return };
+        let Some(edit) = self.block_edit.clone() else {
+            return;
+        };
         let visual: Arc<Vec<VisualLine>> = self.block_visual.clone();
         let (line, col) = self.state.editor.cursor();
         let (index, vcol) = crate::editor_engine::physical_to_visual(line, col, &visual);
         let target = if up && index == 0 {
-            edit.start_line.checked_sub(1).map(|l| (l, self.state.editor.line_len(l)))
+            edit.start_line
+                .checked_sub(1)
+                .map(|l| (l, self.state.editor.line_len(l)))
         } else if !up && index + 1 >= visual.len() {
             edit.end_line(self.state.editor.lines.len())
                 .map(|e| e + 1)
@@ -795,7 +973,9 @@ impl WorkspaceView {
                 .map(|l| (l, 0))
         } else {
             let next = if up { index - 1 } else { index + 1 };
-            Some(crate::editor_engine::visual_to_physical(next, vcol, &visual))
+            Some(crate::editor_engine::visual_to_physical(
+                next, vcol, &visual,
+            ))
         };
         let Some((line, col)) = target else { return };
         if extend {
@@ -809,28 +989,51 @@ impl WorkspaceView {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would pull in `gpui::test`, which shadows the built-in `#[test]`.
-    use super::{anchor_lines, code_block_tokens, source_offset_for_rendered, BlockEdit, BlockShift};
+    use super::{
+        anchor_lines, code_block_tokens, source_offset_for_rendered, BlockEdit, BlockShift,
+    };
 
     #[test]
     fn rendered_offsets_skip_markup() {
         assert_eq!(source_offset_for_rendered("# Title", "Title", 0), 2);
         assert_eq!(source_offset_for_rendered("# Title", "Title", 5), 7);
         assert_eq!(source_offset_for_rendered("a **bold** c", "a bold c", 2), 4);
-        assert_eq!(source_offset_for_rendered("a **bold** c", "a bold c", 7), 11);
+        assert_eq!(
+            source_offset_for_rendered("a **bold** c", "a bold c", 7),
+            11
+        );
         assert_eq!(source_offset_for_rendered("---", "", 0), 0);
     }
 
     #[test]
     fn code_block_tokens_mute_fences_and_keep_every_line_intact() {
-        let lines: Vec<String> = ["```rust", "fn main() {}", "", "// done", "```"].iter().map(|l| l.to_string()).collect();
-        let tokens = code_block_tokens(&lines);
+        let lines: Vec<String> = ["```rust", "fn main() {}", "", "// done", "```"]
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let tokens = code_block_tokens(&lines.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(tokens.len(), lines.len());
         for (line, line_tokens) in lines.iter().zip(&tokens) {
-            assert_eq!(line_tokens.iter().map(|t| t.text.as_str()).collect::<String>(), *line);
+            assert_eq!(
+                line_tokens
+                    .iter()
+                    .map(|t| t.text.as_str())
+                    .collect::<String>(),
+                *line
+            );
         }
-        assert_eq!(tokens[0][0].kind, crate::views::editor::MarkdownTokenKind::CodeDelimiter);
-        assert_eq!(tokens[4][0].kind, crate::views::editor::MarkdownTokenKind::CodeDelimiter);
-        assert!(tokens[1].len() > 1, "a rust line should split into several roles");
+        assert_eq!(
+            tokens[0][0].kind,
+            crate::views::editor::MarkdownTokenKind::CodeDelimiter
+        );
+        assert_eq!(
+            tokens[4][0].kind,
+            crate::views::editor::MarkdownTokenKind::CodeDelimiter
+        );
+        assert!(
+            tokens[1].len() > 1,
+            "a rust line should split into several roles"
+        );
         assert!(tokens[2].is_empty());
     }
 
@@ -843,11 +1046,25 @@ mod tests {
 
     #[test]
     fn edit_range_follows_line_count_and_shift_moves_later_blocks() {
-        let edit = BlockEdit { start_line: 2, tail: 3, start_offset: 0, blocks: 1..2, code: false };
+        let edit = BlockEdit {
+            start_line: 2,
+            tail: 3,
+            start_offset: 0,
+            blocks: 1..2,
+            code: false,
+        };
         assert_eq!(edit.end_line(6), Some(2));
         assert_eq!(edit.end_line(8), Some(4));
         assert_eq!(edit.end_line(5), None);
         let shift = BlockShift { after: 2, delta: 1 };
-        assert_eq!((shift.apply(0), shift.apply(1), shift.apply(2), shift.apply(5)), (0, 1, 3, 6));
+        assert_eq!(
+            (
+                shift.apply(0),
+                shift.apply(1),
+                shift.apply(2),
+                shift.apply(5)
+            ),
+            (0, 1, 3, 6)
+        );
     }
 }

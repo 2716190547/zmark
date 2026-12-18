@@ -25,8 +25,11 @@ async fn lightbox_fit_hud_click_keeps_overlay_open(cx: &mut TestAppContext) {
         let _ = window.draw(cx);
     });
     let first = cx.debug_bounds("lightbox_diagram_card").unwrap();
-    cx.executor().advance_clock(std::time::Duration::from_millis(220));
-    cx.update(|window, cx| { let _ = window.draw(cx); });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(220));
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
     let settled = cx.debug_bounds("lightbox_diagram_card").unwrap();
     assert!(
         settled.size.width > first.size.width && settled.size.height > first.size.height,
@@ -82,13 +85,16 @@ async fn lightbox_fit_hud_click_keeps_overlay_open(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("lightbox_diagram_card").is_some());
     assert!(cx.debug_bounds("diagram_lightbox_backdrop").is_some());
-    cx.executor().advance_clock(std::time::Duration::from_millis(170));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(170));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
         assert!(view.read(cx).lightbox.svg_path.is_none());
-        assert!(!cx.has_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(
-            std::sync::Arc::from(image_path.as_path()),
-        )));
+        assert!(
+            !cx.has_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(std::sync::Arc::from(
+                image_path.as_path()
+            ),))
+        );
     });
     assert!(cx.debug_bounds("lightbox_diagram_card").is_none());
     assert!(cx.debug_bounds("diagram_lightbox_backdrop").is_none());
@@ -134,7 +140,8 @@ async fn lightbox_fits_live_viewport_and_100_percent_is_natural(cx: &mut TestApp
         let _ = window.draw(cx);
     });
     // Wait for the existing 180ms drawer animation to expose the final layout.
-    cx.executor().advance_clock(std::time::Duration::from_millis(210));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(210));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -419,22 +426,40 @@ fn sharp_crop_spends_the_pixel_budget_on_visible_content_first() {
 fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     use zmark_app::views::lightbox::sharp_target_px;
     let mut state = LightboxState::new();
-    assert_eq!(sharp_target_px(&state, 2.0), (0, 0), "closed lightbox has nothing to render");
+    assert_eq!(
+        sharp_target_px(&state, 2.0),
+        (0, 0),
+        "closed lightbox has nothing to render"
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let svg = dir.path().join("d.svg");
-    std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"/>"#).unwrap();
+    std::fs::write(
+        &svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"/>"#,
+    )
+    .unwrap();
     state.open(svg, 1);
     state.set_zoom(1.0);
-    assert_eq!(sharp_target_px(&state, 2.0), (832, 416), "400x200 at 1x on a 2x screen: long side rounded up to 64px, ratio kept");
+    assert_eq!(
+        sharp_target_px(&state, 2.0),
+        (832, 416),
+        "400x200 at 1x on a 2x screen: long side rounded up to 64px, ratio kept"
+    );
     for zoom in [0.37, 1.13, 2.71] {
         state.set_zoom(zoom);
         let (w, h) = sharp_target_px(&state, 2.0);
-        assert!(((w as f32 / h as f32) - 2.0).abs() < 0.01, "zoom {zoom}: {w}x{h} must keep the 2:1 ratio");
+        assert!(
+            ((w as f32 / h as f32) - 2.0).abs() < 0.01,
+            "zoom {zoom}: {w}x{h} must keep the 2:1 ratio"
+        );
     }
     state.set_zoom(5.0);
     let (w, h) = sharp_target_px(&state, 2.0);
-    assert!(w.max(h) <= 2560 && (w as u64) * (h as u64) <= 3_000_000, "capped: {w}x{h}");
+    assert!(
+        w.max(h) <= 2560 && (w as u64) * (h as u64) <= 3_000_000,
+        "capped: {w}x{h}"
+    );
 
     state.update_viewport(size(px(1200.), px(800.)));
     state.set_zoom(4.0);
@@ -449,11 +474,17 @@ fn sharp_target_px_follows_zoom_caps_budget_and_skips_raster() {
     let png = dir.path().join("p.png");
     image::DynamicImage::new_rgba8(10, 10).save(&png).unwrap();
     state.open(png, 2);
-    assert_eq!(sharp_target_px(&state, 2.0), (0, 0), "raster images are never re-rendered");
+    assert_eq!(
+        sharp_target_px(&state, 2.0),
+        (0, 0),
+        "raster images are never re-rendered"
+    );
 }
 
 #[gpui::test]
-async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(cx: &mut TestAppContext) {
+async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(
+    cx: &mut TestAppContext,
+) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("diagram.svg");
     std::fs::write(&path, r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200"><rect width="400" height="200" fill="#123456"/></svg>"##).unwrap();
@@ -471,14 +502,25 @@ async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(cx: 
         });
         let _ = window.draw(cx);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(300));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.run_until_parked();
     cx.update(|window, cx| {
         let _ = window.draw(cx);
         let ws = view.read(cx);
-        let (image, px_size) = ws.lightbox_sharp.as_ref().expect("a sharp image is ready after zoom settles");
-        assert_eq!(image.size(0).width.0 as u32, px_size.0, "bitmap matches the requested width");
-        assert!(px_size.0 >= 800, "2x zoom of a 400px SVG needs at least 800 physical px, got {px_size:?}");
+        let (image, px_size) = ws
+            .lightbox_sharp
+            .as_ref()
+            .expect("a sharp image is ready after zoom settles");
+        assert_eq!(
+            image.size(0).width.0 as u32,
+            px_size.0,
+            "bitmap matches the requested width"
+        );
+        assert!(
+            px_size.0 >= 800,
+            "2x zoom of a 400px SVG needs at least 800 physical px, got {px_size:?}"
+        );
     });
     // Return to the displayed zoom before the delayed replacement can finish.
     for zoom in [1.0, 2.0] {
@@ -495,7 +537,10 @@ async fn zooming_an_svg_lightbox_rerenders_it_sharp_and_closing_releases_it(cx: 
     cx.update(|window, cx| view.update(cx, |ws, cx| ws.close_lightbox(window, cx)));
     cx.update(|_, cx| {
         let ws = view.read(cx);
-        assert!(ws.lightbox_sharp.is_none() && ws.lightbox_sharp_task.is_none(), "close releases the sharp image");
+        assert!(
+            ws.lightbox_sharp.is_none() && ws.lightbox_sharp_task.is_none(),
+            "close releases the sharp image"
+        );
     });
 }
 

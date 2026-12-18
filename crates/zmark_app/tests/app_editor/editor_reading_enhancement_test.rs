@@ -1,6 +1,5 @@
 use zmark_app::views::editor::{
-    calculate_line_row_height, tokenize_markdown_line,
-    MarkdownToken, MarkdownTokenKind,
+    calculate_line_row_height, tokenize_markdown_line, MarkdownToken, MarkdownTokenKind,
 };
 use zmark_app::views::workspace::{adaptive_header_padding, CANVAS_TITLE_LEFT_MARGIN};
 
@@ -24,7 +23,10 @@ fn test_canvas_title_left_margin_aligns_with_content_margin() {
     let btn_expand_w = 28.0;
     let btn_gap = 6.0; // gap_1p5
     let actual_collapsed_title_x = header_pl_collapsed + btn_expand_w + btn_gap + title_pill_px;
-    assert!(actual_collapsed_title_x >= 110.0, "Title must sit safely past expand button and traffic lights");
+    assert!(
+        actual_collapsed_title_x >= 110.0,
+        "Title must sit safely past expand button and traffic lights"
+    );
 }
 
 /// Requirement 2: Dynamic line row height calculation and sanitization fallback
@@ -55,14 +57,7 @@ fn test_dynamic_line_row_height_calculation() {
 
     // Protection against invalid or out-of-bounds line heights (fallback: 1.6)
     let fallback_expected = 16.0 * 1.6;
-    let fallback_cases = [
-        0.5,
-        2.5,
-        f32::NAN,
-        f32::INFINITY,
-        -1.0,
-        100.0,
-    ];
+    let fallback_cases = [0.5, 2.5, f32::NAN, f32::INFINITY, -1.0, 100.0];
 
     for invalid_lh in fallback_cases {
         let calculated = calculate_line_row_height(font_size, invalid_lh);
@@ -193,12 +188,16 @@ fn test_markdown_tokenizer_inline_code_and_bold() {
 
     // Verify tokens include inline code and bold
     assert!(
-        tokens.iter().any(|t| t.kind == MarkdownTokenKind::InlineCode && t.text == "`code`"),
+        tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::InlineCode && t.text == "`code`"),
         "Must contain MarkdownTokenKind::InlineCode with text '`code`'. Got: {:?}",
         tokens
     );
     assert!(
-        tokens.iter().any(|t| t.kind == MarkdownTokenKind::Bold && t.text == "**bold**"),
+        tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Bold && t.text == "**bold**"),
         "Must contain MarkdownTokenKind::Bold with text '**bold**'. Got: {:?}",
         tokens
     );
@@ -216,12 +215,16 @@ fn test_markdown_tokenizer_links() {
 
     // Verify tokens include link text and link url
     assert!(
-        tokens.iter().any(|t| t.kind == MarkdownTokenKind::LinkText && t.text == "[ZMark]"),
+        tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::LinkText && t.text == "[ZMark]"),
         "Must contain MarkdownTokenKind::LinkText with text '[ZMark]'. Got: {:?}",
         tokens
     );
     assert!(
-        tokens.iter().any(|t| t.kind == MarkdownTokenKind::LinkUrl && t.text == "(https://zmark.app)"),
+        tokens
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::LinkUrl && t.text == "(https://zmark.app)"),
         "Must contain MarkdownTokenKind::LinkUrl with text '(https://zmark.app)'. Got: {:?}",
         tokens
     );

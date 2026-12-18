@@ -7,9 +7,7 @@ use zmark_core::document::Document;
 async fn editing_a_code_block_prunes_old_syntax_state(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, cx| {
         let mut doc = Document::new_scratch();
-        doc.update_buffer(
-            "```rust\nlet a = 1;\n```\n\n```rust\nlet b = 2;\n```\n".to_string(),
-        );
+        doc.update_buffer("```rust\nlet a = 1;\n```\n\n```rust\nlet b = 2;\n```\n".to_string());
         let mut state = AppState::new_isolated(doc);
         state.set_view_mode(ViewMode::Source);
         WorkspaceView::new(state, cx)
@@ -55,8 +53,7 @@ async fn editing_a_code_block_prunes_old_syntax_state(cx: &mut TestAppContext) {
             "old code-block state must be pruned"
         );
         assert!(
-            !ws.syntax_invalid_positions
-                .contains(&(stale.clone(), 1)),
+            !ws.syntax_invalid_positions.contains(&(stale.clone(), 1)),
             "old invalid position must be pruned"
         );
         assert!(

@@ -20,20 +20,13 @@ fn test_pinned_copy_expectations_ast_construction() {
             marker: None,
             checked: None,
             body: vec![
-                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text(
-                    "first para".into(),
-                )])),
-                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text(
-                    "second para".into(),
-                )])),
+                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("first para".into())])),
+                BlockElement::Paragraph(InlineGroup(vec![InlineItem::Text("second para".into())])),
             ],
         }],
     };
     assert_eq!(l2.to_plain_text(), "- first para\n  second para");
-    assert_eq!(
-        flatten_block(&l2, "0").text,
-        "- first para\n  second para"
-    );
+    assert_eq!(flatten_block(&l2, "0").text, "- first para\n  second para");
 
     // 3. quote: code then paragraph => "fn a() {}\nnext"
     let q3 = BlockElement::BlockQuote(vec![
@@ -103,10 +96,7 @@ fn test_boundary_expectations_ast_construction() {
         }],
     };
     assert_eq!(lb.to_plain_text(), "- fn a() {}\n  let b = 1;\n");
-    assert_eq!(
-        flatten_block(&lb, "0").text,
-        "- fn a() {}\n  let b = 1;\n"
-    );
+    assert_eq!(flatten_block(&lb, "0").text, "- fn a() {}\n  let b = 1;\n");
 
     // Edge C: two adjacent code blocks in a quote => "a\nb\nafter"
     let qc = BlockElement::BlockQuote(vec![
@@ -185,7 +175,10 @@ fn test_boundary_expectations_markdown_parse() {
     // Edge A: code with blank line in list => "- x\n  a\n  \n  b\n"
     let doc_a = parse_markdown("- x\n\n  ```\n  a\n\n  b\n  ```\n");
     assert_eq!(doc_a.blocks[0].to_plain_text(), "- x\n  a\n  \n  b\n");
-    assert_eq!(flatten_block(&doc_a.blocks[0], "0").text, "- x\n  a\n  \n  b\n");
+    assert_eq!(
+        flatten_block(&doc_a.blocks[0], "0").text,
+        "- x\n  a\n  \n  b\n"
+    );
 
     // Edge B: code as first child in list => "- fn a() {}\n  let b = 1;\n"
     let doc_b = parse_markdown("- ```\n  fn a() {}\n  let b = 1;\n  ```\n");
@@ -206,7 +199,10 @@ fn test_boundary_expectations_markdown_parse() {
     // Edge D: empty code block in list item
     let doc_d = parse_markdown("- before\n\n  ```\n  ```\n\n  after");
     assert_eq!(doc_d.blocks[0].to_plain_text(), "- before\n  after");
-    assert_eq!(flatten_block(&doc_d.blocks[0], "0").text, "- before\n  after");
+    assert_eq!(
+        flatten_block(&doc_d.blocks[0], "0").text,
+        "- before\n  after"
+    );
 }
 
 /// 5. Test 8 backward-compatible single-paragraph shapes matching replan4_compat_probe.rs
@@ -246,8 +242,21 @@ fn test_compat_old_shapes_all() {
     for (label, src, expected) in samples {
         let doc = parse_markdown(src);
         let actual_plain: Vec<String> = doc.blocks.iter().map(|b| b.to_plain_text()).collect();
-        assert_eq!(actual_plain, expected, "COMPAT failure on sample '{}' (to_plain_text)", label);
-        let actual_flat: Vec<String> = doc.blocks.iter().enumerate().map(|(i, b)| flatten_block(b, &i.to_string()).text).collect();
-        assert_eq!(actual_flat, expected, "COMPAT failure on sample '{}' (flatten_block)", label);
+        assert_eq!(
+            actual_plain, expected,
+            "COMPAT failure on sample '{}' (to_plain_text)",
+            label
+        );
+        let actual_flat: Vec<String> = doc
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| flatten_block(b, &i.to_string()).text)
+            .collect();
+        assert_eq!(
+            actual_flat, expected,
+            "COMPAT failure on sample '{}' (flatten_block)",
+            label
+        );
     }
 }

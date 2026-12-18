@@ -22,7 +22,10 @@ async fn active_file_can_start_rename_from_title_or_sidebar(cx: &mut TestAppCont
     cx.update(|_window, cx| {
         let ws = view.read(cx);
         assert!(ws.is_renaming);
-        assert_eq!(ws.rename_input.as_ref().unwrap().read(cx).value().as_ref(), "note.md");
+        assert_eq!(
+            ws.rename_input.as_ref().unwrap().read(cx).value().as_ref(),
+            "note.md"
+        );
     });
 }
 
@@ -43,7 +46,10 @@ async fn native_rename_undo_and_escape_do_not_change_the_document_or_disk(cx: &m
     let path = dir.path().join("note.md");
     std::fs::write(&path, "original").unwrap();
     let (view, cx) = cx.add_window_view(|_, cx| {
-        WorkspaceView::new(AppState::new_isolated(Document::from_file(path.clone()).unwrap()), cx)
+        WorkspaceView::new(
+            AppState::new_isolated(Document::from_file(path.clone()).unwrap()),
+            cx,
+        )
     });
     cx.update(|window, cx| {
         view.update(cx, |ws, cx| ws.begin_rename(window, cx));
@@ -58,14 +64,39 @@ async fn native_rename_undo_and_escape_do_not_change_the_document_or_disk(cx: &m
         });
     });
     cx.run_until_parked();
-    cx.update(|_, cx| assert_eq!(view.read(cx).rename_input.as_ref().unwrap().read(cx).value().as_ref(), "未提交.md"));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rename_input
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value()
+                .as_ref(),
+            "未提交.md"
+        )
+    });
     cx.simulate_keystrokes("secondary-z");
-    cx.update(|_, cx| assert_eq!(view.read(cx).rename_input.as_ref().unwrap().read(cx).value().as_ref(), "note.md"));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rename_input
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .value()
+                .as_ref(),
+            "note.md"
+        )
+    });
     cx.simulate_input("cancelled");
     cx.simulate_keystrokes("escape");
     cx.update(|_, cx| {
         let ws = view.read(cx);
-        assert!(!ws.is_renaming, "Escape cancels, it must not commit or clear the name");
+        assert!(
+            !ws.is_renaming,
+            "Escape cancels, it must not commit or clear the name"
+        );
         assert_eq!(ws.state.doc().path.as_ref(), Some(&path));
         assert_eq!(ws.state.editor.to_text(), "original");
         assert_eq!(ws.state.editor.revision, 0);
@@ -122,7 +153,8 @@ async fn double_click_draft_title_or_sidebar_starts_rename(cx: &mut TestAppConte
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
-        cx.executor().advance_clock(std::time::Duration::from_millis(220));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(220));
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
@@ -208,16 +240,22 @@ async fn rename_input_accepts_ime_text_caret_moves_and_enter_commits(cx: &mut Te
     });
 
     // Rename selects the stem, not the suffix; Right collapses it before ".md".
-    cx.update(|_, cx| assert_eq!(view.read(cx).rename_input.as_ref().unwrap().read(cx).selected_range(), 0..4));
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx)
+                .rename_input
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .selected_range(),
+            0..4
+        )
+    });
     cx.simulate_keystrokes("right");
     cx.update(|window, cx| {
         let input = view.read(cx).rename_input.as_ref().unwrap().clone();
         input.update(cx, |i, cx| {
-            assert_eq!(
-                i.cursor(),
-                4,
-                "arrow keys move the caret inside the name"
-            );
+            assert_eq!(i.cursor(), 4, "arrow keys move the caret inside the name");
             i.replace_and_mark_text_in_range(None, "zhongwen", None, window, cx);
             i.replace_text_in_range(None, "中文", window, cx);
         });
@@ -258,7 +296,8 @@ async fn folder_name_expands_and_renames_in_the_sidebar_without_switching_docume
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(210));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(210));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
@@ -286,14 +325,18 @@ async fn folder_name_expands_and_renames_in_the_sidebar_without_switching_docume
     assert!(cx.debug_bounds("sidebar_rename_box").is_some());
     assert!(cx.debug_bounds("tab_rename_box").is_none());
     cx.update(|_, cx| {
-        assert!(view.read(cx).state.workspace_roots[0].is_expanded,
-            "double-click rename must retain the expanded folder");
+        assert!(
+            view.read(cx).state.workspace_roots[0].is_expanded,
+            "double-click rename must retain the expanded folder"
+        );
     });
     cx.update(|window, cx| {
         let ws = view.read(cx);
         assert!(ws.state.active_key().unwrap().is_scratch());
         let input = ws.rename_input.as_ref().unwrap().clone();
-        input.update(cx, |input, cx| input.replace_text_in_range(None, "新目录", window, cx));
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, "新目录", window, cx)
+        });
     });
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -332,26 +375,38 @@ async fn folder_transition_reverses_without_a_jump_and_collapsed_children_are_in
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(210));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(210));
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
     let root = cx.update(|_, cx| view.read(cx).state.workspace_roots[0].path.clone());
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)));
-    cx.update(|window, cx| { window.draw(cx).clear(cx); });
-    cx.executor().advance_clock(std::time::Duration::from_millis(80));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(80));
     cx.update(|window, cx| {
         window.simulate_next_frame(cx);
         window.draw(cx).clear(cx);
     });
     let before_reverse = cx.debug_bounds("drawer_roots_section").unwrap().size.height;
     cx.update(|_, cx| view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)));
-    cx.update(|window, cx| { window.draw(cx).clear(cx); });
-    assert!((f32::from(cx.debug_bounds("drawer_roots_section").unwrap().size.height - before_reverse)).abs() < 1.0,
-        "native reversal preserves current measured height");
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        (f32::from(cx.debug_bounds("drawer_roots_section").unwrap().size.height - before_reverse))
+            .abs()
+            < 1.0,
+        "native reversal preserves current measured height"
+    );
     cx.update(|_, cx| {
         let open = view.read(cx).state.folder_expanded(&root).unwrap();
-        if open { view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx)); }
+        if open {
+            view.update(cx, |ws, cx| ws.toggle_folder(0, &root, cx));
+        }
     });
     cx.update(|window, cx| {
         window.simulate_next_frame(cx);
@@ -400,7 +455,8 @@ async fn folder_expand_grows_the_tree_height_smoothly_instead_of_jumping(cx: &mu
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    cx.executor().advance_clock(std::time::Duration::from_millis(210));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(210));
     cx.run_until_parked();
     let root = cx.update(|_, cx| view.read(cx).state.workspace_roots[0].path.clone());
     let height = |cx: &mut VisualTestContext| {
@@ -410,8 +466,11 @@ async fn folder_expand_grows_the_tree_height_smoothly_instead_of_jumping(cx: &mu
         f32::from(cx.debug_bounds("drawer_roots_section").unwrap().size.height)
     };
     let advance = |cx: &mut VisualTestContext, ms: u64| {
-        cx.update(|window, cx| { window.draw(cx).clear(cx); });
-        cx.executor().advance_clock(std::time::Duration::from_millis(ms));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
         cx.update(|window, cx| {
             window.simulate_next_frame(cx);
             window.draw(cx).clear(cx);

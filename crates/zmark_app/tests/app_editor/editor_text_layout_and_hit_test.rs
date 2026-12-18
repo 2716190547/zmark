@@ -1,3 +1,4 @@
+use gpui::{div, IntoElement, Render, TestAppContext, Window};
 use zmark_app::editor_engine::{
     wrap_line_to_visual, wrap_line_to_visual_with_tab_width, EditorEngine,
 };
@@ -6,7 +7,6 @@ use zmark_app::views::editor::{
     calculate_cursor_x_offset_tokens, slice_tokens_for_visual_subline, token_paddings,
     tokenize_markdown_line, wrap_line_to_visual_layout, MarkdownTokenKind,
 };
-use gpui::{div, IntoElement, Render, TestAppContext, Window};
 
 struct TestView;
 
@@ -48,10 +48,8 @@ async fn test_reviewer_failure_replication_inline_code_padding_and_hit_test(
         // Plain text shaping shapes the string without pill padding.
         // In monospace 14px, each char advance is 8.4px.
         // At col 10 (the start of " def", right after the inline code):
-        let plain_x_at_10 =
-            calculate_cursor_x_offset_layout(text_system, full_line, 10, font_size);
-        let token_x_at_10 =
-            calculate_cursor_x_offset_tokens(text_system, &tokens, 10, font_size);
+        let plain_x_at_10 = calculate_cursor_x_offset_layout(text_system, full_line, 10, font_size);
+        let token_x_at_10 = calculate_cursor_x_offset_tokens(text_system, &tokens, 10, font_size);
 
         // Token 0 text: 4 chars * 8.4 = 33.6px
         // Token 1: 4.0px left pad + 6 chars * 8.4 (50.4px) + 4.0px right pad = 58.4px
@@ -195,7 +193,8 @@ async fn test_tab_actual_advance_and_layout_wrapping(cx: &mut TestAppContext) {
         let layout_wrapped =
             wrap_line_to_visual_layout(text_system, 0, line_with_tabs, &tokens, 80.0, font_size);
         assert_eq!(
-            layout_wrapped.len(), 1,
+            layout_wrapped.len(),
+            1,
             "Layout wrapping must use actual 8.4px advance for tabs and fit in 1 line"
         );
         assert_eq!(layout_wrapped[0].char_len, line_with_tabs.chars().count());
@@ -203,7 +202,8 @@ async fn test_tab_actual_advance_and_layout_wrapping(cx: &mut TestAppContext) {
         // 3. Editor engine measured wrapping
         let engine_tab1 = wrap_line_to_visual_with_tab_width(0, line_with_tabs, 10, 1);
         assert_eq!(
-            engine_tab1.len(), 1,
+            engine_tab1.len(),
+            1,
             "wrap_line_to_visual_with_tab_width(1) must fit in 10 cols"
         );
     });
@@ -317,14 +317,8 @@ async fn test_real_layout_wrapping_discrepancy_and_visual_navigation(cx: &mut Te
         let tokens_code = tokenize_markdown_line(code_line);
 
         // In real layout: 6 chars * 8.4 = 50.4px + 8.0px padding = 58.4px > 55.0px -> must wrap into 2 lines!
-        let layout_code_wrapped = wrap_line_to_visual_layout(
-            text_system,
-            0,
-            code_line,
-            &tokens_code,
-            55.0,
-            font_size,
-        );
+        let layout_code_wrapped =
+            wrap_line_to_visual_layout(text_system, 0, code_line, &tokens_code, 55.0, font_size);
         assert!(
             layout_code_wrapped.len() > 1,
             "Real layout must wrap when inline code padding (8px) pushes 58.4px > 55.0px"
@@ -345,7 +339,10 @@ async fn test_real_layout_wrapping_discrepancy_and_visual_navigation(cx: &mut Te
         let line0 = &engine.lines[0];
         let tok0 = tokenize_markdown_line(line0);
         let real_vl0 = wrap_line_to_visual_layout(text_system, 0, line0, &tok0, 100.0, font_size);
-        assert!(real_vl0.len() > 1, "First line must wrap into multiple visual lines at 100px");
+        assert!(
+            real_vl0.len() > 1,
+            "First line must wrap into multiple visual lines at 100px"
+        );
 
         let line1 = &engine.lines[1];
         let tok1 = tokenize_markdown_line(line1);
@@ -384,4 +381,3 @@ async fn test_real_layout_wrapping_discrepancy_and_visual_navigation(cx: &mut Te
         assert_eq!(engine.cursor(), (0, 0));
     });
 }
-

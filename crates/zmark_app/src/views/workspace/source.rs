@@ -13,12 +13,58 @@ pub struct SourceRow {
     pub tokens: Vec<MarkdownToken>,
 }
 
+/// A preedit replaces just the intersected lines and shares both untouched sides.
+#[derive(Clone)]
+pub struct DisplayLines {
+    original: Arc<Vec<String>>,
+    replaced: Range<usize>,
+    marked: Arc<[String]>,
+}
+
+impl DisplayLines {
+    pub fn len(&self) -> usize {
+        self.original.len() - self.replaced.len() + self.marked.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &String> {
+        self.original[..self.replaced.start]
+            .iter()
+            .chain(self.marked.iter())
+            .chain(self.original[self.replaced.end..].iter())
+    }
+
+    pub fn join(&self, separator: &str) -> String {
+        self.iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(separator)
+    }
+
+    pub fn get(&self, index: usize) -> Option<&String> {
+        if index < self.replaced.start {
+            self.original.get(index)
+        } else if index - self.replaced.start < self.marked.len() {
+            self.marked.get(index - self.replaced.start)
+        } else {
+            self.original
+                .get(index - self.marked.len() + self.replaced.len())
+        }
+    }
+}
+
+impl std::ops::Index<usize> for DisplayLines {
+    type Output = String;
+    fn index(&self, index: usize) -> &String {
+        self.get(index).expect("display line out of range")
+    }
+}
+
 pub struct SourceComposition {
     pub ranges: Vec<Range<usize>>,
     pub active: Range<usize>,
     pub text: String,
     pub selected: Range<usize>,
-    pub display: Arc<Vec<String>>,
+    pub display: DisplayLines,
     pub cursor: (usize, usize),
 }
 
@@ -62,9 +108,10 @@ pub enum SourceCommand {
     Outdent,
 }
 
-fn chars_in_lines(lines: &[String]) -> impl Iterator<Item = char> + '_ {
+fn chars_in_lines(lines: &DisplayLines) -> impl Iterator<Item = char> + '_ {
     lines.iter().enumerate().flat_map(move |(index, line)| {
-        line.chars().chain((index + 1 < lines.len()).then_some('\n'))
+        line.chars()
+            .chain((index + 1 < lines.len()).then_some('\n'))
     })
 }
 
@@ -96,7 +143,7 @@ fn byte_for_char(text: &str, offset: usize) -> Option<usize> {
     }
 }
 
-fn position_in_lines(lines: &[String], mut offset: usize) -> (usize, usize) {
+fn position_in_lines(lines: &DisplayLines, mut offset: usize) -> (usize, usize) {
     for (index, line) in lines.iter().enumerate() {
         let length = line.chars().count();
         if offset <= length {
@@ -189,12 +236,20 @@ impl WorkspaceView {
 
     /// Row geometry for hit testing and IME bounds: the block editor's while it is open.
     fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
-        if self.block_edit.is_some() { &self.block_rows } else { &self.source_rows }
+        if self.block_edit.is_some() {
+            &self.block_rows
+        } else {
+            &self.source_rows
+        }
     }
 
-    pub fn source_display_lines(&self) -> Arc<Vec<String>> {
+    pub fn source_display_lines(&self) -> DisplayLines {
         self.source_composition.as_ref().map_or_else(
-            || self.state.editor.lines.clone(),
+            || DisplayLines {
+                original: self.state.editor.lines.clone(),
+                replaced: 0..0,
+                marked: Arc::default(),
+            },
             |composition| composition.display.clone(),
         )
     }
@@ -212,7 +267,8 @@ impl WorkspaceView {
         };
         let mut ranges = composition.ranges[..composition.ranges.len() - 1].to_vec();
         if composition.selected.start != composition.selected.end {
-            let start = utf16_to_char(composition.text.chars(), composition.selected.start).unwrap();
+            let start =
+                utf16_to_char(composition.text.chars(), composition.selected.start).unwrap();
             let end = utf16_to_char(composition.text.chars(), composition.selected.end).unwrap();
             ranges.push(composition.active.start + start..composition.active.start + end);
         }
@@ -238,13 +294,13 @@ impl WorkspaceView {
     }
 
     pub fn release_source_drag(&mut self, button: MouseButton) {
-        let click = self
-            .source_click_after_composition
-            .take()
-            .map(|(event, released, in_block)| {
-                let released = released || event.button == button;
-                (event, released, in_block)
-            });
+        let click =
+            self.source_click_after_composition
+                .take()
+                .map(|(event, released, in_block)| {
+                    let released = released || event.button == button;
+                    (event, released, in_block)
+                });
         self.end_source_drag();
         self.source_click_after_composition = click;
     }
@@ -298,7 +354,8 @@ impl WorkspaceView {
                 // only trusted while the lines above it are untouched.
                 if let Some(edit) = &self.block_edit {
                     if self.state.editor.lines.len() <= edit.start_line
-                        || self.state.editor.offset_for_position((edit.start_line, 0)) != edit.start_offset
+                        || self.state.editor.offset_for_position((edit.start_line, 0))
+                            != edit.start_offset
                     {
                         self.discard_block_edit();
                         self.parse_now_and_refresh();
@@ -309,7 +366,9 @@ impl WorkspaceView {
                 if let Some(text) = self.state.editor.selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     if matches!(command, SourceCommand::Cut) {
-                        self.state.editor.delete_selection();
+                        if let Err(error) = self.state.editor.try_delete_selection() {
+                            self.error_banner = Some(error.into());
+                        }
                     }
                 }
             }
@@ -322,14 +381,23 @@ impl WorkspaceView {
             }
             SourceCommand::SelectAll => match self.block_edit.clone() {
                 Some(edit) => {
-                    let end = edit.end_line(self.state.editor.lines.len()).unwrap_or(edit.start_line);
-                    let stop = self.state.editor.offset_for_position((end, self.state.editor.line_len(end)));
-                    self.state.editor.set_selection_offsets(edit.start_offset, stop, false);
+                    let end = edit
+                        .end_line(self.state.editor.lines.len())
+                        .unwrap_or(edit.start_line);
+                    let stop = self
+                        .state
+                        .editor
+                        .offset_for_position((end, self.state.editor.line_len(end)));
+                    self.state
+                        .editor
+                        .set_selection_offsets(edit.start_offset, stop, false);
                 }
                 None => self.state.editor.select_all(),
             },
             SourceCommand::Delete => {
-                self.state.editor.delete_selection();
+                if let Err(error) = self.state.editor.try_delete_selection() {
+                    self.error_banner = Some(error.into());
+                }
             }
             SourceCommand::Bold => self.state.editor.toggle_bold(),
             SourceCommand::NumberedList => self.state.editor.toggle_numbered_list(),
@@ -386,12 +454,19 @@ impl WorkspaceView {
         }
         if self.block_edit.is_some() && self.source_composition.is_none() {
             let revision = self.state.editor.revision;
-            let at_start = || self.state.editor.selection().is_none()
-                && self.state.editor.offset_for_position(self.state.editor.cursor())
-                    == self.block_edit.as_ref().map_or(0, |e| e.start_offset);
+            let at_start = || {
+                self.state.editor.selection().is_none()
+                    && self
+                        .state
+                        .editor
+                        .offset_for_position(self.state.editor.cursor())
+                        == self.block_edit.as_ref().map_or(0, |e| e.start_offset)
+            };
             let at_end = || {
                 let edit = self.block_edit.as_ref().unwrap();
-                let end = edit.end_line(self.state.editor.lines.len()).unwrap_or(edit.start_line);
+                let end = edit
+                    .end_line(self.state.editor.lines.len())
+                    .unwrap_or(edit.start_line);
                 self.state.editor.selection().is_none()
                     && self.state.editor.cursor() == (end, self.state.editor.line_len(end))
             };
@@ -505,8 +580,11 @@ impl WorkspaceView {
                     self.state.editor.set_cursor(line, col);
                 }
             }
-            "backspace" => self.state.editor.delete_backward(),
-            "delete" => self.state.editor.delete_forward(),
+            "backspace" | "delete" => {
+                if let Err(error) = self.state.editor.try_delete(key == "backspace") {
+                    self.error_banner = Some(error.into());
+                }
+            }
             "enter" => self.state.editor.insert_newline(),
             "escape" => self.state.editor.clear_selection(),
             _ => return false,
@@ -755,7 +833,7 @@ impl WorkspaceView {
                         visual.physical_line_idx,
                         &self.state.editor.lines[visual.physical_line_idx],
                         &self.source_code_blocks,
-                        !self.state.doc().is_parse_stale(),
+                        !self.state.parse_is_stale(),
                         &spans,
                     );
                     let tokens = crate::views::editor::slice_tokens_for_visual_subline(
@@ -1134,14 +1212,18 @@ impl EntityInputHandler for WorkspaceView {
             .selection()
             .map_or(cursor..cursor, |(start, end)| start..end);
         Some(UTF16Selection {
-            range: char_to_utf16(chars_in_lines(&lines), range.start)..char_to_utf16(chars_in_lines(&lines), range.end),
+            range: char_to_utf16(chars_in_lines(&lines), range.start)
+                ..char_to_utf16(chars_in_lines(&lines), range.end),
             reversed: self.state.editor.selection_reversed(),
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let composition = self.source_composition.as_ref()?;
-        let start = char_to_utf16(chars_in_lines(&composition.display), composition.active.start);
+        let start = char_to_utf16(
+            chars_in_lines(&composition.display),
+            composition.active.start,
+        );
         Some(start..start + composition.text.encode_utf16().count())
     }
 
@@ -1217,6 +1299,7 @@ impl EntityInputHandler for WorkspaceView {
             cx.notify();
             return;
         }
+        self.cancel_source_composition();
         let revision = self.state.editor.revision;
         if let Err(error) = self
             .state
@@ -1227,7 +1310,6 @@ impl EntityInputHandler for WorkspaceView {
             cx.notify();
             return;
         }
-        self.cancel_source_composition();
         self.source_changed(revision, window, cx);
     }
 
@@ -1253,11 +1335,13 @@ impl EntityInputHandler for WorkspaceView {
         if replacement.len() > 8 * 1024 * 1024 {
             return;
         }
-        let original = self.state.editor.to_text();
+        let original = &self.state.editor.lines;
         let active = ranges.last().unwrap().clone();
+        let (first, start) = self.state.editor.position_for_offset(active.start);
+        let (last, end) = self.state.editor.position_for_offset(active.end);
         let (Some(a), Some(b)) = (
-            byte_for_char(&original, active.start),
-            byte_for_char(&original, active.end),
+            byte_for_char(&original[first], start),
+            byte_for_char(&original[last], end),
         ) else {
             return;
         };
@@ -1273,9 +1357,17 @@ impl EntityInputHandler for WorkspaceView {
         let Some(cursor_char) = utf16_to_char(replacement.chars(), selected.end) else {
             return;
         };
-        let mut display = original;
-        display.replace_range(a..b, &replacement);
-        let display = Arc::new(display.split('\n').map(str::to_owned).collect::<Vec<_>>());
+        let mut marked = replacement
+            .split('\n')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        marked[0].insert_str(0, &original[first][..a]);
+        marked.last_mut().unwrap().push_str(&original[last][b..]);
+        let display = DisplayLines {
+            original: original.clone(),
+            replaced: first..last + 1,
+            marked: marked.into(),
+        };
         let cursor = position_in_lines(&display, active.start + cursor_char);
         self.source_composition = Some(SourceComposition {
             ranges,
@@ -1434,7 +1526,10 @@ mod source_link_tests {
         // Clicking "and" (col 5) must not match `[b](...)`.
         assert_eq!(source_link_at(line, 5), None);
         // Clicking inside `[b](...)` (col 9) must match.
-        assert_eq!(source_link_at(line, 9).as_deref(), Some("https://example.com"));
+        assert_eq!(
+            source_link_at(line, 9).as_deref(),
+            Some("https://example.com")
+        );
     }
 
     #[test]

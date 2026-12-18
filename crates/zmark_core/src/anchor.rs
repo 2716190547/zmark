@@ -23,12 +23,19 @@ impl SourceAnchor {
 #[derive(Debug, Clone, Default)]
 pub struct SyncScrollMap {
     anchors: Vec<SourceAnchor>,
+    ordered_ends: bool,
 }
 
 impl SyncScrollMap {
     pub fn new(mut anchors: Vec<SourceAnchor>) -> Self {
         anchors.sort_by_key(|a| a.source_line_start);
-        Self { anchors }
+        let ordered_ends = anchors
+            .windows(2)
+            .all(|pair| pair[0].source_line_end <= pair[1].source_line_end);
+        Self {
+            anchors,
+            ordered_ends,
+        }
     }
 
     pub fn anchors(&self) -> &[SourceAnchor] {
@@ -51,7 +58,14 @@ impl SyncScrollMap {
             return (last.block_index, 1.0);
         }
 
-        for i in 0..self.anchors.len() {
+        let first_possible = if self.ordered_ends {
+            self.anchors
+                .partition_point(|a| a.source_line_end < line)
+                .saturating_sub(1)
+        } else {
+            0
+        };
+        for i in first_possible..self.anchors.len() {
             let curr = &self.anchors[i];
             if line >= curr.source_line_start && line <= curr.source_line_end {
                 let progress = if curr.source_line_end == curr.source_line_start {
@@ -78,20 +92,31 @@ impl SyncScrollMap {
         (last.block_index, 1.0)
     }
 
+    fn block_position(&self, block: usize) -> usize {
+        if self
+            .anchors
+            .get(block)
+            .is_some_and(|a| a.block_index == block)
+        {
+            return block;
+        }
+        self.anchors
+            .iter()
+            .position(|a| a.block_index == block)
+            .unwrap_or(self.anchors.len() - 1)
+    }
+
     /// Translates preview block index and inner progress back to estimated source line.
     pub fn preview_to_source_line(&self, block_index: usize, progress: f32) -> usize {
         if self.anchors.is_empty() {
             return 1;
         }
 
-        let anchor = self
-            .anchors
-            .iter()
-            .find(|a| a.block_index == block_index)
-            .unwrap_or_else(|| &self.anchors[self.anchors.len() - 1]);
-
+        let anchor = &self.anchors[self.block_position(block_index)];
         let p = progress.clamp(0.0, 1.0);
-        let span = (anchor.source_line_end.saturating_sub(anchor.source_line_start)) as f32;
+        let span = (anchor
+            .source_line_end
+            .saturating_sub(anchor.source_line_start)) as f32;
         anchor.source_line_start + (span * p).round() as usize
     }
 
@@ -103,11 +128,7 @@ impl SyncScrollMap {
             return 1.0;
         }
 
-        let idx = self
-            .anchors
-            .iter()
-            .position(|a| a.block_index == block_index)
-            .unwrap_or(self.anchors.len() - 1);
+        let idx = self.block_position(block_index);
         let anchor = &self.anchors[idx];
         let p = progress.clamp(0.0, 1.0);
         let start = anchor.source_line_start as f32;

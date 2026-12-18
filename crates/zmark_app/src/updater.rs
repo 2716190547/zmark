@@ -4,7 +4,6 @@
 //! trusted. `notes` is deliberately not part of the signed payload and is not
 //! shown in the UI in this release.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -162,10 +161,6 @@ pub fn verify_manifest_with_key(
     )
 }
 
-pub fn verify_manifest(manifest: &ReleaseManifest) -> Result<(), UpdateError> {
-    verify_manifest_with_key(manifest, UPDATE_PUBLIC_KEY_HEX)
-}
-
 /// Parses a release version without build metadata.
 fn parse_semver(version: &str) -> Option<semver::Version> {
     let parsed = semver::Version::parse(version).ok()?;
@@ -176,11 +171,10 @@ fn parse_semver(version: &str) -> Option<semver::Version> {
 /// Prerelease/build suffixes are rejected.
 pub fn parse_version(version: &str) -> Option<[u64; 3]> {
     let parsed = parse_semver(version)?;
-    parsed.pre.is_empty().then_some([parsed.major, parsed.minor, parsed.patch])
-}
-
-pub fn compare_versions(current: &str, candidate: &str) -> Option<Ordering> {
-    Some(parse_version(candidate)?.cmp(&parse_version(current)?))
+    parsed
+        .pre
+        .is_empty()
+        .then_some([parsed.major, parsed.minor, parsed.patch])
 }
 
 /// Only a strictly newer, well-formed stable version is installable on the stable channel.
@@ -202,6 +196,22 @@ pub fn is_newer_for_channel(current: &str, candidate: &str, include_beta: bool) 
         return false;
     }
     cand > cur
+}
+
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hex::encode(hash.finish()))
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -512,24 +522,22 @@ pub(crate) fn pick_best_candidate(
         .filter(|(manifest, _)| {
             is_newer_for_channel(current_version, &manifest.version, include_beta)
         })
-        .max_by(|(a, _), (b, _)| {
-            parse_semver(&a.version)
-                .cmp(&parse_semver(&b.version))
-        })
+        .max_by(|(a, _), (b, _)| parse_semver(&a.version).cmp(&parse_semver(&b.version)))
 }
 
-#[cfg(not(target_os = "windows"))]
 fn fetch_verified_feed(
     feed_url: &str,
     default_feed_url: &str,
     gitee_fallback: Option<&str>,
     is_latest_api: bool,
+    is_windows: bool,
     feed_path: &Path,
     public_key_hex: &str,
+    download: &impl Fn(&str, &Path, &str, &str) -> Result<(), UpdateError>,
 ) -> Result<(ReleaseManifest, bool), UpdateError> {
     let mut from_mirror = false;
     let mut mirror_version = None;
-    if let Err(primary_error) = download_to(feed_url, feed_path, "30", "65536") {
+    if let Err(primary_error) = download(feed_url, feed_path, "30", "65536") {
         if feed_url != default_feed_url {
             return Err(primary_error);
         }
@@ -537,14 +545,14 @@ fn fetch_verified_feed(
             return Err(primary_error);
         };
         if is_latest_api {
-            download_to(fallback_url, feed_path, "30", "1048576")?;
+            download(fallback_url, feed_path, "30", "1048576")?;
             let metadata =
                 std::fs::read_to_string(feed_path).map_err(|e| UpdateError::Io(e.to_string()))?;
-            let (url, version) = gitee_latest_feed(&metadata, false)?;
-            download_to(&url, feed_path, "30", "65536")?;
+            let (url, version) = gitee_latest_feed(&metadata, is_windows)?;
+            download(&url, feed_path, "30", "65536")?;
             mirror_version = Some(version);
         } else {
-            download_to(fallback_url, feed_path, "30", "65536")?;
+            download(fallback_url, feed_path, "30", "65536")?;
         }
         from_mirror = true;
     }
@@ -561,33 +569,23 @@ fn fetch_verified_feed(
     Ok((manifest, from_mirror))
 }
 
-/// Downloads, verifies and stages an update. Never installs anything: the
-/// restart helper performs the swap once the process exits.
-#[cfg(not(target_os = "windows"))]
-pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, UpdateError> {
-    if !config.enabled {
-        return Ok(None);
-    }
-    let target = config
-        .target_bundle
-        .as_ref()
-        .ok_or_else(|| UpdateError::Io("no target bundle configured".into()))?;
-    let feed_path = config
-        .staging_root
-        .clone()
-        .unwrap_or_else(|| target.parent().unwrap_or(Path::new(".")).to_path_buf())
-        .join(format!(".ZMark.feed.{}.json", std::process::id()));
-    if let Some(parent) = feed_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| UpdateError::Io(e.to_string()))?;
-    }
-
+pub(crate) fn fetch_best_candidate(
+    config: &UpdateConfig,
+    default_feed_url: &str,
+    default_beta_feed_url: &str,
+    is_windows: bool,
+    feed_path: &Path,
+    download: &impl Fn(&str, &Path, &str, &str) -> Result<(), UpdateError>,
+) -> Result<Option<(ReleaseManifest, bool)>, UpdateError> {
     let stable_res = fetch_verified_feed(
         &config.feed_url,
-        UPDATE_FEED_URL,
+        default_feed_url,
         Some(GITEE_RELEASE_API),
         true,
-        &feed_path,
+        is_windows,
+        feed_path,
         &config.public_key_hex,
+        download,
     );
     let mut candidates = Vec::new();
     let stable_err = match stable_res {
@@ -604,11 +602,13 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
     if config.include_beta && !config.beta_feed_url.is_empty() {
         match fetch_verified_feed(
             &config.beta_feed_url,
-            BETA_FEED_URL,
+            default_beta_feed_url,
             None,
             false,
-            &feed_path,
+            is_windows,
+            feed_path,
             &config.public_key_hex,
+            download,
         ) {
             Ok(item) => candidates.push(item),
             Err(err @ UpdateError::BadSignature) | Err(err @ UpdateError::NoPublicKey) => {
@@ -624,8 +624,38 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
         return Err(err);
     }
 
-    let Some((manifest, from_mirror)) =
-        pick_best_candidate(&config.current_version, config.include_beta, candidates)
+    Ok(pick_best_candidate(
+        &config.current_version,
+        config.include_beta,
+        candidates,
+    ))
+}
+
+/// Downloads, verifies and stages an update. Never installs anything: the
+/// restart helper performs the swap once the process exits.
+#[cfg(not(target_os = "windows"))]
+pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, UpdateError> {
+    if !config.enabled {
+        return Ok(None);
+    }
+    let target = config
+        .target_bundle
+        .as_ref()
+        .ok_or_else(|| UpdateError::Io("no target bundle configured".into()))?;
+    let feed_dir = tempfile::Builder::new()
+        .prefix("zmark-feed-")
+        .tempdir()
+        .map_err(|e| UpdateError::Io(e.to_string()))?;
+    let feed_path = feed_dir.path().join("feed.json");
+
+    let Some((manifest, from_mirror)) = fetch_best_candidate(
+        config,
+        UPDATE_FEED_URL,
+        BETA_FEED_URL,
+        false,
+        &feed_path,
+        &download_to,
+    )?
     else {
         return Ok(None);
     };
@@ -663,8 +693,8 @@ pub fn run_check(config: &UpdateConfig) -> Result<Option<PreparedUpdate>, Update
             })?;
         }
     }
-    let zip_bytes = std::fs::read(&zip_path).map_err(|e| UpdateError::Io(e.to_string()))?;
-    if sha256_hex(&zip_bytes) != manifest.sha256.to_lowercase() {
+    let digest = file_sha256(&zip_path).map_err(|e| UpdateError::Io(e.to_string()))?;
+    if digest != manifest.sha256.to_lowercase() {
         let _ = std::fs::remove_dir_all(&staging_root);
         return Err(UpdateError::HashMismatch);
     }
@@ -842,7 +872,9 @@ mod tests {
         assert!(gitee_latest_feed(r#"{"tag_name":"v../../evil"}"#, false).is_err());
         let (mut manifest, _) = signed_manifest();
         manifest.version = version;
-        manifest.url = "https://github.com/2716190547/zmark/releases/download/v0.2.5/ZMark-0.2.5-setup.exe".into();
+        manifest.url =
+            "https://github.com/2716190547/zmark/releases/download/v0.2.5/ZMark-0.2.5-setup.exe"
+                .into();
         assert_eq!(gitee_asset_url(&manifest, true).as_deref(), Some("https://gitee.com/zeng_sc/zmark-releases/releases/download/v0.2.5/ZMark-0.2.5-setup.exe"));
         assert!(gitee_asset_url(&manifest, false).is_none());
         manifest.url.push_str("?redirect=evil");
@@ -854,14 +886,11 @@ mod tests {
         let (mut manifest, _) = signed_manifest();
         manifest.version = "0.2.2".into();
         manifest.url =
-            "https://github.com/2716190547/zmark/releases/download/v0.2.2/ZMark-0.2.2.zip"
-                .into();
+            "https://github.com/2716190547/zmark/releases/download/v0.2.2/ZMark-0.2.2.zip".into();
         let metadata = serde_json::json!({"assets": [{"id": 726074161u64, "name": "ZMark-0.2.2.zip", "browser_download_url": manifest.url, "state": "uploaded"}]});
         assert_eq!(
             github_asset_api_url(&manifest, &metadata).as_deref(),
-            Some(
-                "https://api.github.com/repos/2716190547/zmark/releases/assets/726074161"
-            )
+            Some("https://api.github.com/repos/2716190547/zmark/releases/assets/726074161")
         );
         manifest.url.push_str("?unexpected=1");
         assert!(github_asset_api_url(&manifest, &metadata).is_none());
@@ -904,7 +933,11 @@ mod tests {
     fn beta_updates_are_opt_in_and_stable_supersedes_beta() {
         assert!(!is_newer_for_channel("0.2.16", "0.2.17-beta.1", false));
         assert!(is_newer_for_channel("0.2.16", "0.2.17-beta.1", true));
-        assert!(is_newer_for_channel("0.2.17-beta.2", "0.2.17-beta.10", true));
+        assert!(is_newer_for_channel(
+            "0.2.17-beta.2",
+            "0.2.17-beta.10",
+            true
+        ));
         assert!(is_newer_for_channel("0.2.17-beta.1", "0.2.17", false));
         assert!(!is_newer_for_channel("0.2.17", "0.2.17-beta.10", true));
         assert!(!is_newer_for_channel("0.2.16", "0.2.17-beta.01", true));
@@ -973,6 +1006,17 @@ mod tests {
             verify_manifest_with_key(&bad_hex, &public_key).unwrap_err(),
             UpdateError::BadHex
         );
+    }
+
+    #[test]
+    fn streamed_digest_handles_empty_and_partial_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("archive");
+        for len in [0, 64 * 1024, 128 * 1024 + 3] {
+            let content = vec![0x5a; len];
+            std::fs::write(&path, &content).unwrap();
+            assert_eq!(file_sha256(&path).unwrap(), sha256_hex(&content));
+        }
     }
 
     #[test]

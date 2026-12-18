@@ -1,9 +1,9 @@
-use gpui::prelude::*;
-use gpui::*;
-use std::sync::Arc;
 use crate::editor_engine::VisualLine;
 use crate::theme::ThemeColors;
 use crate::views::ui_rem;
+use gpui::prelude::*;
+use gpui::*;
+use std::sync::Arc;
 
 pub fn calculate_line_row_height(font_size: f32, line_height: f32) -> f32 {
     let lh = zmark_core::config::Preferences::sanitize_line_height(line_height);
@@ -11,13 +11,29 @@ pub fn calculate_line_row_height(font_size: f32, line_height: f32) -> f32 {
 }
 
 mod tokenizer;
-pub use tokenizer::{spans_to_code_tokens, tokenize_inline, tokenize_markdown_line, MarkdownToken, MarkdownTokenKind};
+pub use tokenizer::{
+    spans_to_code_tokens, tokenize_inline, tokenize_markdown_line, MarkdownToken, MarkdownTokenKind,
+};
 
-pub(crate) fn render_markdown_token_element(tok: &MarkdownToken, theme: &ThemeColors, selection: &[std::ops::Range<usize>]) -> impl IntoElement {
-    let highlights: Vec<_> = selection.iter().map(|range| (
-        char_index_to_byte_offset(&tok.text, range.start)..char_index_to_byte_offset(&tok.text, range.end),
-        HighlightStyle { color: Some(theme.text_selection_foreground()), background_color: Some(theme.selection_bg()), ..Default::default() },
-    )).collect();
+pub(crate) fn render_markdown_token_element(
+    tok: &MarkdownToken,
+    theme: &ThemeColors,
+    selection: &[std::ops::Range<usize>],
+) -> impl IntoElement {
+    let highlights: Vec<_> = selection
+        .iter()
+        .map(|range| {
+            (
+                char_index_to_byte_offset(&tok.text, range.start)
+                    ..char_index_to_byte_offset(&tok.text, range.end),
+                HighlightStyle {
+                    color: Some(theme.text_selection_foreground()),
+                    background_color: Some(theme.selection_bg()),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
     let mut el = div().child(StyledText::new(tok.text.clone()).with_highlights(highlights));
     match tok.kind {
         MarkdownTokenKind::Keyword => {
@@ -41,10 +57,14 @@ pub(crate) fn render_markdown_token_element(tok: &MarkdownToken, theme: &ThemeCo
         MarkdownTokenKind::HeadingPrefix => {
             // The marker is structure, not emphasis: keep it quiet so the heading
             // text itself carries the weight.
-            el = el.text_color(theme.syntax_heading).font_weight(FontWeight::NORMAL);
+            el = el
+                .text_color(theme.syntax_heading)
+                .font_weight(FontWeight::NORMAL);
         }
         MarkdownTokenKind::HeadingText => {
-            el = el.text_color(theme.syntax_heading).font_weight(FontWeight::BOLD);
+            el = el
+                .text_color(theme.syntax_heading)
+                .font_weight(FontWeight::BOLD);
         }
         MarkdownTokenKind::BlockquotePrefix | MarkdownTokenKind::BlockquoteText => {
             el = el.text_color(theme.text_muted);
@@ -53,27 +73,32 @@ pub(crate) fn render_markdown_token_element(tok: &MarkdownToken, theme: &ThemeCo
             el = el.text_color(theme.syntax_bullet);
         }
         MarkdownTokenKind::InlineCode => {
-            el = el.text_color(theme.syntax_emphasis)
+            el = el
+                .text_color(theme.syntax_emphasis)
                 .bg(theme.code_bg)
                 .rounded(px(3.))
                 .px(px(4.));
         }
         MarkdownTokenKind::InlineCodeSplitLeft => {
-            el = el.text_color(theme.syntax_emphasis)
+            el = el
+                .text_color(theme.syntax_emphasis)
                 .bg(theme.code_bg)
                 .rounded_l(px(3.))
                 .pl(px(4.))
                 .pr_0();
         }
         MarkdownTokenKind::InlineCodeSplitRight => {
-            el = el.text_color(theme.syntax_emphasis)
+            el = el
+                .text_color(theme.syntax_emphasis)
                 .bg(theme.code_bg)
                 .rounded_r(px(3.))
                 .pr(px(4.))
                 .pl_0();
         }
         MarkdownTokenKind::Bold => {
-            el = el.text_color(theme.syntax_emphasis).font_weight(FontWeight::BOLD);
+            el = el
+                .text_color(theme.syntax_emphasis)
+                .font_weight(FontWeight::BOLD);
         }
         MarkdownTokenKind::LinkText | MarkdownTokenKind::LinkUrl => {
             el = el.text_color(theme.syntax_link).underline();
@@ -96,37 +121,103 @@ pub fn physical_line_tokens(
     text: &str,
     blocks: &[zmark_core::ast::ParsedCodeBlock],
     ast_in_sync: bool,
-    spans: &std::collections::HashMap<zmark_core::syntax::CodeKey, Arc<[zmark_core::syntax::SyntaxSpan]>>,
+    spans: &std::collections::HashMap<
+        zmark_core::syntax::CodeKey,
+        Arc<[zmark_core::syntax::SyntaxSpan]>,
+    >,
 ) -> Vec<MarkdownToken> {
-    let Some(block) = blocks.iter().find(|block| index >= block.fence_open_line && index <= block.fence_close_line.unwrap_or_else(|| block.lines.last().map_or(block.fence_open_line, |line| line.source_line_idx))) else {
+    let Some(block) = blocks.iter().find(|block| {
+        index >= block.fence_open_line
+            && index
+                <= block.fence_close_line.unwrap_or_else(|| {
+                    block
+                        .lines
+                        .last()
+                        .map_or(block.fence_open_line, |line| line.source_line_idx)
+                })
+    }) else {
         return tokenize_markdown_line(text);
     };
-    let plain = |kind| vec![MarkdownToken { text: text.to_owned(), kind }];
-    if !ast_in_sync { return plain(MarkdownTokenKind::CodeText); }
-    if block.child_path != "source-file" && (index == block.fence_open_line || block.fence_close_line == Some(index)) { return plain(MarkdownTokenKind::CodeDelimiter); }
-    let Some(mapping) = block.lines.iter().find(|line| line.source_line_idx == index).filter(|_| block.is_valid) else { return plain(MarkdownTokenKind::CodeText); };
-    let Some(spans) = spans.get(&block.key) else { return plain(MarkdownTokenKind::CodeText); };
-    let line_spans: Vec<_> = spans.iter().filter_map(|span| {
-        let start = span.range.start.max(mapping.payload_range.start);
-        let end = span.range.end.min(mapping.payload_range.end);
-        (start < end).then_some(zmark_core::syntax::SyntaxSpan { range: start.saturating_sub(mapping.payload_range.start)..end.saturating_sub(mapping.payload_range.start), role: span.role })
-    }).collect();
-    let Some((prefix, code)) = text.get(..mapping.prefix_len).zip(text.get(mapping.prefix_len..)) else { return plain(MarkdownTokenKind::CodeText); };
+    let plain = |kind| {
+        vec![MarkdownToken {
+            text: text.to_owned(),
+            kind,
+        }]
+    };
+    if !ast_in_sync {
+        return plain(MarkdownTokenKind::CodeText);
+    }
+    if block.child_path != "source-file"
+        && (index == block.fence_open_line || block.fence_close_line == Some(index))
+    {
+        return plain(MarkdownTokenKind::CodeDelimiter);
+    }
+    let Some(mapping) = block
+        .lines
+        .iter()
+        .find(|line| line.source_line_idx == index)
+        .filter(|_| block.is_valid)
+    else {
+        return plain(MarkdownTokenKind::CodeText);
+    };
+    let Some(spans) = spans.get(&block.key) else {
+        return plain(MarkdownTokenKind::CodeText);
+    };
+    let line_spans: Vec<_> = spans
+        .iter()
+        .filter_map(|span| {
+            let start = span.range.start.max(mapping.payload_range.start);
+            let end = span.range.end.min(mapping.payload_range.end);
+            (start < end).then_some(zmark_core::syntax::SyntaxSpan {
+                range: start.saturating_sub(mapping.payload_range.start)
+                    ..end.saturating_sub(mapping.payload_range.start),
+                role: span.role,
+            })
+        })
+        .collect();
+    let Some((prefix, code)) = text
+        .get(..mapping.prefix_len)
+        .zip(text.get(mapping.prefix_len..))
+    else {
+        return plain(MarkdownTokenKind::CodeText);
+    };
     let mut tokens = Vec::new();
-    if !prefix.is_empty() { tokens.push(MarkdownToken { text: prefix.to_owned(), kind: MarkdownTokenKind::Plain }); }
+    if !prefix.is_empty() {
+        tokens.push(MarkdownToken {
+            text: prefix.to_owned(),
+            kind: MarkdownTokenKind::Plain,
+        });
+    }
     tokens.extend(spans_to_code_tokens(code, &line_spans));
     tokens
 }
 
 pub const EDITOR_CONTAINER_PADDING_X: f32 = 28.0; // 32px total with the row inset
-pub const EDITOR_ROW_PADDING_X: f32 = 4.0;        // row px_1
+pub const EDITOR_ROW_PADDING_X: f32 = 4.0; // row px_1
 pub const EDITOR_GUTTER_MARGIN_RIGHT: f32 = 8.0;
 
-pub fn editor_gutter_width(text_system: &gpui::WindowTextSystem, line_count: usize, font_size: f32) -> f32 {
+pub fn editor_gutter_width(
+    text_system: &gpui::WindowTextSystem,
+    line_count: usize,
+    font_size: f32,
+) -> f32 {
     let digits = line_count.max(1).to_string().len();
     let text = "8".repeat(digits);
-    let run = gpui::TextRun { len: text.len(), font: gpui::font(crate::platform::mono_font()), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-    f32::from(text_system.shape_line(text.into(), gpui::px(font_size * 0.85), &[run], None).width).ceil() + 2.0
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: gpui::font(crate::platform::mono_font()),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        text_system
+            .shape_line(text.into(), gpui::px(font_size * 0.85), &[run], None)
+            .width,
+    )
+    .ceil()
+        + 2.0
 }
 
 /// Whether a visual line should render its gutter number.
@@ -145,11 +236,6 @@ pub fn char_index_to_byte_offset(s: &str, char_idx: usize) -> usize {
         .unwrap_or(s.len())
 }
 
-pub fn byte_offset_to_char_index(s: &str, byte_offset: usize) -> usize {
-    let clamped = byte_offset.min(s.len());
-    s[..clamped].chars().count()
-}
-
 pub fn token_paddings(kind: &MarkdownTokenKind) -> (f32, f32) {
     match kind {
         MarkdownTokenKind::InlineCode => (4.0, 4.0),
@@ -160,15 +246,34 @@ pub fn token_paddings(kind: &MarkdownTokenKind) -> (f32, f32) {
 }
 
 /// Character boundary positions use the same font weights and pill insets as painting.
-pub fn token_char_positions(text_system: &gpui::WindowTextSystem, tokens: &[MarkdownToken], font_size: f32) -> Vec<f32> {
-    let count = tokens.iter().map(|token| token.text.chars().count()).sum::<usize>();
+pub fn token_char_positions(
+    text_system: &gpui::WindowTextSystem,
+    tokens: &[MarkdownToken],
+    font_size: f32,
+) -> Vec<f32> {
+    let count = tokens
+        .iter()
+        .map(|token| token.text.chars().count())
+        .sum::<usize>();
     let mut positions = vec![0.0; count + 1];
     let mut index = 0;
     let mut x = 0.0;
     for token in tokens {
         let mut font = gpui::font(crate::platform::mono_font());
-        if matches!(token.kind, MarkdownTokenKind::Bold | MarkdownTokenKind::HeadingText) { font.weight = FontWeight::BOLD; }
-        let run = TextRun { len: token.text.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+        if matches!(
+            token.kind,
+            MarkdownTokenKind::Bold | MarkdownTokenKind::HeadingText
+        ) {
+            font.weight = FontWeight::BOLD;
+        }
+        let run = TextRun {
+            len: token.text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
         let shaped = text_system.shape_line(token.text.clone().into(), px(font_size), &[run], None);
         let (left, right) = token_paddings(&token.kind);
         for (byte, _) in token.text.char_indices() {
@@ -183,20 +288,44 @@ pub fn token_char_positions(text_system: &gpui::WindowTextSystem, tokens: &[Mark
 }
 
 pub fn closest_char_position(positions: &[f32], x: f32) -> usize {
-    positions.iter().enumerate().min_by(|(_, a), (_, b)| (**a - x).abs().total_cmp(&(**b - x).abs())).map_or(0, |(index, _)| index)
+    positions
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| (**a - x).abs().total_cmp(&(**b - x).abs()))
+        .map_or(0, |(index, _)| index)
 }
 
-pub fn calculate_cursor_x_offset_tokens(text_system: &gpui::WindowTextSystem, tokens: &[MarkdownToken], char_col: usize, font_size: f32) -> f32 {
+pub fn calculate_cursor_x_offset_tokens(
+    text_system: &gpui::WindowTextSystem,
+    tokens: &[MarkdownToken],
+    char_col: usize,
+    font_size: f32,
+) -> f32 {
     let positions = token_char_positions(text_system, tokens, font_size);
     positions[char_col.min(positions.len() - 1)]
 }
 
-pub fn calculate_click_char_col_tokens(text_system: &gpui::WindowTextSystem, tokens: &[MarkdownToken], x_offset: f32, font_size: f32) -> usize {
-    closest_char_position(&token_char_positions(text_system, tokens, font_size), x_offset)
+pub fn calculate_click_char_col_tokens(
+    text_system: &gpui::WindowTextSystem,
+    tokens: &[MarkdownToken],
+    x_offset: f32,
+    font_size: f32,
+) -> usize {
+    closest_char_position(
+        &token_char_positions(text_system, tokens, font_size),
+        x_offset,
+    )
 }
 
-pub fn compute_char_pixel_widths(text_system: &gpui::WindowTextSystem, tokens: &[MarkdownToken], font_size: f32) -> Vec<f32> {
-    token_char_positions(text_system, tokens, font_size).windows(2).map(|pair| (pair[1] - pair[0]).max(0.0)).collect()
+pub fn compute_char_pixel_widths(
+    text_system: &gpui::WindowTextSystem,
+    tokens: &[MarkdownToken],
+    font_size: f32,
+) -> Vec<f32> {
+    token_char_positions(text_system, tokens, font_size)
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).max(0.0))
+        .collect()
 }
 
 /// Wraps a physical line into visual lines using actual layout metrics (font advance, Tab width,
@@ -245,8 +374,6 @@ pub fn wrap_line_to_visual_layout(
     )
     .0
 }
-
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineVisualSpan {
@@ -312,17 +439,30 @@ impl MonoMetrics {
         let cjk_sample = "中中中中中";
         let ascii_width = (f32::from(
             text_system
-                .shape_line(ascii_sample.into(), px(font_size), &[run(ascii_sample.len())], None)
+                .shape_line(
+                    ascii_sample.into(),
+                    px(font_size),
+                    &[run(ascii_sample.len())],
+                    None,
+                )
                 .width,
         ) / 10.0)
             .max((font_size * 0.5).max(1.0));
         let cjk_width = (f32::from(
             text_system
-                .shape_line(cjk_sample.into(), px(font_size), &[run(cjk_sample.len())], None)
+                .shape_line(
+                    cjk_sample.into(),
+                    px(font_size),
+                    &[run(cjk_sample.len())],
+                    None,
+                )
                 .width,
         ) / 5.0)
             .max(ascii_width);
-        Self { ascii_width, cjk_width }
+        Self {
+            ascii_width,
+            cjk_width,
+        }
     }
 
     fn char_width(self, ch: char) -> f32 {
@@ -379,7 +519,8 @@ fn shape_single_line_with_budget(
     let use_fast_path = line.len() > MAX_CORE_TEXT_SHAPE_BYTES
         || (total_lines > MAX_SYNC_SHAPE_LINES && (is_fenced || i >= MAX_SYNC_SHAPE_LINES));
     if use_fast_path {
-        let metrics = *mono_metrics.get_or_insert_with(|| MonoMetrics::measure(text_system, font_size));
+        let metrics =
+            *mono_metrics.get_or_insert_with(|| MonoMetrics::measure(text_system, font_size));
         return wrap_line_fast_monospace(i, line, is_fenced, max_width_px, metrics);
     }
     shape_single_line(text_system, i, line, is_fenced, max_width_px, font_size)
@@ -486,6 +627,25 @@ impl DocumentLayoutCache {
         max_width_px: f32,
         font_size: f32,
     ) -> Vec<VisualLine> {
+        self.update_rows(
+            text_system,
+            lines.len(),
+            |index| &lines[index],
+            fenced_lines,
+            max_width_px,
+            font_size,
+        )
+    }
+
+    pub(crate) fn update_rows<'a>(
+        &mut self,
+        text_system: &gpui::WindowTextSystem,
+        total_lines: usize,
+        row: impl Fn(usize) -> &'a str,
+        fenced_lines: &[bool],
+        max_width_px: f32,
+        font_size: f32,
+    ) -> Vec<VisualLine> {
         let width_bits = max_width_px.round().to_bits();
         let font_bits = crate::platform::font_layout_key(font_size);
 
@@ -501,15 +661,15 @@ impl DocumentLayoutCache {
 
         let mut shaped_count = 0;
         let mut reused_count = 0;
-        let total_lines = lines.len();
+
         let mut mono_metrics: Option<MonoMetrics> = None;
 
         let old_entries = std::mem::take(&mut self.entries);
-        let mut new_entries = Vec::with_capacity(lines.len());
+        let mut new_entries = Vec::with_capacity(total_lines);
 
-        if !font_changed && old_entries.len() == lines.len() {
-            for (i, ((line, &is_fenced), old)) in lines
-                .iter()
+        if !font_changed && old_entries.len() == total_lines {
+            for (i, ((line, &is_fenced), old)) in (0..total_lines)
+                .map(&row)
                 .zip(fenced_lines.iter())
                 .zip(old_entries.into_iter())
                 .enumerate()
@@ -560,20 +720,20 @@ impl DocumentLayoutCache {
             };
 
             let mut prefix = 0;
-            while prefix < lines.len()
+            while prefix < total_lines
                 && prefix < old_entries.len()
-                && matches(&old_entries[prefix], &lines[prefix], fenced_lines[prefix])
+                && matches(&old_entries[prefix], row(prefix), fenced_lines[prefix])
             {
                 prefix += 1;
             }
 
             let mut suffix = 0;
-            while suffix < (lines.len() - prefix)
+            while suffix < (total_lines - prefix)
                 && suffix < (old_entries.len() - prefix)
                 && matches(
                     &old_entries[old_entries.len() - 1 - suffix],
-                    &lines[lines.len() - 1 - suffix],
-                    fenced_lines[lines.len() - 1 - suffix],
+                    row(total_lines - 1 - suffix),
+                    fenced_lines[total_lines - 1 - suffix],
                 )
             {
                 suffix += 1;
@@ -585,7 +745,7 @@ impl DocumentLayoutCache {
                 let (entry, is_reused) = evaluate_matching_line(
                     old,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     width_changed,
@@ -602,12 +762,12 @@ impl DocumentLayoutCache {
                 }
             }
 
-            let middle_end = lines.len() - suffix;
+            let middle_end = total_lines - suffix;
             for i in prefix..middle_end {
                 new_entries.push(shape_single_line_with_budget(
                     text_system,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     max_width_px,
@@ -622,7 +782,7 @@ impl DocumentLayoutCache {
                 let (entry, is_reused) = evaluate_matching_line(
                     old,
                     i,
-                    &lines[i],
+                    row(i),
                     fenced_lines[i],
                     total_lines,
                     width_changed,
@@ -639,8 +799,8 @@ impl DocumentLayoutCache {
                 }
             }
         } else {
-            for (i, (line, &is_fenced)) in lines
-                .iter()
+            for (i, (line, &is_fenced)) in (0..total_lines)
+                .map(&row)
                 .zip(fenced_lines.iter())
                 .enumerate()
             {
@@ -666,11 +826,20 @@ impl DocumentLayoutCache {
 
         let mut visual_lines = Vec::new();
         let mut offset = 0;
-        self.line_offsets = Arc::new(self.entries.iter().map(|entry| {
-            let start = offset;
-            offset += entry.spans.last().map_or(0, |span| span.char_start + span.char_len) + 1;
-            start
-        }).collect());
+        self.line_offsets = Arc::new(
+            self.entries
+                .iter()
+                .map(|entry| {
+                    let start = offset;
+                    offset += entry
+                        .spans
+                        .last()
+                        .map_or(0, |span| span.char_start + span.char_len)
+                        + 1;
+                    start
+                })
+                .collect(),
+        );
         for (phys_idx, entry) in self.entries.iter().enumerate() {
             for (subline_idx, span) in entry.spans.iter().enumerate() {
                 visual_lines.push(VisualLine {
@@ -731,7 +900,12 @@ pub fn slice_tokens_for_visual_subline(
             let c_start = sub_start.saturating_sub(tok_start);
             let c_end = (sub_end.saturating_sub(tok_start)).min(tok_char_count);
             if c_end > c_start {
-                let sub_text: String = tok.text.chars().skip(c_start).take(c_end - c_start).collect();
+                let sub_text: String = tok
+                    .text
+                    .chars()
+                    .skip(c_start)
+                    .take(c_end - c_start)
+                    .collect();
                 let kind = match tok.kind {
                     MarkdownTokenKind::InlineCode => {
                         let is_start = c_start == 0;
@@ -759,8 +933,114 @@ pub fn slice_tokens_for_visual_subline(
     sliced
 }
 
+pub(crate) fn append_source_row_layers(
+    row: Div,
+    row_offset: usize,
+    sub_len: usize,
+    row_h: f32,
+    font_size: f32,
+    positions: &[f32],
+    tokens: &[MarkdownToken],
+    selection_ranges: &[std::ops::Range<usize>],
+    marked_range: Option<&std::ops::Range<usize>>,
+    caret_x: Option<f32>,
+    debug_vis_idx: Option<usize>,
+    theme: &ThemeColors,
+) -> Div {
+    let selection_quads: Vec<_> = selection_ranges
+        .iter()
+        .filter_map(|range| {
+            let start = range.start.max(row_offset);
+            let end = range.end.min(row_offset + sub_len);
+            if start > end || (start == end && !range.is_empty()) {
+                return None;
+            }
+            let x0 = positions[start - row_offset];
+            let x1 = positions[end - row_offset];
+            let quad = div()
+                .absolute()
+                .top_0()
+                .left(px(x0))
+                .w(px((x1 - x0).max(2.)))
+                .h(px(row_h))
+                .bg(theme.selection_bg());
+            Some(
+                match debug_vis_idx {
+                    Some(vis_idx) => quad.debug_selector(move || {
+                        format!("source_selection_{vis_idx}_{start}_{end}")
+                    }),
+                    None => quad,
+                }
+                .into_any_element(),
+            )
+        })
+        .collect();
+
+    let mut token_offset = row_offset;
+    let token_elements: Vec<_> = tokens
+        .iter()
+        .map(|tok| {
+            let length = tok.text.chars().count();
+            let selected: Vec<_> = selection_ranges
+                .iter()
+                .filter_map(|range| {
+                    let start = range.start.max(token_offset);
+                    let end = range.end.min(token_offset + length);
+                    (start < end).then_some(
+                        start.saturating_sub(token_offset)..end.saturating_sub(token_offset),
+                    )
+                })
+                .collect();
+            token_offset += length;
+            render_markdown_token_element(tok, theme, &selected).into_any_element()
+        })
+        .collect();
+
+    let marked_underline = marked_range.and_then(|range| {
+        let start = range.start.max(row_offset);
+        let end = range.end.min(row_offset + sub_len);
+        if start >= end {
+            return None;
+        }
+        let x0 = positions[start - row_offset];
+        let x1 = positions[end - row_offset];
+        let line = div()
+            .absolute()
+            .bottom_0()
+            .left(px(x0.min(x1)))
+            .w(px((x1 - x0).abs().max(1.)))
+            .h(px(1.))
+            .bg(theme.text_primary);
+        Some(
+            match debug_vis_idx {
+                Some(vis_idx) => {
+                    line.debug_selector(move || format!("source_marked_{vis_idx}_{start}_{end}"))
+                }
+                None => line,
+            }
+            .into_any_element(),
+        )
+    });
+
+    let caret = caret_x.map(|x| {
+        div()
+            .absolute()
+            .top(px(((row_h - font_size * 1.2) * 0.5).max(0.0)))
+            .left(px(x))
+            .w(px(2.))
+            .h(px(font_size * 1.2))
+            .bg(theme.accent)
+            .into_any_element()
+    });
+
+    row.children(selection_quads)
+        .children(token_elements)
+        .children(marked_underline)
+        .children(caret)
+}
+
 pub fn render_editor_pane(
-    lines: Arc<Vec<String>>,
+    lines: crate::views::workspace::DisplayLines,
     char_count: usize,
     visual_lines: Arc<Vec<VisualLine>>,
     line_offsets: Arc<Vec<usize>>,
@@ -811,14 +1091,28 @@ pub fn render_editor_pane(
         })
         .child(
             uniform_list("editor_lines", line_count, move |range, window, _cx| {
-                let plain_text = list_source.read(_cx).state.doc().path.as_ref()
+                let plain_text = list_source
+                    .read(_cx)
+                    .state
+                    .doc()
+                    .path
+                    .as_ref()
                     .is_some_and(|p| !zmark_core::file_ops::is_markdown(p));
-                let mut block_spans: std::collections::HashMap<zmark_core::syntax::CodeKey, Arc<[zmark_core::syntax::SyntaxSpan]>> = std::collections::HashMap::new();
+                let mut block_spans: std::collections::HashMap<
+                    zmark_core::syntax::CodeKey,
+                    Arc<[zmark_core::syntax::SyntaxSpan]>,
+                > = std::collections::HashMap::new();
                 if is_ast_in_sync && !code_blocks.is_empty() {
                     let min_idx = range.start.min(list_visual_lines.len().saturating_sub(1));
                     let max_idx = range.end.min(list_visual_lines.len());
-                    let start_p = list_visual_lines.get(min_idx).map(|v| v.physical_line_idx).unwrap_or(0);
-                    let end_p = list_visual_lines.get(max_idx.saturating_sub(1)).map(|v| v.physical_line_idx).unwrap_or(usize::MAX);
+                    let start_p = list_visual_lines
+                        .get(min_idx)
+                        .map(|v| v.physical_line_idx)
+                        .unwrap_or(0);
+                    let end_p = list_visual_lines
+                        .get(max_idx.saturating_sub(1))
+                        .map(|v| v.physical_line_idx)
+                        .unwrap_or(usize::MAX);
 
                     let mut cache = syntax_cache.lock().unwrap();
                     for b in code_blocks.iter() {
@@ -839,7 +1133,8 @@ pub fn render_editor_pane(
                     .map(|vis_idx| {
                         let vl = list_visual_lines.get(vis_idx);
                         let phys_idx = vl.map(|v| v.physical_line_idx).unwrap_or(0);
-                        let phys_line_str = list_lines.get(phys_idx).map(String::as_str).unwrap_or("");
+                        let phys_line_str =
+                            list_lines.get(phys_idx).map(String::as_str).unwrap_or("");
                         let is_last_subline_of_phys_line = list_visual_lines
                             .get(vis_idx + 1)
                             .map(|next| next.physical_line_idx != phys_idx)
@@ -849,7 +1144,8 @@ pub fn render_editor_pane(
                             && cursor_col >= vl.map(|v| v.char_start).unwrap_or(0)
                             && (cursor_col < vl.map(|v| v.char_start + v.char_len).unwrap_or(0)
                                 || is_last_subline_of_phys_line);
-                        let rel_cursor_col = cursor_col.saturating_sub(vl.map(|v| v.char_start).unwrap_or(0));
+                        let rel_cursor_col =
+                            cursor_col.saturating_sub(vl.map(|v| v.char_start).unwrap_or(0));
 
                         let show_line_num = gutter_visible(
                             vl.map(|v| v.is_first).unwrap_or(true),
@@ -864,11 +1160,21 @@ pub fn render_editor_pane(
                         let phys_tokens = match &cached_phys_tokens {
                             Some((cached_idx, tokens)) if *cached_idx == phys_idx => tokens,
                             _ => {
-                                let tokens = if plain_text && (!is_ast_in_sync || code_blocks.is_empty()) {
-                                    vec![MarkdownToken { text: phys_line_str.to_owned(), kind: MarkdownTokenKind::Plain }]
-                                } else {
-                                    physical_line_tokens(phys_idx, phys_line_str, &code_blocks, is_ast_in_sync, &block_spans)
-                                };
+                                let tokens =
+                                    if plain_text && (!is_ast_in_sync || code_blocks.is_empty()) {
+                                        vec![MarkdownToken {
+                                            text: phys_line_str.to_owned(),
+                                            kind: MarkdownTokenKind::Plain,
+                                        }]
+                                    } else {
+                                        physical_line_tokens(
+                                            phys_idx,
+                                            phys_line_str,
+                                            &code_blocks,
+                                            is_ast_in_sync,
+                                            &block_spans,
+                                        )
+                                    };
                                 cached_phys_tokens = Some((phys_idx, tokens));
                                 &cached_phys_tokens.as_ref().unwrap().1
                             }
@@ -878,7 +1184,8 @@ pub fn render_editor_pane(
                         } else {
                             (0, phys_line_str.chars().count())
                         };
-                        let tokens = slice_tokens_for_visual_subline(phys_tokens, sub_start, sub_len);
+                        let tokens =
+                            slice_tokens_for_visual_subline(phys_tokens, sub_start, sub_len);
 
                         let row_h = calculate_line_row_height(font_size, sanitized_lh);
                         let click_left = list_source.clone();
@@ -895,15 +1202,21 @@ pub fn render_editor_pane(
                             .cursor_text()
                             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                                 cx.stop_propagation();
-                                click_left.update(cx, |this, cx| this.source_mouse_down(event, window, cx));
+                                click_left.update(cx, |this, cx| {
+                                    this.source_mouse_down(event, window, cx)
+                                });
                             })
                             .on_mouse_down(MouseButton::Middle, move |event, window, cx| {
                                 cx.stop_propagation();
-                                click_middle.update(cx, |this, cx| this.source_mouse_down(event, window, cx));
+                                click_middle.update(cx, |this, cx| {
+                                    this.source_mouse_down(event, window, cx)
+                                });
                             })
                             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                                 cx.stop_propagation();
-                                click_right.update(cx, |this, cx| this.source_mouse_down(event, window, cx));
+                                click_right.update(cx, |this, cx| {
+                                    this.source_mouse_down(event, window, cx)
+                                });
                             });
 
                         #[cfg(feature = "test-observation")]
@@ -915,79 +1228,68 @@ pub fn render_editor_pane(
                             row.hover(|s| s.bg(list_theme.bg))
                         };
 
-                        let positions = Arc::new(token_char_positions(window.text_system(), &tokens, font_size));
+                        let positions = Arc::new(token_char_positions(
+                            window.text_system(),
+                            &tokens,
+                            font_size,
+                        ));
                         let cursor_x = positions[rel_cursor_col.min(positions.len() - 1)];
 
                         let row_offset = line_offsets[phys_idx] + sub_start;
-                        let visual = vl.cloned().unwrap_or(VisualLine { physical_line_idx: phys_idx, subline_idx: 0, char_start: 0, char_len: sub_len, is_first: true });
+                        let visual = vl.cloned().unwrap_or(VisualLine {
+                            physical_line_idx: phys_idx,
+                            subline_idx: 0,
+                            char_start: 0,
+                            char_len: sub_len,
+                            is_first: true,
+                        });
                         let geometry_tokens = tokens.clone();
                         let geometry_positions = positions.clone();
                         let geometry_source = list_source.clone();
-                        let selection_quads: Vec<_> = selection_ranges.iter().filter_map(|range| {
-                            let start = range.start.max(row_offset);
-                            let end = range.end.min(row_offset + sub_len);
-                            if start > end || (start == end && !range.is_empty()) { return None; }
-                            let x0 = positions[start - row_offset];
-                            let x1 = positions[end - row_offset];
-                            Some(div().debug_selector(move || format!("source_selection_{vis_idx}_{start}_{end}"))
-                                .absolute().top_0().left(px(x0)).w(px((x1 - x0).max(2.))).h(px(row_h))
-                                .bg(list_theme.selection_bg()).into_any_element())
-                        }).collect();
-                        let mut text_container = div()
-                            .debug_selector(|| format!("editor_text_{phys_idx}"))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h(px(row_h))
-                            .relative()
-                            .text_size(px(font_size))
-                            .line_height(relative(sanitized_lh))
-                            .font_family(crate::platform::mono_font())
-                            .flex()
-                            .items_center()
-                            .children(selection_quads)
-                            .children({
-                                let mut token_offset = row_offset;
-                                tokens.into_iter().map(|tok| {
-                                    let length = tok.text.chars().count();
-                                    let selected: Vec<_> = selection_ranges.iter().filter_map(|range| {
-                                            let start = range.start.max(token_offset);
-                                            let end = range.end.min(token_offset + length);
-                                            (start < end).then_some(start.saturating_sub(token_offset)..end.saturating_sub(token_offset))
-                                        }).collect();
-                                    token_offset += length;
-                                    render_markdown_token_element(&tok, &list_theme, &selected).into_any_element()
-                                }).collect::<Vec<_>>()
-                            })
-                            .children(marked_range.as_ref().and_then(|range| {
-                                let start = range.start.max(row_offset);
-                                let end = range.end.min(row_offset + sub_len);
-                                if start >= end { return None; }
-                                let x0 = positions[start - row_offset];
-                                let x1 = positions[end - row_offset];
-                                Some(div().debug_selector(move || format!("source_marked_{vis_idx}_{start}_{end}"))
-                                    .absolute().bottom_0().left(px(x0.min(x1))).w(px((x1 - x0).abs().max(1.))).h(px(1.))
-                                    .bg(list_theme.text_primary).into_any_element())
-                            }))
-                            .child(canvas(move |bounds, _, cx| {
-                                let source = geometry_source.read(cx);
-                                let mut rows = source.source_rows.lock().unwrap();
-                                rows.retain(|row| row.index != vis_idx);
-                                rows.push(crate::views::workspace::SourceRow {
-                                    bounds, index: vis_idx, visual: visual.clone(), offset: row_offset, tokens: geometry_tokens.clone(), positions: geometry_positions.clone(),
-                                });
-                            }, |_, _, _, _| {}).absolute().size_full());
-
-                        if is_active_subline {
-                            text_container = text_container.child(
-                                div()
-                                    .absolute()
-                                    .top(px(((row_h - font_size * 1.2) * 0.5).max(0.0)))
-                                    .left(px(cursor_x))
-                                    .w(ui_rem(2.))
-                                    .h(px(font_size * 1.2))
-                                    .bg(list_theme.accent),
-                            );
-                        }
+                        let text_container = append_source_row_layers(
+                            div()
+                                .debug_selector(|| format!("editor_text_{phys_idx}"))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h(px(row_h))
+                                .relative()
+                                .text_size(px(font_size))
+                                .line_height(relative(sanitized_lh))
+                                .font_family(crate::platform::mono_font())
+                                .flex()
+                                .items_center(),
+                            row_offset,
+                            sub_len,
+                            row_h,
+                            font_size,
+                            &positions,
+                            &tokens,
+                            &selection_ranges,
+                            marked_range.as_ref(),
+                            is_active_subline.then_some(cursor_x),
+                            Some(vis_idx),
+                            &list_theme,
+                        )
+                        .child(
+                            canvas(
+                                move |bounds, _, cx| {
+                                    let source = geometry_source.read(cx);
+                                    let mut rows = source.source_rows.lock().unwrap();
+                                    rows.retain(|row| row.index != vis_idx);
+                                    rows.push(crate::views::workspace::SourceRow {
+                                        bounds,
+                                        index: vis_idx,
+                                        visual: visual.clone(),
+                                        offset: row_offset,
+                                        tokens: geometry_tokens.clone(),
+                                        positions: geometry_positions.clone(),
+                                    });
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        );
 
                         styled_row
                             .child(
@@ -1019,15 +1321,28 @@ pub fn render_editor_pane(
             .px(ui_rem(EDITOR_CONTAINER_PADDING_X))
             .py_4(),
         )
-        .child(canvas(|bounds, _, _| bounds, move |bounds, _, window, cx| {
-            // While a preview block is open, its editor owns text input.
-            if source_view.read(cx).block_edit.is_some() { return; }
-            let focus = source_view.read(cx).focus_handle.clone();
-            if source_view.read(cx).source_accepts_input(window, cx) {
-                window.handle_input(&focus, ElementInputHandler::new(bounds, source_view.clone()), cx);
-            }
-            source_view.update(cx, |this, cx| this.source_after_paint(window, cx));
-        }).absolute().size_full())
+        .child(
+            canvas(
+                |bounds, _, _| bounds,
+                move |bounds, _, window, cx| {
+                    // While a preview block is open, its editor owns text input.
+                    if source_view.read(cx).block_edit.is_some() {
+                        return;
+                    }
+                    let focus = source_view.read(cx).focus_handle.clone();
+                    if source_view.read(cx).source_accepts_input(window, cx) {
+                        window.handle_input(
+                            &focus,
+                            ElementInputHandler::new(bounds, source_view.clone()),
+                            cx,
+                        );
+                    }
+                    source_view.update(cx, |this, cx| this.source_after_paint(window, cx));
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
         .child(
             div()
                 .absolute()
@@ -1040,17 +1355,34 @@ pub fn render_editor_pane(
                 .when(!failures.is_empty(), |el| {
                     let first = &failures[0];
                     let badge_text = if failures.len() == 1 {
-                        format!("L{} {} · {}", first.source_line, first.reason, strings.syntax_plain_readable)
+                        format!(
+                            "L{} {} · {}",
+                            first.source_line, first.reason, strings.syntax_plain_readable
+                        )
                     } else {
-                        format!("L{} {} · {} (+{})", first.source_line, first.reason, strings.syntax_plain_readable, failures.len() - 1)
+                        format!(
+                            "L{} {} · {} (+{})",
+                            first.source_line,
+                            first.reason,
+                            strings.syntax_plain_readable,
+                            failures.len() - 1
+                        )
                     };
                     let tooltip_text = failures
                         .iter()
-                        .map(|f| format!("L{} {} · {}", f.source_line, f.reason, strings.syntax_plain_readable))
+                        .map(|f| {
+                            format!(
+                                "L{} {} · {}",
+                                f.source_line, f.reason, strings.syntax_plain_readable
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join("\n");
                     let on_click = on_click_line.clone();
-                    let target_vis = visual_lines.iter().position(|vl| vl.physical_line_idx == first.source_line - 1).unwrap_or(0);
+                    let target_vis = visual_lines
+                        .iter()
+                        .position(|vl| vl.physical_line_idx == first.source_line - 1)
+                        .unwrap_or(0);
                     let tooltip_colors = theme.tooltip_colors();
                     el.child(
                         div()
@@ -1070,7 +1402,8 @@ pub fn render_editor_pane(
                             .text_color(theme.text_muted)
                             .tooltip(move |_window, cx| {
                                 let t = tooltip_text.clone();
-                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors)).into()
+                                cx.new(|_| crate::views::TooltipView::new(t, tooltip_colors))
+                                    .into()
                             })
                             .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
                                 cx.stop_propagation();
@@ -1103,13 +1436,6 @@ pub fn render_editor_pane(
                 ),
         )
 }
-
-
-
-
-
-
-
 
 #[cfg(test)]
 mod gutter_tests {

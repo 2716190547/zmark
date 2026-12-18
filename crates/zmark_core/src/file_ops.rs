@@ -3,23 +3,94 @@ use std::path::{Path, PathBuf};
 
 /// File types supported by the sidebar and external file drops.
 pub fn is_supported_text(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
-    if matches!(name.as_str(), "dockerfile" | "makefile" | "justfile" | ".gitignore" | ".gitattributes" | ".editorconfig" | ".env") {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "dockerfile"
+            | "makefile"
+            | "justfile"
+            | ".gitignore"
+            | ".gitattributes"
+            | ".editorconfig"
+            | ".env"
+    ) {
         return true;
     }
-    if path.extension().is_none() { return true; }
-    matches!(path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
-        "md" | "markdown" | "txt" | "text" | "rst" | "adoc" | "properties" | "rs" | "py" | "pyi" | "js" | "jsx" | "ts" | "tsx" |
-        "c" | "h" | "cpp" | "hpp" | "cc" | "cs" | "go" | "java" | "kt" | "kts" | "swift" |
-        "rb" | "php" | "sh" | "bash" | "zsh" | "fish" | "ps1" | "sql" | "lua" | "r" |
-        "html" | "htm" | "css" | "scss" | "sass" | "less" | "vue" | "svelte" |
-        "json" | "jsonc" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" | "cfg" |
-        "csv" | "tsv" | "log" | "env")
+    if path.extension().is_none() {
+        return true;
+    }
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
+        "md" | "markdown"
+            | "txt"
+            | "text"
+            | "rst"
+            | "adoc"
+            | "properties"
+            | "rs"
+            | "py"
+            | "pyi"
+            | "js"
+            | "jsx"
+            | "ts"
+            | "tsx"
+            | "c"
+            | "h"
+            | "cpp"
+            | "hpp"
+            | "cc"
+            | "cs"
+            | "go"
+            | "java"
+            | "kt"
+            | "kts"
+            | "swift"
+            | "rb"
+            | "php"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "fish"
+            | "ps1"
+            | "sql"
+            | "lua"
+            | "r"
+            | "html"
+            | "htm"
+            | "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "vue"
+            | "svelte"
+            | "json"
+            | "jsonc"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "xml"
+            | "ini"
+            | "conf"
+            | "cfg"
+            | "csv"
+            | "tsv"
+            | "log"
+            | "env"
+    )
 }
 
 pub fn is_markdown(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e|
-        e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
 pub fn validate_name(name: &str) -> io::Result<()> {
@@ -83,13 +154,19 @@ pub(crate) fn atomic_write(path: &Path, contents: &[u8], require_existing: bool)
     let metadata = match std::fs::metadata(&target) {
         Ok(metadata) => {
             if !metadata.is_file() || metadata.permissions().readonly() {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Destination is not a writable file"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Destination is not a writable file",
+                ));
             }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
                 if metadata.nlink() > 1 {
-                    return Err(io::Error::new(io::ErrorKind::Unsupported, "Hard-linked files require Save As to a new path"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "Hard-linked files require Save As to a new path",
+                    ));
                 }
             }
             Some(metadata)
@@ -97,9 +174,16 @@ pub(crate) fn atomic_write(path: &Path, contents: &[u8], require_existing: bool)
         Err(error) if error.kind() == io::ErrorKind::NotFound && !require_existing => None,
         Err(error) => return Err(error),
     };
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    if let Some(metadata) = &metadata { temporary.as_file().set_permissions(metadata.permissions())?; }
+    if let Some(metadata) = &metadata {
+        temporary
+            .as_file()
+            .set_permissions(metadata.permissions())?;
+    }
     temporary.write_all(contents)?;
     temporary.as_file().sync_all()?;
     match (&metadata, std::fs::metadata(&target)) {
@@ -107,8 +191,14 @@ pub(crate) fn atomic_write(path: &Path, contents: &[u8], require_existing: bool)
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
-                if _current.dev() != _expected.dev() || _current.ino() != _expected.ino() || _current.nlink() > 1 {
-                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "Destination changed while saving"));
+                if _current.dev() != _expected.dev()
+                    || _current.ino() != _expected.ino()
+                    || _current.nlink() > 1
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        "Destination changed while saving",
+                    ));
                 }
             }
         }
@@ -119,7 +209,9 @@ pub(crate) fn atomic_write(path: &Path, contents: &[u8], require_existing: bool)
         temporary.persist(&target).map_err(|error| error.error)?;
     } else {
         // A newly created destination must not overwrite another process's file.
-        temporary.persist_noclobber(&target).map_err(|error| error.error)?;
+        temporary
+            .persist_noclobber(&target)
+            .map_err(|error| error.error)?;
     }
     Ok(())
 }

@@ -1,4 +1,3 @@
-#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkdownTokenKind {
     HeadingPrefix,
@@ -158,7 +157,10 @@ pub fn tokenize_markdown_line(line: &str) -> Vec<MarkdownToken> {
     }
 
     // List prefixes (task list, unordered list, ordered list)
-    let indent_len = line.bytes().take_while(|&b| b == b' ' || b == b'\t').count();
+    let indent_len = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
     let trimmed = &line[indent_len..];
 
     let list_prefix_len = if trimmed.starts_with("- [ ] ")
@@ -316,12 +318,19 @@ pub fn spans_to_code_tokens(
 
     let mut tokens = Vec::with_capacity(spans.len());
     for span in spans {
-        let start = span.range.start.min(line.len());
-        let end = span.range.end.min(line.len());
-        if start >= end {
+        // The syntax payload may include a terminal LF or CRLF omitted by the row.
+        let end = if span.range.end <= line.len().saturating_add(2) {
+            span.range.end.min(line.len())
+        } else {
+            return spans_to_code_tokens(line, &[]);
+        };
+        let Some(text) = line.get(span.range.start..end) else {
+            return spans_to_code_tokens(line, &[]);
+        };
+        if text.is_empty() {
             continue;
         }
-        let text = line[start..end].to_string();
+        let text = text.to_owned();
         let kind = match span.role {
             zmark_core::syntax::SyntaxRole::Plain => MarkdownTokenKind::CodeText,
             zmark_core::syntax::SyntaxRole::Keyword => MarkdownTokenKind::Keyword,

@@ -1,3 +1,5 @@
+use gpui::{div, Focusable, IntoElement, Render, TestAppContext, Window};
+use std::time::Instant;
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::editor::DocumentLayoutCache;
 use zmark_app::views::preview::{
@@ -6,8 +8,6 @@ use zmark_app::views::preview::{
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::ast::parse_markdown;
 use zmark_core::document::Document;
-use gpui::{div, Focusable, IntoElement, Render, TestAppContext, Window};
-use std::time::Instant;
 
 struct EmptyTestView;
 
@@ -54,7 +54,9 @@ fn test_b2_nested_list_and_blockquote_offset_mapping() {
     assert_eq!(parsed_quote.blocks.len(), 1);
 
     let quote_text = parsed_quote.blocks[0].to_plain_text();
-    let second_quote_start = quote_text.find("Second line").expect("Second line in quote");
+    let second_quote_start = quote_text
+        .find("Second line")
+        .expect("Second line in quote");
     let second_quote_end = second_quote_start + "Second line of quote".len();
 
     let sel_quote = PreviewSelection::new(
@@ -90,8 +92,15 @@ async fn test_focus_transfer_discriminator_without_on_editor_click(cx: &mut Test
     cx.run_until_parked();
     cx.update(|window, cx| {
         let ws = view.read(cx);
-        assert!(ws.search_input.as_ref().unwrap().read(cx).focus_handle(cx).is_focused(window),
-            "the real sidebar input must own focus before typing");
+        assert!(
+            ws.search_input
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "the real sidebar input must own focus before typing"
+        );
     });
 
     // Type "foo" into search
@@ -180,7 +189,9 @@ async fn test_checklist3_split_drag_continuous_width_optimization(cx: &mut TestA
 }
 
 #[gpui::test]
-async fn test_view_mode_switch_clears_preview_selection_and_source_mode_no_preview_copy(cx: &mut TestAppContext) {
+async fn test_view_mode_switch_clears_preview_selection_and_source_mode_no_preview_copy(
+    cx: &mut TestAppContext,
+) {
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut doc = Document::new_scratch();
         doc.update_buffer("First line\nSecond line".to_string());

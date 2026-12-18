@@ -1,8 +1,8 @@
+use gpui::rgb;
 use zmark_app::theme::{ThemeColors, ALL_PALETTES};
 use zmark_app::views::editor::{
     slice_tokens_for_visual_subline, tokenize_markdown_line, MarkdownTokenKind,
 };
-use gpui::rgb;
 
 /// Ticket F4: 8 Palettes `syntax_bullet` Matrix and Markdown List Marker Styling Test Suite (ADR 0035 Decision 4)
 ///
@@ -165,21 +165,24 @@ fn test_tokenize_markdown_line_bullet_prefixes() {
     // Non-bullet edge cases (must NOT be BulletPrefix)
     let t = tokenize_markdown_line("---");
     assert!(
-        t.iter().all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
+        t.iter()
+            .all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
         "Horizontal rule '---' must not contain BulletPrefix, got {:?}",
         t
     );
 
     let t = tokenize_markdown_line("1.2 float");
     assert!(
-        t.iter().all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
+        t.iter()
+            .all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
         "'1.2 float' must not contain BulletPrefix, got {:?}",
         t
     );
 
     let t = tokenize_markdown_line("*italic*");
     assert!(
-        t.iter().all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
+        t.iter()
+            .all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
         "'*italic*' must not contain BulletPrefix, got {:?}",
         t
     );
@@ -187,7 +190,8 @@ fn test_tokenize_markdown_line_bullet_prefixes() {
     let t = tokenize_markdown_line("# Heading");
     assert_eq!(t[0].kind, MarkdownTokenKind::HeadingPrefix);
     assert!(
-        t.iter().all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
+        t.iter()
+            .all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
         "'# Heading' must not contain BulletPrefix, got {:?}",
         t
     );
@@ -195,7 +199,8 @@ fn test_tokenize_markdown_line_bullet_prefixes() {
     let t = tokenize_markdown_line("> Quote");
     assert_eq!(t[0].kind, MarkdownTokenKind::BlockquotePrefix);
     assert!(
-        t.iter().all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
+        t.iter()
+            .all(|tok| tok.kind != MarkdownTokenKind::BulletPrefix),
         "'> Quote' must not contain BulletPrefix, got {:?}",
         t
     );
@@ -213,7 +218,8 @@ fn test_slice_tokens_for_visual_subline_with_bullet_prefix() {
     // Subline 0 (char_start 0, len 8): contains the BulletPrefix
     let sub0 = slice_tokens_for_visual_subline(&tokens, 0, 8);
     assert!(
-        sub0.iter().any(|t| t.kind == MarkdownTokenKind::BulletPrefix),
+        sub0.iter()
+            .any(|t| t.kind == MarkdownTokenKind::BulletPrefix),
         "Subline 0 must contain BulletPrefix: {:?}",
         sub0
     );
@@ -230,7 +236,8 @@ fn test_slice_tokens_for_visual_subline_with_bullet_prefix() {
         sub1
     );
     assert!(
-        sub1.iter().all(|t| t.kind != MarkdownTokenKind::BulletPrefix),
+        sub1.iter()
+            .all(|t| t.kind != MarkdownTokenKind::BulletPrefix),
         "Subline 1 must NOT inherit BulletPrefix outside prefix bounds: {:?}",
         sub1
     );

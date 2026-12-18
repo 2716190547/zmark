@@ -7,8 +7,8 @@ use zmark_app::views::editor::{
     slice_tokens_for_visual_subline, spans_to_code_tokens, tokenize_markdown_line,
     MarkdownTokenKind,
 };
-use zmark_core::syntax::parse_code_spans;
 use zmark_app::views::workspace::calculate_subline_scroll_fraction;
+use zmark_core::syntax::parse_code_spans;
 
 #[test]
 fn test_visual_line_wrap_cjk_emoji_word_boundary() {
@@ -96,7 +96,8 @@ fn test_visual_line_wrap_cjk_emoji_word_boundary() {
 
 #[test]
 fn test_bidirectional_coordinate_mapping_and_navigation() {
-    let text = "ZMark is a fast markdown editor with native split view and visual line wrapping support.";
+    let text =
+        "ZMark is a fast markdown editor with native split view and visual line wrapping support.";
     let vis_lines = wrap_line_to_visual(0, text, 20);
     assert!(vis_lines.len() >= 3);
     let total_len = text.chars().count();
@@ -112,7 +113,9 @@ fn test_bidirectional_coordinate_mapping_and_navigation() {
 
     // Visual Cursor Navigation:
     // EditorEngine::move_up_visual_lines and EditorEngine::move_down_visual_lines
-    let mut editor = EditorEngine::new("The quick brown fox jumps over the lazy dog and runs away into the forest.");
+    let mut editor = EditorEngine::new(
+        "The quick brown fox jumps over the lazy dog and runs away into the forest.",
+    );
     let max_cols = 20;
     let vis = wrap_line_to_visual(0, &editor.lines[0], max_cols);
     assert!(vis.len() >= 3);
@@ -278,7 +281,6 @@ fn test_split_view_scroll_wheel_physical_line_lookup() {
     assert_eq!(lookup_physical_line(999), 1);
 }
 
-
 #[test]
 fn test_cross_visual_line_syntax_inheritance_and_subline_scroll() {
     // 1. Cross-visual-line bold inheritance:
@@ -313,7 +315,8 @@ fn test_cross_visual_line_syntax_inheritance_and_subline_scroll() {
     assert_eq!(head_sub0[1].kind, MarkdownTokenKind::HeadingText);
 
     // Subline 1: covers " that wraps onto multiple visual lines" (char 19 to end)
-    let head_sub1 = slice_tokens_for_visual_subline(&head_tokens, 19, heading_line.chars().count() - 19);
+    let head_sub1 =
+        slice_tokens_for_visual_subline(&head_tokens, 19, heading_line.chars().count() - 19);
     assert_eq!(head_sub1.len(), 1);
     assert_eq!(head_sub1[0].kind, MarkdownTokenKind::HeadingText);
 
@@ -331,4 +334,28 @@ fn test_cross_visual_line_syntax_inheritance_and_subline_scroll() {
 
     // Clamped to 1.0:
     assert_eq!(calculate_subline_scroll_fraction(0.5, 3, 4), 1.0);
+}
+
+#[test]
+fn code_tokens_keep_line_endings_out_and_reject_stale_unicode_offsets() {
+    use zmark_core::syntax::{SyntaxRole, SyntaxSpan};
+    let spans = [
+        SyntaxSpan {
+            range: 0..2,
+            role: SyntaxRole::Keyword,
+        },
+        SyntaxSpan {
+            range: 2..4,
+            role: SyntaxRole::Plain,
+        },
+    ];
+    let tokens = spans_to_code_tokens("fn", &spans);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, MarkdownTokenKind::Keyword);
+    for line in ["中fn", "🙂fn"] {
+        let tokens = spans_to_code_tokens(line, &spans);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].text, line);
+        assert_eq!(tokens[0].kind, MarkdownTokenKind::CodeText);
+    }
 }

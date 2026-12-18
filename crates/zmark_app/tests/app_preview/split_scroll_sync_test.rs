@@ -1,12 +1,12 @@
 //! Split-mode scroll synchronization: the editor pane must never drive the preview
 //! past its own end, and in-block offsets must scale with real block heights.
 
-use zmark_app::state::{AppState, ViewMode};
-use zmark_app::views::workspace::WorkspaceView;
-use zmark_core::document::Document;
 use gpui::{
     point, px, Modifiers, Point, ScrollDelta, ScrollEvent, ScrollSource, TestAppContext, TouchPhase,
 };
+use zmark_app::state::{AppState, ViewMode};
+use zmark_app::views::workspace::WorkspaceView;
+use zmark_core::document::Document;
 
 fn long_doc() -> String {
     (0..120)

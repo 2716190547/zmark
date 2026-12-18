@@ -11,7 +11,11 @@ pub fn initial_document(path: Option<PathBuf>, locale: SupportedLocale) -> Docum
 
 /// The welcome guide as a named, unsaved draft.
 pub fn document(locale: SupportedLocale) -> Document {
-    let modifier = if cfg!(target_os = "macos") { "Cmd+" } else { "Ctrl+" };
+    let modifier = if cfg!(target_os = "macos") {
+        "Cmd+"
+    } else {
+        "Ctrl+"
+    };
     let title = zmark_core::i18n::get_strings(locale).welcome_doc_title;
     Document::new_named_scratch_with_text(title, text(locale).replace("Cmd+", modifier))
 }

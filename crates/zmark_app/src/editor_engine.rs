@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 const MAX_UNDO_STEPS: usize = 100;
 const MAX_UNDO_BYTES: usize = 8 * 1024 * 1024;
+const HISTORY_LIMIT: &str = "Edit exceeds the 8 MiB undo budget";
 
 mod editing;
 
@@ -139,9 +140,12 @@ pub fn wrap_line_to_visual(
     line_str: &str,
     max_cols: usize,
 ) -> Vec<VisualLine> {
-    wrap_line_to_visual_measured(physical_line_idx, line_str, max_cols.max(1) as f32, |_, ch| {
-        char_unit_width(ch) as f32
-    })
+    wrap_line_to_visual_measured(
+        physical_line_idx,
+        line_str,
+        max_cols.max(1) as f32,
+        |_, ch| char_unit_width(ch) as f32,
+    )
 }
 
 pub fn wrap_line_to_visual_with_tab_width(
@@ -150,13 +154,24 @@ pub fn wrap_line_to_visual_with_tab_width(
     max_cols: usize,
     tab_width: usize,
 ) -> Vec<VisualLine> {
-    wrap_line_to_visual_measured(physical_line_idx, line_str, max_cols.max(1) as f32, |_, ch| {
-        if ch == '\t' {
-            tab_width as f32
-        } else {
-            char_unit_width(ch) as f32
-        }
-    })
+    wrap_line_to_visual_measured(
+        physical_line_idx,
+        line_str,
+        max_cols.max(1) as f32,
+        |_, ch| {
+            if ch == '\t' {
+                tab_width as f32
+            } else {
+                char_unit_width(ch) as f32
+            }
+        },
+    )
+}
+
+pub fn visual_range(phys_line: usize, visual_lines: &[VisualLine]) -> std::ops::Range<usize> {
+    let start = visual_lines.partition_point(|line| line.physical_line_idx < phys_line);
+    let end = visual_lines.partition_point(|line| line.physical_line_idx <= phys_line);
+    start..end
 }
 
 pub fn physical_to_visual(
@@ -164,12 +179,15 @@ pub fn physical_to_visual(
     phys_col: usize,
     visual_lines: &[VisualLine],
 ) -> (usize, usize) {
-    let start = visual_lines.partition_point(|line| line.physical_line_idx < phys_line);
-    let end = visual_lines.partition_point(|line| line.physical_line_idx <= phys_line);
+    let std::ops::Range { start, end } = visual_range(phys_line, visual_lines);
     let sublines = &visual_lines[start..end];
-    if sublines.is_empty() { return (0, 0); }
+    if sublines.is_empty() {
+        return (0, 0);
+    }
     for (index, line) in sublines.iter().enumerate() {
-        if phys_col >= line.char_start && (phys_col < line.char_start + line.char_len || index + 1 == sublines.len()) {
+        if phys_col >= line.char_start
+            && (phys_col < line.char_start + line.char_len || index + 1 == sublines.len())
+        {
             return (start + index, phys_col.saturating_sub(line.char_start));
         }
     }
@@ -196,15 +214,31 @@ pub fn visual_to_physical(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EditorSnapshot {
+struct Change {
+    // Byte range in the resulting text, relative to the first affected line.
+    range: std::ops::Range<usize>,
     text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EditorSnapshot {
+    line: usize,
+    changes: Vec<Change>,
     cursor: (usize, usize),
     anchor: Option<(usize, usize)>,
     columns: Vec<std::ops::Range<usize>>,
 }
 
 impl EditorSnapshot {
-    fn bytes(&self) -> usize { self.text.len() + self.columns.len() * std::mem::size_of::<std::ops::Range<usize>>() + std::mem::size_of::<Self>() }
+    fn bytes(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| change.text.capacity())
+            .sum::<usize>()
+            + self.changes.capacity() * std::mem::size_of::<Change>()
+            + self.columns.capacity() * std::mem::size_of::<std::ops::Range<usize>>()
+            + std::mem::size_of::<Self>()
+    }
 }
 
 /// Per-document editor state kept while another document is active.
@@ -220,7 +254,9 @@ pub struct EditorSession {
 
 impl EditorSession {
     /// Bytes held by the undo and redo history.
-    pub fn history_bytes(&self) -> usize { self.undo_bytes + self.redo_bytes }
+    pub fn history_bytes(&self) -> usize {
+        self.undo_bytes + self.redo_bytes
+    }
 
     /// Drops the history but keeps the cursor and selection.
     pub fn clear_history(&mut self) {
@@ -237,6 +273,7 @@ pub struct EditorEngine {
     /// Character count including line breaks, cached so the status pill does not
     /// rescan every line on every frame.
     pub char_count: usize,
+    pub byte_count: usize,
     pub cursor_line: usize,
     pub cursor_col: usize,
     selection_anchor: Option<(usize, usize)>,
@@ -255,6 +292,7 @@ impl EditorEngine {
         let last_col = lines[last_line_idx].chars().count();
         Self {
             char_count: count_chars(&lines),
+            byte_count: initial_text.len(),
             lines: Arc::new(lines),
             cursor_line: last_line_idx,
             cursor_col: last_col,
@@ -284,7 +322,9 @@ impl EditorEngine {
     /// Loads `text` and, when given, the session saved for it by [`Self::take_session`].
     pub fn restore_session(&mut self, text: &str, session: Option<EditorSession>) {
         self.reset_text(text);
-        let Some(session) = session else { return; };
+        let Some(session) = session else {
+            return;
+        };
         self.undo_stack = session.undo_stack;
         self.redo_stack = session.redo_stack;
         self.undo_bytes = session.undo_bytes;
@@ -302,6 +342,7 @@ impl EditorEngine {
 
     pub fn reset_text(&mut self, text: &str) {
         self.lines = Arc::new(split_lines(text));
+        self.byte_count = text.len();
         self.clear_selection();
         self.char_count = count_chars(&self.lines);
         self.cursor_line = self.cursor_line.min(self.lines.len() - 1);
@@ -354,26 +395,48 @@ impl EditorEngine {
 
     pub fn selected_text(&self) -> Option<String> {
         let ranges = self.selection_ranges();
-        if ranges.is_empty() { return None; }
+        if ranges.is_empty() {
+            return None;
+        }
         let text = self.to_text();
         let mut chars = text.chars();
         let mut previous_end = 0;
-        Some(ranges.iter().map(|range| {
-            for _ in previous_end..range.start { chars.next(); }
-            let selected = chars.by_ref().take(range.len()).collect::<String>();
-            previous_end = range.end;
-            selected
-        }).collect::<Vec<_>>().join(if self.is_column_selection() { "\n" } else { "" }))
+        Some(
+            ranges
+                .iter()
+                .map(|range| {
+                    for _ in previous_end..range.start {
+                        chars.next();
+                    }
+                    let selected = chars.by_ref().take(range.len()).collect::<String>();
+                    previous_end = range.end;
+                    selected
+                })
+                .collect::<Vec<_>>()
+                .join(if self.is_column_selection() { "\n" } else { "" }),
+        )
     }
 
     pub fn delete_selection(&mut self) -> bool {
+        self.try_delete_selection().unwrap_or(false)
+    }
+
+    pub(crate) fn try_delete_selection(&mut self) -> Result<bool, &'static str> {
         let ranges = self.selection_ranges();
-        if !ranges.iter().any(|range| !range.is_empty()) { return false; }
-        self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]).is_ok()
+        if !ranges.iter().any(|range| !range.is_empty()) {
+            return Ok(false);
+        }
+        self.replace_ranges(&ranges, &vec![String::new(); ranges.len()])?;
+        Ok(true)
     }
 
     pub fn offset_for_position(&self, (line, col): (usize, usize)) -> usize {
-        self.lines.iter().take(line).map(|line| line.chars().count() + 1).sum::<usize>() + col
+        self.lines
+            .iter()
+            .take(line)
+            .map(|line| line.chars().count() + 1)
+            .sum::<usize>()
+            + col
     }
 
     pub fn line_len(&self, line: usize) -> usize {
@@ -382,7 +445,8 @@ impl EditorEngine {
     }
 
     pub fn selection_anchor_offset(&self) -> Option<usize> {
-        self.selection_anchor.map(|position| self.offset_for_position(position))
+        self.selection_anchor
+            .map(|position| self.offset_for_position(position))
     }
 
     fn clamp_cursor(&mut self) {
@@ -390,25 +454,95 @@ impl EditorEngine {
         self.cursor_col = self.cursor_col.min(max_col);
     }
 
-    fn snapshot(&self) -> EditorSnapshot {
-        EditorSnapshot { text: self.to_text(), cursor: self.cursor(), anchor: self.selection_anchor, columns: self.column_ranges.clone() }
+    // Both directions must fit. A single oversized record would otherwise evict
+    // all prior history and then immediately evict itself.
+    fn check_history(&self, changes: usize, old: usize, new: usize) -> Result<(), &'static str> {
+        let overhead = std::mem::size_of::<EditorSnapshot>()
+            + changes * std::mem::size_of::<Change>()
+            + self.column_ranges.len() * std::mem::size_of::<std::ops::Range<usize>>();
+        if overhead + old.max(new) > MAX_UNDO_BYTES {
+            return Err(HISTORY_LIMIT);
+        }
+        Ok(())
     }
 
-    fn restore_snapshot(&mut self, snapshot: EditorSnapshot) {
-        self.lines = Arc::new(split_lines(&snapshot.text));
-        self.char_count = count_chars(&self.lines);
+    fn snapshot(&self, line: usize, changes: Vec<Change>) -> EditorSnapshot {
+        EditorSnapshot {
+            line,
+            changes,
+            cursor: self.cursor(),
+            anchor: self.selection_anchor,
+            columns: self.column_ranges.clone(),
+        }
+    }
+
+    // Apply all ranges in their original coordinate space and construct the inverse.
+    fn restore_snapshot(&mut self, snapshot: EditorSnapshot) -> EditorSnapshot {
+        let line = snapshot.line;
+        let mut inverse = self.snapshot(line, Vec::with_capacity(snapshot.changes.len()));
+        if snapshot.changes.len() == 1
+            && snapshot.changes[0].range.end <= self.lines[line].len()
+            && !snapshot.changes[0].text.contains('\n')
+        {
+            let change = &snapshot.changes[0];
+            inverse
+                .changes
+                .push(self.edit_line(line, change.range.clone(), &change.text));
+        } else {
+            let source = self.lines[line..].join("\n");
+            let mut output = String::with_capacity(source.len());
+            let mut previous = 0;
+            for change in snapshot.changes {
+                output.push_str(&source[previous..change.range.start]);
+                let start = output.len();
+                output.push_str(&change.text);
+                previous = change.range.end;
+                inverse.changes.push(Change {
+                    range: start..output.len(),
+                    text: source[change.range].to_owned(),
+                });
+            }
+            output.push_str(&source[previous..]);
+            self.byte_count = self.byte_count - source.len() + output.len();
+            self.char_count = self.char_count - source.chars().count() + output.chars().count();
+            Arc::make_mut(&mut self.lines).splice(line.., split_lines(&output));
+            self.revision += 1;
+        }
         (self.cursor_line, self.cursor_col) = snapshot.cursor;
         self.selection_anchor = snapshot.anchor;
         self.column_ranges = snapshot.columns;
         self.clamp_cursor();
-        self.revision += 1;
+        inverse
     }
 
-    pub fn can_undo(&self) -> bool { !self.undo_stack.is_empty() }
-    pub fn can_redo(&self) -> bool { !self.redo_stack.is_empty() }
+    fn edit_line(&mut self, line: usize, range: std::ops::Range<usize>, text: &str) -> Change {
+        let target = &mut Arc::make_mut(&mut self.lines)[line];
+        let old = target[range.clone()].to_owned();
+        let start = range.start;
+        target.replace_range(range, text);
+        self.char_count = self.char_count - old.chars().count() + text.chars().count();
+        self.byte_count = self.byte_count - old.len() + text.len();
+        self.revision += 1;
+        Change {
+            range: start..start + text.len(),
+            text: old,
+        }
+    }
 
-    pub fn push_snapshot(&mut self) {
-        let snapshot = self.snapshot();
+    fn replace_line(&mut self, line: usize, range: std::ops::Range<usize>, text: &str) {
+        let inverse = self.edit_line(line, range, text);
+        self.record(line, vec![inverse]);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    fn record(&mut self, line: usize, changes: Vec<Change>) {
+        let snapshot = self.snapshot(line, changes);
         self.undo_bytes += snapshot.bytes();
         self.undo_stack.push(snapshot);
         trim_stack(&mut self.undo_stack, &mut self.undo_bytes);
@@ -417,34 +551,53 @@ impl EditorEngine {
     }
 
     /// Replace one verified, single-line source range as one undoable edit.
-    pub fn replace_source_range(&mut self, range: std::ops::Range<usize>, expected: &str, replacement: &str) -> bool {
-        let source = self.to_text();
-        if range.start > range.end || source.get(range.clone()) != Some(expected)
-            || expected.contains('\n') || replacement.contains('\n')
+    pub fn replace_source_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        expected: &str,
+        replacement: &str,
+    ) -> bool {
+        if range.start > range.end
+            || expected.contains('\n')
+            || replacement.contains('\n')
+            || self
+                .check_history(1, expected.len(), replacement.len())
+                .is_err()
         {
             return false;
         }
-        let Some(new_len) = source.len().checked_sub(range.len()).and_then(|n| n.checked_add(replacement.len())) else { return false; };
-        if source.len() > MAX_UNDO_BYTES || new_len > MAX_UNDO_BYTES { return false; }
-        let prefix = &source[..range.start];
-        let line = prefix.bytes().filter(|&b| b == b'\n').count();
-        let start_col = prefix.rsplit('\n').next().unwrap_or("").chars().count();
+        let mut start = range.start;
+        let Some(line) = self.lines.iter().position(|text| {
+            if start <= text.len() {
+                return true;
+            }
+            start -= text.len() + 1;
+            false
+        }) else {
+            return false;
+        };
+        let bytes = start..start + range.len();
+        if self.lines[line].get(bytes.clone()) != Some(expected) {
+            return false;
+        }
+        let start_col = self.lines[line][..start].chars().count();
         let old_end = start_col + expected.chars().count();
         let new_end = start_col + replacement.chars().count();
         let cursor_col = if self.cursor_line == line {
-            if self.cursor_col < start_col { self.cursor_col }
-            else if self.cursor_col < old_end { new_end }
-            else { self.cursor_col - old_end + new_end }
-        } else { self.cursor_col };
-        let mut updated = source;
-        updated.replace_range(range, replacement);
-        self.push_snapshot();
-        self.lines = Arc::new(split_lines(&updated));
-        self.char_count = count_chars(&self.lines);
+            if self.cursor_col < start_col {
+                self.cursor_col
+            } else if self.cursor_col < old_end {
+                new_end
+            } else {
+                self.cursor_col - old_end + new_end
+            }
+        } else {
+            self.cursor_col
+        };
+        self.replace_line(line, bytes, replacement);
         self.cursor_col = cursor_col;
         self.clear_selection();
         self.clamp_cursor();
-        self.revision += 1;
         true
     }
 
@@ -454,21 +607,44 @@ impl EditorEngine {
             let offset = self.offset_for_position(self.cursor());
             ranges.push(offset..offset);
         }
-        if inserted.len().checked_mul(ranges.len()).is_none_or(|bytes| bytes > MAX_UNDO_BYTES) { return; }
+        if inserted
+            .len()
+            .checked_mul(ranges.len())
+            .is_none_or(|bytes| bytes > MAX_UNDO_BYTES)
+        {
+            return;
+        }
         let _ = self.replace_ranges(&ranges, &vec![inserted.to_owned(); ranges.len()]);
     }
 
     pub fn insert_newline(&mut self) {
         let line = &self.lines[self.cursor_line];
-        let prefix: String = line.chars().take_while(|ch| *ch == ' ' || *ch == '\t').collect();
+        let prefix: String = line
+            .chars()
+            .take_while(|ch| *ch == ' ' || *ch == '\t')
+            .collect();
         let trimmed = line.trim_start().trim_end_matches('\r');
-        let eol = if self.lines.iter().any(|line| line.ends_with('\r')) { "\r\n" } else { "\n" };
+        let eol = if self.lines.iter().any(|line| line.ends_with('\r')) {
+            "\r\n"
+        } else {
+            "\n"
+        };
         if let Some((number, length)) = editing::ordered_marker(trimmed).filter(|_| {
-            self.cursor_col >= prefix.chars().count() && !zmark_core::ast::parse_markdown(&self.to_text()).code_blocks.iter().any(|block| {
-                self.cursor_line >= block.fence_open_line && self.cursor_line <= block.fence_close_line.unwrap_or(self.lines.len() - 1)
-            })
+            self.cursor_col >= prefix.chars().count()
+                && !zmark_core::ast::parse_markdown(&self.to_text())
+                    .code_blocks
+                    .iter()
+                    .any(|block| {
+                        self.cursor_line >= block.fence_open_line
+                            && self.cursor_line
+                                <= block.fence_close_line.unwrap_or(self.lines.len() - 1)
+                    })
         }) {
-            if !self.is_column_selection() && self.selection().is_none() && self.cursor_col == self.line_len(self.cursor_line) && trimmed.len() == length {
+            if !self.is_column_selection()
+                && self.selection().is_none()
+                && self.cursor_col == self.line_len(self.cursor_line)
+                && trimmed.len() == length
+            {
                 let start = self.offset_for_position((self.cursor_line, prefix.chars().count()));
                 let end = self.offset_for_position(self.cursor());
                 let _ = self.replace_ranges(&[start..end], &[String::new()]);
@@ -483,23 +659,34 @@ impl EditorEngine {
     }
 
     pub fn toggle_bold(&mut self) {
-        if self.is_column_selection() { return; }
-        let source = self.to_text();
+        if self.is_column_selection() {
+            return;
+        }
         if let Some((start, end)) = self.selection() {
+            let source = self.to_text();
             let a = byte_offset_for_char(&source, start).unwrap();
             let b = byte_offset_for_char(&source, end).unwrap();
             let selected = &source[a..b];
             let reversed = self.selection_reversed();
             if selected.len() >= 4 && selected.starts_with("**") && selected.ends_with("**") {
                 let text = selected[2..selected.len() - 2].to_owned();
-                if self.replace_ranges(&[start..end], &[text]).is_err() { return; }
+                if self.replace_ranges(&[start..end], &[text]).is_err() {
+                    return;
+                }
                 self.set_selection_offsets(start, end - 4, reversed);
             } else if source[..a].ends_with("**") && source[b..].starts_with("**") {
                 let text = selected.to_owned();
-                if self.replace_ranges(&[start - 2..end + 2], &[text]).is_err() { return; }
+                if self.replace_ranges(&[start - 2..end + 2], &[text]).is_err() {
+                    return;
+                }
                 self.set_selection_offsets(start - 2, end - 2, reversed);
             } else {
-                if self.replace_ranges(&[start..end], &[format!("**{selected}**")]).is_err() { return; }
+                if self
+                    .replace_ranges(&[start..end], &[format!("**{selected}**")])
+                    .is_err()
+                {
+                    return;
+                }
                 self.set_selection_offsets(start + 2, end + 2, reversed);
             }
         } else {
@@ -509,65 +696,80 @@ impl EditorEngine {
     }
 
     pub fn delete_backward(&mut self) {
-        if self.delete_selection() { return; }
-        if self.is_column_selection() {
-            let ranges: Vec<_> = self.column_ranges.iter().map(|range| {
-                let (_, col) = self.position_for_offset(range.start);
-                range.start.saturating_sub(usize::from(col > 0))..range.start
-            }).collect();
-            let _ = self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
-            return;
-        }
-        if self.cursor_col > 0 {
-            self.push_snapshot();
-            let line = &mut Arc::make_mut(&mut self.lines)[self.cursor_line];
-            let mut chars: Vec<char> = line.chars().collect();
-            chars.remove(self.cursor_col - 1);
-            *line = chars.into_iter().collect();
-            self.cursor_col -= 1;
-            self.revision += 1;
-        } else if self.cursor_line > 0 {
-            self.push_snapshot();
-            let lines = Arc::make_mut(&mut self.lines);
-            let current = lines.remove(self.cursor_line);
-            let prev_line = &mut lines[self.cursor_line - 1];
-            if prev_line.ends_with('\r') { prev_line.pop(); }
-            let prev_len = prev_line.chars().count();
-            prev_line.push_str(&current);
-            self.cursor_line -= 1;
-            self.cursor_col = prev_len;
-            self.revision += 1;
-        }
-        self.char_count = count_chars(&self.lines);
+        let _ = self.try_delete(true);
     }
 
     pub fn delete_forward(&mut self) {
-        if self.delete_selection() { return; }
+        let _ = self.try_delete(false);
+    }
+
+    pub(crate) fn try_delete(&mut self, backward: bool) -> Result<(), &'static str> {
+        if self.try_delete_selection()? {
+            return Ok(());
+        }
         if self.is_column_selection() {
-            let ranges: Vec<_> = self.column_ranges.iter().map(|range| {
-                let (line, col) = self.position_for_offset(range.end);
-                range.end..range.end + usize::from(col < self.line_len(line))
-            }).collect();
-            let _ = self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
-            return;
+            let ranges: Vec<_> = self
+                .column_ranges
+                .iter()
+                .map(|range| {
+                    let (line, col) = self.position_for_offset(range.start);
+                    if backward {
+                        range.start.saturating_sub(usize::from(col > 0))..range.start
+                    } else {
+                        range.end..range.end + usize::from(col < self.line_len(line))
+                    }
+                })
+                .collect();
+            return self.replace_ranges(&ranges, &vec![String::new(); ranges.len()]);
         }
-        let line_len = self.line_len(self.cursor_line);
-        if self.cursor_col < line_len {
-            self.push_snapshot();
-            let line = &mut Arc::make_mut(&mut self.lines)[self.cursor_line];
-            let mut chars: Vec<char> = line.chars().collect();
-            chars.remove(self.cursor_col);
-            *line = chars.into_iter().collect();
-            self.revision += 1;
+        if backward {
+            if self.cursor_col > 0 {
+                self.delete_char(self.cursor_col - 1);
+                self.cursor_col -= 1;
+            } else if self.cursor_line > 0 {
+                self.join_next(self.cursor_line - 1);
+            }
+        } else if self.cursor_col < self.line_len(self.cursor_line) {
+            self.delete_char(self.cursor_col);
         } else if self.cursor_line + 1 < self.lines.len() {
-            self.push_snapshot();
-            let lines = Arc::make_mut(&mut self.lines);
-            let next = lines.remove(self.cursor_line + 1);
-            if lines[self.cursor_line].ends_with('\r') { lines[self.cursor_line].pop(); }
-            lines[self.cursor_line].push_str(&next);
-            self.revision += 1;
+            self.join_next(self.cursor_line);
         }
-        self.char_count = count_chars(&self.lines);
+        Ok(())
+    }
+
+    fn delete_char(&mut self, col: usize) {
+        let line = &self.lines[self.cursor_line];
+        let Some((start, ch)) = line.char_indices().nth(col) else {
+            return;
+        };
+        self.replace_line(self.cursor_line, start..start + ch.len_utf8(), "");
+    }
+
+    fn join_next(&mut self, line: usize) {
+        let lines = Arc::make_mut(&mut self.lines);
+        let next = lines.remove(line + 1);
+        let target = &mut lines[line];
+        let eol = if target.ends_with('\r') {
+            target.pop();
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let col = target.chars().count();
+        let start = target.len();
+        target.push_str(&next);
+        self.record(
+            line,
+            vec![Change {
+                range: start..start,
+                text: eol.to_owned(),
+            }],
+        );
+        self.cursor_line = line;
+        self.cursor_col = col;
+        self.char_count -= eol.len();
+        self.byte_count -= eol.len();
+        self.revision += 1;
     }
 
     pub fn move_left(&mut self) {
@@ -604,14 +806,6 @@ impl EditorEngine {
     }
 
     #[allow(dead_code)]
-    pub fn move_up(&mut self) {
-        if self.cursor_line > 0 {
-            self.cursor_line -= 1;
-            self.clamp_cursor();
-        }
-    }
-
-    #[allow(dead_code)]
     pub fn move_down(&mut self) {
         if self.cursor_line + 1 < self.lines.len() {
             self.cursor_line += 1;
@@ -632,11 +826,10 @@ impl EditorEngine {
     pub fn undo(&mut self) -> bool {
         if let Some(prev) = self.undo_stack.pop() {
             self.undo_bytes = self.undo_bytes.saturating_sub(prev.bytes());
-            let current = self.snapshot();
+            let current = self.restore_snapshot(prev);
             self.redo_bytes += current.bytes();
             self.redo_stack.push(current);
             trim_stack(&mut self.redo_stack, &mut self.redo_bytes);
-            self.restore_snapshot(prev);
             true
         } else {
             false
@@ -646,11 +839,10 @@ impl EditorEngine {
     pub fn redo(&mut self) -> bool {
         if let Some(next) = self.redo_stack.pop() {
             self.redo_bytes = self.redo_bytes.saturating_sub(next.bytes());
-            let current = self.snapshot();
+            let current = self.restore_snapshot(next);
             self.undo_bytes += current.bytes();
             self.undo_stack.push(current);
             trim_stack(&mut self.undo_stack, &mut self.undo_bytes);
-            self.restore_snapshot(next);
             true
         } else {
             false
@@ -660,8 +852,7 @@ impl EditorEngine {
     pub fn move_up_visual_lines(&mut self, vis_lines: &[VisualLine]) {
         let (vis_idx, vis_col) = physical_to_visual(self.cursor_line, self.cursor_col, vis_lines);
         if vis_idx > 0 {
-            let (new_phys_line, new_phys_col) =
-                visual_to_physical(vis_idx - 1, vis_col, vis_lines);
+            let (new_phys_line, new_phys_col) = visual_to_physical(vis_idx - 1, vis_col, vis_lines);
             self.set_cursor(new_phys_line, new_phys_col);
         }
     }
@@ -669,28 +860,30 @@ impl EditorEngine {
     pub fn move_down_visual_lines(&mut self, vis_lines: &[VisualLine]) {
         let (vis_idx, vis_col) = physical_to_visual(self.cursor_line, self.cursor_col, vis_lines);
         if vis_idx + 1 < vis_lines.len() {
-            let (new_phys_line, new_phys_col) =
-                visual_to_physical(vis_idx + 1, vis_col, vis_lines);
+            let (new_phys_line, new_phys_col) = visual_to_physical(vis_idx + 1, vis_col, vis_lines);
             self.set_cursor(new_phys_line, new_phys_col);
         }
     }
-
 }
 
 fn count_chars(lines: &[String]) -> usize {
-    lines.iter().map(|line| line.chars().count()).sum::<usize>()
-        + lines.len().saturating_sub(1)
+    lines.iter().map(|line| line.chars().count()).sum::<usize>() + lines.len().saturating_sub(1)
 }
 
 fn byte_offset_for_char(text: &str, offset: usize) -> Option<usize> {
-    if offset == text.chars().count() { Some(text.len()) }
-    else { text.char_indices().nth(offset).map(|(byte, _)| byte) }
+    if offset == text.chars().count() {
+        Some(text.len())
+    } else {
+        text.char_indices().nth(offset).map(|(byte, _)| byte)
+    }
 }
 
 fn position_for_char_offset(lines: &[String], mut offset: usize) -> (usize, usize) {
     for (line_idx, line) in lines.iter().enumerate() {
         let len = line.chars().count();
-        if offset <= len { return (line_idx, offset); }
+        if offset <= len {
+            return (line_idx, offset);
+        }
         offset -= len + 1;
     }
     let line_idx = lines.len() - 1;
@@ -725,8 +918,51 @@ mod tests {
         }
 
         assert!(editor.undo_bytes <= MAX_UNDO_BYTES);
+        assert_eq!(editor.undo_stack.len(), 12);
+        assert!(editor.undo_bytes < 4096);
+        for _ in 0..12 {
+            assert!(editor.undo());
+        }
+        assert_eq!(editor.byte_count, 1024 * 1024);
+        for _ in 0..12 {
+            editor.set_selection_offsets(0, 1024 * 1024, false);
+            editor.insert_text(&"Y".repeat(1024 * 1024));
+            editor.set_selection_offsets(0, 1024 * 1024, false);
+            editor.insert_text(&"x".repeat(1024 * 1024));
+        }
+        assert!(editor.undo_bytes <= MAX_UNDO_BYTES);
         assert!(editor.undo_stack.len() <= 8);
         assert!(editor.undo());
+    }
+
+    #[test]
+    fn oversized_deletion_preserves_selection_text_and_prior_history() {
+        let mut editor = EditorEngine::new(&"a".repeat(MAX_UNDO_BYTES));
+        editor.insert_text("b");
+        editor.select_all();
+        assert_eq!(editor.try_delete_selection(), Err(HISTORY_LIMIT));
+        assert_eq!(editor.selection(), Some((0, MAX_UNDO_BYTES + 1)));
+        assert!(editor.undo());
+        assert_eq!(editor.byte_count, MAX_UNDO_BYTES);
+    }
+
+    #[test]
+    fn large_file_small_edits_and_line_joins_are_reversible() {
+        let mut editor = EditorEngine::new(&format!("[ ]中\r\n{}", "x".repeat(MAX_UNDO_BYTES)));
+        assert!(editor.replace_source_range(0..3, "[ ]", "[x]"));
+        editor.set_cursor(1, 0);
+        editor.delete_backward();
+        editor.delete_backward();
+        assert_eq!(editor.char_count, MAX_UNDO_BYTES + 3);
+        for _ in 0..3 {
+            assert!(editor.undo());
+        }
+        assert_eq!(editor.lines[0], "[ ]中\r");
+        for _ in 0..3 {
+            assert!(editor.redo());
+        }
+        assert_eq!(editor.byte_count, MAX_UNDO_BYTES + 3);
+        assert!(editor.lines[0].starts_with("[x]x"));
     }
 
     #[test]
@@ -856,7 +1092,8 @@ mod tests {
 
     #[test]
     fn test_engine_navigation_with_wrapped_lines() {
-        let mut editor = EditorEngine::new("first line\nhello world long line here wrapping\nthird line");
+        let mut editor =
+            EditorEngine::new("first line\nhello world long line here wrapping\nthird line");
         let visual: Vec<VisualLine> = editor
             .lines
             .iter()
@@ -892,7 +1129,9 @@ mod tests {
 
     #[test]
     fn test_move_visual_lines_direct() {
-        let mut editor = EditorEngine::new("line one is very long and will wrap across several sublines\nshort line two");
+        let mut editor = EditorEngine::new(
+            "line one is very long and will wrap across several sublines\nshort line two",
+        );
         let measured_lines = wrap_line_to_visual(0, &editor.lines[0], 15);
         assert!(measured_lines.len() > 1);
 
@@ -925,5 +1164,4 @@ mod tests {
         editor.undo();
         assert_eq!(editor.to_text(), "one");
     }
-
 }

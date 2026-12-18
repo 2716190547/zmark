@@ -4,9 +4,12 @@ pub mod parser;
 mod routing;
 
 use rusty_mermaid_core::{
-    BBox, Color, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor, TextStyle, Theme,
+    BBox, Color, Point, Primitive, Scene, SimpleTextMeasure, Style, TextAnchor, TextSize,
+    TextStyle, Theme,
     force_layout::{ForceConfig, ForceGraph, ForceNode, layout as force_layout},
+    parse_inline_markdown,
 };
+use unicode_linebreak::linebreaks;
 
 use crate::common::palette::tint_color;
 
@@ -15,6 +18,8 @@ use ir::{MindmapDiagram, MindmapNode, MindmapShape};
 const NODE_PAD_X: f64 = 16.0;
 const NODE_PAD_Y: f64 = 8.0;
 const MIN_NODE_W: f64 = 60.0;
+const WRAP_WIDTH: f64 = 280.0;
+const MIN_WIDTH_SAVING: f64 = 0.25;
 const SCENE_MARGIN: f64 = 40.0;
 
 /// Section palette: root's child index determines color.
@@ -74,6 +79,82 @@ pub fn to_scene(diagram: &MindmapDiagram, theme: &Theme) -> Scene {
     scene
 }
 
+fn node_size(shape: MindmapShape, ts: TextSize) -> (f64, f64) {
+    let w = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
+    let h = ts.height + NODE_PAD_Y * 2.0;
+    match shape {
+        MindmapShape::Circle | MindmapShape::Bang => {
+            let diameter = w.hypot(h)
+                / if shape == MindmapShape::Bang {
+                    0.65
+                } else {
+                    1.0
+                };
+            (diameter, diameter)
+        }
+        MindmapShape::Cloud => (w * 1.1, h * 1.2),
+        MindmapShape::Hexagon => (w + h * 0.6, h),
+        _ => (w, h),
+    }
+}
+
+// Measure each Unicode break interval once, even for long unspaced CJK labels.
+fn wrap_label(node: &mut FlatNode, style: &TextStyle, size: TextSize) {
+    let text = &node.text;
+    if node.width <= WRAP_WIDTH
+        || (node.depth != 0 && node.has_children)
+        || text.contains('\n')
+        || parse_inline_markdown(text).is_some()
+    {
+        return;
+    }
+
+    let mut start = 0;
+    let mut prefix = 0.0;
+    let mut best = None;
+    for (end, _) in linebreaks(text) {
+        if end == text.len() {
+            break;
+        }
+        let chunk = &text[start..end];
+        let word = chunk.trim_end_matches([' ', '\t']);
+        let left = prefix + SimpleTextMeasure::measure_raw(word, style).width;
+        prefix = left + SimpleTextMeasure::measure_raw(&chunk[word.len()..], style).width;
+        start = end;
+
+        // Keep paired names such as "AgentRun / Event" together.
+        let rest = &text[end..];
+        if word.ends_with(['/', '-']) || rest.starts_with('/') {
+            continue;
+        }
+        let wrapped = TextSize {
+            width: left.max(size.width - prefix),
+            height: size.height * 2.0,
+        };
+        let (w, _) = node_size(node.shape, wrapped);
+        if w > node.width * (1.0 - MIN_WIDTH_SAVING) {
+            continue;
+        }
+        // Prefer a name/description boundary or punctuation over splitting prose.
+        let natural = word != chunk
+            || word.is_ascii() != rest.as_bytes()[0].is_ascii()
+            || word.ends_with(['，', '、', '。', '；', '：', '！', '？']);
+        let candidate = (!natural, w, end);
+        if best.is_none_or(|current| candidate < current) {
+            best = Some(candidate);
+        }
+    }
+    if let Some((_, _, end)) = best {
+        let (left, right) = text.split_at(end);
+        node.text = format!("{}\n{right}", left.trim_end_matches([' ', '\t']));
+        // Use identical geometry for automatic and explicit breaks.
+        (node.width, node.height) = node_size(
+            node.shape,
+            SimpleTextMeasure::measure_raw(&node.text, style),
+        );
+    }
+}
+
 fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &Theme) {
     for (i, node) in flat_nodes.iter_mut().enumerate() {
         let style = TextStyle {
@@ -85,22 +166,8 @@ fn layout_nodes(flat_nodes: &mut [FlatNode], edges: &[(usize, usize)], theme: &T
             ..Default::default()
         };
         let ts = SimpleTextMeasure::measure_raw(&node.text, &style);
-        let w = (ts.width + NODE_PAD_X * 2.0).max(MIN_NODE_W);
-        let h = ts.height + NODE_PAD_Y * 2.0;
-        (node.width, node.height) = match node.shape {
-            MindmapShape::Circle | MindmapShape::Bang => {
-                let diameter = w.hypot(h)
-                    / if node.shape == MindmapShape::Bang {
-                        0.65
-                    } else {
-                        1.0
-                    };
-                (diameter, diameter)
-            }
-            MindmapShape::Cloud => (w * 1.1, h * 1.2),
-            MindmapShape::Hexagon => (w + h * 0.6, h),
-            _ => (w, h),
-        };
+        (node.width, node.height) = node_size(node.shape, ts);
+        wrap_label(node, &style, ts);
     }
     if fan::layout(flat_nodes, edges) {
         return;
@@ -206,8 +273,7 @@ fn render_mindmap_nodes(scene: &mut Scene, flat_nodes: &[FlatNode], theme: &Them
             )
         };
 
-        let bbox = BBox::new(node.x, node.y, node.width, node.height);
-        render_shape(scene, &bbox, node.shape, fill, stroke);
+        render_shape(scene, node, fill, stroke);
 
         scene.push(Primitive::Text {
             position: Point::new(node.x, node.y),
@@ -276,8 +342,8 @@ fn section_color(section: usize) -> Color {
 
 // ── Shape rendering ──
 
-fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color, stroke: Color) {
-    let (x, y, w, h) = (bbox.x, bbox.y, bbox.width, bbox.height);
+fn render_shape(scene: &mut Scene, node: &FlatNode, fill: Color, stroke: Color) {
+    let (x, y, w, h) = (node.x, node.y, node.width, node.height);
     let shape_style = Style {
         fill: Some(fill),
         stroke: Some(stroke),
@@ -285,12 +351,17 @@ fn render_shape(scene: &mut Scene, bbox: &BBox, shape: MindmapShape, fill: Color
         ..Default::default()
     };
 
-    match shape {
+    match node.shape {
         MindmapShape::Default | MindmapShape::RoundedRect => {
+            let radius = if node.text.contains('\n') {
+                h / 3.0
+            } else {
+                h / 2.0
+            };
             scene.push(Primitive::Rect {
                 bbox: BBox::new(x, y, w, h),
-                rx: h / 2.0,
-                ry: h / 2.0,
+                rx: radius,
+                ry: radius,
                 style: shape_style,
             });
         }

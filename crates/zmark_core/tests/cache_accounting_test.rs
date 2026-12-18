@@ -1,10 +1,10 @@
-use zmark_core::syntax::{
-    heap_usable_size, parse_code_spans, CacheEntry, CodeKey, SyntaxCache, SyntaxRole, SyntaxSpan,
-};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use zmark_core::syntax::{
+    heap_usable_size, parse_code_spans, CacheEntry, CodeKey, SyntaxCache, SyntaxRole, SyntaxSpan,
+};
 
 // -----------------------------------------------------------------------------
 // Counting Allocator for Cache Accounting Test
@@ -58,7 +58,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let old_sz = if ptr.is_null() { 0 } else { usable_size(ptr as *const _) };
+        let old_sz = if ptr.is_null() {
+            0
+        } else {
+            usable_size(ptr as *const _)
+        };
         let new_ptr = System.realloc(ptr, layout, new_size);
         if !new_ptr.is_null() {
             let new_sz = usable_size(new_ptr as *const _);
@@ -119,7 +123,10 @@ fn test_stage_a_cache_accounting_and_ledger() {
 
         let measured_delta = after_insert.saturating_sub(before_insert);
         let reported_bytes = cache.current_bytes();
-        println!("Single entry: measured_delta={}, reported_bytes={}", measured_delta, reported_bytes);
+        println!(
+            "Single entry: measured_delta={}, reported_bytes={}",
+            measured_delta, reported_bytes
+        );
         let ratio = measured_delta as f64 / reported_bytes as f64;
         assert!(
             ratio >= 0.95 && ratio <= 1.15,
@@ -136,7 +143,11 @@ fn test_stage_a_cache_accounting_and_ledger() {
         let mut raw_data = Vec::with_capacity(6);
 
         for i in 0..6 {
-            let code = format!("fn distinct_fn_{}() -> usize {{ let x = {}; x * 2 }}", i, i * 100);
+            let code = format!(
+                "fn distinct_fn_{}() -> usize {{ let x = {}; x * 2 }}",
+                i,
+                i * 100
+            );
             let spans_vec = parse_code_spans(&code, Some("rust"));
             raw_data.push((code, spans_vec));
         }
@@ -154,7 +165,10 @@ fn test_stage_a_cache_accounting_and_ledger() {
         let measured_delta = after_insert.saturating_sub(before_insert);
         let reported_bytes = cache.current_bytes();
         let ratio = measured_delta as f64 / reported_bytes as f64;
-        println!("6 entries: measured_delta={}, reported_bytes={}, ratio={}", measured_delta, reported_bytes, ratio);
+        println!(
+            "6 entries: measured_delta={}, reported_bytes={}, ratio={}",
+            measured_delta, reported_bytes, ratio
+        );
         assert!(
             ratio >= 0.95 && ratio <= 1.15,
             "6 entries heap-to-reported ratio must be within [0.95, 1.15], got: ratio={}, measured={}, reported={}",
@@ -221,9 +235,18 @@ fn test_stage_a_cache_accounting_and_ledger() {
         // Insert key3 -> key2 (younger than key1, but key1 is retained!) must be evicted
         assert!(cache.insert(key3.clone(), sample_spans.clone(), &retained));
         assert_eq!(cache.entries.len(), 2);
-        assert!(cache.get(&key1).is_some(), "Retained key1 must remain protected in cache");
-        assert!(cache.get(&key2).is_none(), "Non-retained key2 must be evicted");
-        assert!(cache.get(&key3).is_some(), "Newly admitted key3 must be present");
+        assert!(
+            cache.get(&key1).is_some(),
+            "Retained key1 must remain protected in cache"
+        );
+        assert!(
+            cache.get(&key2).is_none(),
+            "Non-retained key2 must be evicted"
+        );
+        assert!(
+            cache.get(&key3).is_some(),
+            "Newly admitted key3 must be present"
+        );
     }
 
     // 6. Admission rejection: when cache cannot fit an entry even after evicting non-retained items
@@ -240,7 +263,10 @@ fn test_stage_a_cache_accounting_and_ledger() {
 
         let retained = HashSet::new();
         let admitted = cache.insert(key1, sample_spans.clone(), &retained);
-        assert!(!admitted, "insert must return false when entry size exceeds max_bytes");
+        assert!(
+            !admitted,
+            "insert must return false when entry size exceeds max_bytes"
+        );
 
         // When all current entries are retained and space is insufficient
         let mut cache2 = SyntaxCache::new();
@@ -255,7 +281,10 @@ fn test_stage_a_cache_accounting_and_ledger() {
         all_retained.insert(k_a.clone());
 
         let admitted2 = cache2.insert(k_b, sample_spans, &all_retained);
-        assert!(!admitted2, "insert must return false when non-retained eviction cannot free enough space");
+        assert!(
+            !admitted2,
+            "insert must return false when non-retained eviction cannot free enough space"
+        );
     }
 
     // 7. Bounded boundary test: small max_bytes (200,000) filled to capacity, verify real drop differential

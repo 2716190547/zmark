@@ -189,11 +189,7 @@ flowchart TD
     );
     let svg = res.unwrap();
     assert!(svg.contains("<svg") && svg.contains("</svg>"));
-    assert!(
-        svg.contains("Line 2"),
-        "SVG should contain Line 2: {}",
-        svg
-    );
+    assert!(svg.contains("Line 2"), "SVG should contain Line 2: {}", svg);
     assert!(
         svg.contains("&lt;T&gt;") || svg.contains("Generic"),
         "SVG should contain Generic<T>: {}",
@@ -271,7 +267,13 @@ fn leading_edge_continuations_render_with_classes_and_unicode_labels() {
     N8 --> N9
 "#;
     let svg = render_to_svg(diagram).expect("leading arrows continue the preceding node");
-    for label in ["add_context", "generate_sql", "validate_sql", "execute_sql", "correct_sql"] {
+    for label in [
+        "add_context",
+        "generate_sql",
+        "validate_sql",
+        "execute_sql",
+        "correct_sql",
+    ] {
         assert!(svg.contains(label), "missing node: {label}");
     }
 }
@@ -283,9 +285,17 @@ fn flowchart_authored_colors_survive_class_binding_and_theme_changes() {
         let svg = zmark_core::mermaid::render_to_svg_themed(source, dark).unwrap();
         assert_eq!(svg.matches("fill=\"#e3f2fd\"").count(), 3);
         assert_eq!(svg.matches("stroke=\"#1e88e5\"").count(), 3);
-        for (label, color) in [("Start", "#0d47a1"), ("B", "#0d47a1"), ("Verify", "#e65100")] {
-            assert!(svg.lines().any(|line| line.contains(&format!(">{label}</text>"))
-                && line.contains(&format!("fill=\"{color}\""))), "missing {label} in {color}");
+        for (label, color) in [
+            ("Start", "#0d47a1"),
+            ("B", "#0d47a1"),
+            ("Verify", "#e65100"),
+        ] {
+            assert!(
+                svg.lines()
+                    .any(|line| line.contains(&format!(">{label}</text>"))
+                        && line.contains(&format!("fill=\"{color}\""))),
+                "missing {label} in {color}"
+            );
         }
     }
 }
@@ -391,24 +401,33 @@ sequenceDiagram
     };
 
     for svg in [
-        DiagramStyle::Mermaid { dark: false }.render_svg(diagram).unwrap(),
-        DiagramStyle::Mermaid { dark: true }.render_svg(diagram).unwrap(),
-        DiagramStyle::Workspace(palette).render_svg(diagram).unwrap(),
+        DiagramStyle::Mermaid { dark: false }
+            .render_svg(diagram)
+            .unwrap(),
+        DiagramStyle::Mermaid { dark: true }
+            .render_svg(diagram)
+            .unwrap(),
+        DiagramStyle::Workspace(palette)
+            .render_svg(diagram)
+            .unwrap(),
     ] {
         assert!(svg.contains("<svg") && svg.contains("</svg>"));
         for color in [
-            "#edf3f9",
-            "#e7f3ed",
-            "#7892ad",
-            "#203247",
-            "#536b80",
-            "#fff3db",
-            "#644513",
+            "#edf3f9", "#e7f3ed", "#7892ad", "#203247", "#536b80", "#fff3db", "#644513",
         ] {
-            assert!(svg.contains(color), "missing theme color {color} in SVG: {svg}");
+            assert!(
+                svg.contains(color),
+                "missing theme color {color} in SVG: {svg}"
+            );
         }
-        assert!(svg.contains("operationId、13"), "missing message label: {svg}");
-        assert!(svg.contains("Arial, Microsoft YaHei, sans-serif"), "missing custom fontFamily: {svg}");
+        assert!(
+            svg.contains("operationId、13"),
+            "missing message label: {svg}"
+        );
+        assert!(
+            svg.contains("Arial, Microsoft YaHei, sans-serif"),
+            "missing custom fontFamily: {svg}"
+        );
 
         // Spanning `Note over U,N` rects (#fff3db) should span well past single-char width.
         let note_widths: Vec<f64> = svg

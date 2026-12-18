@@ -1,6 +1,6 @@
-use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::anchor::SourceAnchor;
 use crate::syntax::{resolve_canonical_language, CodeKey};
@@ -65,21 +65,25 @@ impl InlineGroup {
         self.0.push(item);
     }
 
+    fn parts(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|item| match item {
+            InlineItem::Text(s)
+            | InlineItem::Bold(s)
+            | InlineItem::Italic(s)
+            | InlineItem::Strikethrough(s)
+            | InlineItem::Code(s) => s.as_str(),
+            InlineItem::Link { text, .. } => text.as_str(),
+            InlineItem::Image { alt, .. } => alt.as_str(),
+            InlineItem::LineBreak => "\n",
+        })
+    }
+
     pub fn plain_text(&self) -> String {
-        let mut out = String::new();
-        for item in &self.0 {
-            match item {
-                InlineItem::Text(s)
-                | InlineItem::Bold(s)
-                | InlineItem::Italic(s)
-                | InlineItem::Strikethrough(s)
-                | InlineItem::Code(s) => out.push_str(s),
-                InlineItem::Link { text, .. } => out.push_str(text),
-                InlineItem::Image { alt, .. } => out.push_str(alt),
-                InlineItem::LineBreak => out.push('\n'),
-            }
-        }
-        out
+        self.parts().collect()
+    }
+
+    pub fn plain_char_count(&self) -> usize {
+        self.parts().map(|part| part.chars().count()).sum()
     }
 
     /// Returns `(char_range, url)` for every link in this group using `plain_text()` character offsets.
@@ -121,7 +125,9 @@ pub fn bare_url_ranges(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     let mut out = Vec::new();
     let mut search = 0usize;
     while search < text.len() {
-        let next_https = text[search..].find("https://").map(|r| (r, "https://".len()));
+        let next_https = text[search..]
+            .find("https://")
+            .map(|r| (r, "https://".len()));
         let next_http = text[search..].find("http://").map(|r| (r, "http://".len()));
         let Some((rel, prefix_len)) = (match (next_https, next_http) {
             (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
@@ -173,85 +179,52 @@ pub struct FlattenResult {
     pub segments: Vec<FlattenSegment>,
 }
 
-fn push_ensuring_single_lf(out: &mut String) {
+fn push_ensuring_single_lf(out: &mut String, chars: &mut usize) {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
+        *chars += 1;
     }
-}
-
-fn indent_text(s: &str) -> String {
-    let mut o = String::new();
-    for line in s.split_inclusive('\n') {
-        o.push_str("  ");
-        o.push_str(line);
-    }
-    o
 }
 
 fn char_len(s: &str) -> usize {
     s.chars().count()
 }
 
+fn flatten_leaf(text: String, path: &str) -> FlattenResult {
+    let len = text.chars().count();
+    let segments = if len == 0 {
+        Vec::new()
+    } else {
+        vec![FlattenSegment {
+            child_path: path.to_owned(),
+            char_range: 0..len,
+        }]
+    };
+    FlattenResult { text, segments }
+}
+
 pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
     match block {
-        BlockElement::Heading { content, .. } => {
-            let text = content.plain_text();
-            let len = char_len(&text);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text,
-            }
+        BlockElement::Heading { content, .. } | BlockElement::Paragraph(content) => {
+            flatten_leaf(content.plain_text(), path)
         }
-        BlockElement::Paragraph(content) => {
-            let text = content.plain_text();
-            let len = char_len(&text);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text,
-            }
-        }
-        BlockElement::FencedCode { code, .. } => {
-            let len = char_len(code);
-            FlattenResult {
-                segments: if len > 0 {
-                    vec![FlattenSegment {
-                        child_path: path.to_string(),
-                        char_range: 0..len,
-                    }]
-                } else {
-                    Vec::new()
-                },
-                text: code.to_string(),
-            }
-        }
+        BlockElement::FencedCode { code, .. } => flatten_leaf(code.to_string(), path),
         BlockElement::BlockQuote(children) => {
             let mut out = String::new();
             let mut segs = Vec::new();
+            let mut chars = 0;
             for (i, c) in children.iter().enumerate() {
                 let child = flatten_block(c, &format!("{}.{}", path, i));
                 if child.text.is_empty() {
                     segs.extend(child.segments);
                     continue;
                 }
-                push_ensuring_single_lf(&mut out);
-                let start = char_len(&out);
+                push_ensuring_single_lf(&mut out, &mut chars);
+                let start = chars;
                 out.push_str(&child.text);
                 let shift = start;
-                let total = char_len(&out) - start;
+                let total = child.text.chars().count();
+                chars += total;
                 segs.push(FlattenSegment {
                     child_path: format!("{}.{}.all", path, i),
                     char_range: start..start + total,
@@ -269,8 +242,9 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
         BlockElement::List { ordered, items } => {
             let mut out = String::new();
             let mut segs = Vec::new();
+            let mut chars = 0;
             for (idx, item) in items.iter().enumerate() {
-                push_ensuring_single_lf(&mut out);
+                push_ensuring_single_lf(&mut out, &mut chars);
                 let marker = if let Some(checked) = item.checked {
                     format!("- [{}] ", if checked { "x" } else { " " })
                 } else if *ordered {
@@ -279,10 +253,11 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
                     "- ".to_string()
                 };
                 out.push_str(&marker);
+                chars += marker.len();
                 for (ci, child) in item.body.iter().enumerate() {
                     let child_flat = flatten_block(child, &format!("{}.{}.{}", path, idx, ci));
                     if child_flat.text.is_empty() {
-                        let cur = char_len(&out);
+                        let cur = chars;
                         segs.extend(child_flat.segments.into_iter().map(|s| FlattenSegment {
                             child_path: s.child_path,
                             char_range: cur..cur,
@@ -290,43 +265,34 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
                         continue;
                     }
                     if ci > 0 {
-                        push_ensuring_single_lf(&mut out);
+                        push_ensuring_single_lf(&mut out, &mut chars);
                     }
-                    let start = char_len(&out);
-                    if ci == 0 {
-                        let mut pieces = child_flat.text.split_inclusive('\n').peekable();
-                        let mut first_piece = true;
-                        while let Some(piece) = pieces.next() {
-                            if first_piece {
-                                out.push_str(piece);
-                                first_piece = false;
-                            } else {
-                                out.push_str("  ");
-                                out.push_str(piece);
-                            }
+                    let start = chars;
+                    // Count each piece once, recording where indentation shifts
+                    // nested ranges. Segment offsets are characters, not bytes.
+                    let mut line_starts = Vec::new();
+                    let mut offset = 0;
+                    for piece in child_flat.text.split_inclusive('\n') {
+                        if ci != 0 || offset != 0 {
+                            line_starts.push(offset);
+                            out.push_str("  ");
+                            chars += 2;
                         }
-                    } else {
-                        out.push_str(&indent_text(&child_flat.text));
+                        out.push_str(piece);
+                        let len = piece.chars().count();
+                        chars += len;
+                        offset += len;
                     }
-                    let total = char_len(&out) - start;
                     segs.push(FlattenSegment {
                         child_path: format!("{}.{}.{}.all", path, idx, ci),
-                        char_range: start..start + total,
+                        char_range: start..chars,
                     });
-                    let child_text = &child_flat.text;
-                    let is_first = ci == 0;
-                    let map_child_offset = |c: usize| -> usize {
-                        let c_clamped = c.min(char_len(child_text));
-                        let newlines = child_text.chars().take(c_clamped).filter(|&ch| ch == '\n').count();
-                        if is_first {
-                            start + c + 2 * newlines
-                        } else {
-                            start + c + 2 * (newlines + 1)
-                        }
-                    };
+                    let map_child_offset =
+                        |c: usize| start + c + 2 * line_starts.partition_point(|&line| line <= c);
                     segs.extend(child_flat.segments.into_iter().map(|s| FlattenSegment {
                         child_path: s.child_path,
-                        char_range: map_child_offset(s.char_range.start)..map_child_offset(s.char_range.end),
+                        char_range: map_child_offset(s.char_range.start)
+                            ..map_child_offset(s.char_range.end),
                     }));
                 }
             }
@@ -367,10 +333,12 @@ pub fn flatten_block(block: &BlockElement, path: &str) -> FlattenResult {
                 text,
             }
         }
-        BlockElement::TableOfContents | BlockElement::Spacer { .. } | BlockElement::Rule => FlattenResult {
-            text: String::new(),
-            segments: Vec::new(),
-        },
+        BlockElement::TableOfContents | BlockElement::Spacer { .. } | BlockElement::Rule => {
+            FlattenResult {
+                text: String::new(),
+                segments: Vec::new(),
+            }
+        }
     }
 }
 
@@ -486,7 +454,8 @@ impl ParsedDocument {
         }
 
         // Support reverse dragging: normalize so (from_b, from_c) <= (to_b, to_c)
-        let ((from_b, from_c), (to_b, to_c)) = if (start_block, start_char) <= (end_block, end_char) {
+        let ((from_b, from_c), (to_b, to_c)) = if (start_block, start_char) <= (end_block, end_char)
+        {
             ((start_block, start_char), (end_block, end_char))
         } else {
             ((end_block, end_char), (start_block, start_char))
@@ -501,7 +470,13 @@ impl ParsedDocument {
         }
 
         let mut non_empty: Vec<(&BlockElement, String)> = Vec::new();
-        for (idx, block) in self.blocks.iter().enumerate().skip(from_b).take(to_b - from_b + 1) {
+        for (idx, block) in self
+            .blocks
+            .iter()
+            .enumerate()
+            .skip(from_b)
+            .take(to_b - from_b + 1)
+        {
             let full_text = block.to_plain_text();
             let char_len = full_text.chars().count();
 
@@ -516,7 +491,11 @@ impl ParsedDocument {
             };
 
             let c_start = c_start.min(c_end);
-            let text: String = full_text.chars().skip(c_start).take(c_end - c_start).collect();
+            let text: String = full_text
+                .chars()
+                .skip(c_start)
+                .take(c_end - c_start)
+                .collect();
             if !text.is_empty() {
                 non_empty.push((block, text));
             }
@@ -533,7 +512,11 @@ impl ParsedDocument {
                 let sep = if matches!(prev_block, BlockElement::List { .. })
                     && matches!(block, BlockElement::List { .. })
                 {
-                    if result.ends_with('\n') { "" } else { "\n" }
+                    if result.ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    }
                 } else if result.ends_with('\n') {
                     "\n"
                 } else {
@@ -663,7 +646,11 @@ fn is_inline_start(ev: &Event) -> bool {
 }
 
 fn is_toc_marker(inlines: &InlineGroup) -> bool {
-    if !inlines.0.iter().all(|item| matches!(item, InlineItem::Text(_))) {
+    if !inlines
+        .0
+        .iter()
+        .all(|item| matches!(item, InlineItem::Text(_)))
+    {
         return false;
     }
     let text = inlines.plain_text();
@@ -723,11 +710,9 @@ where
     match ev {
         Event::Start(Tag::Heading { level, .. }) => {
             let lvl = heading_level_to_u8(level);
-            let (inlines, end_range) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Heading(_))),
-            );
+            let (inlines, end_range) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Heading(_)))
+            });
             let end_offset = end_range.map(|r| r.end).unwrap_or(range.end);
             Some((
                 BlockElement::Heading {
@@ -738,11 +723,9 @@ where
             ))
         }
         Event::Start(Tag::Paragraph) => {
-            let (inlines, end_range) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Paragraph)),
-            );
+            let (inlines, end_range) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Paragraph))
+            });
             let end_offset = end_range.map(|r| r.end).unwrap_or(range.end);
             Some(paragraph_or_toc(inlines, end_offset))
         }
@@ -951,7 +934,8 @@ where
                 let candidate_close_line = fence_open_line + 1 + num_lines;
                 if let Some(cand_str) = line_index.line_str(candidate_close_line, source) {
                     let cand_trimmed = cand_str.trim();
-                    let cand_no_quote = cand_trimmed.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+                    let cand_no_quote =
+                        cand_trimmed.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
                     if cand_no_quote.starts_with("```") || cand_no_quote.starts_with("~~~") {
                         Some(candidate_close_line)
                     } else {
@@ -972,18 +956,18 @@ where
                 is_valid,
             });
 
-            Some((BlockElement::FencedCode { lang: raw_info, code: payload }, end_offset))
+            Some((
+                BlockElement::FencedCode {
+                    lang: raw_info,
+                    code: payload,
+                },
+                end_offset,
+            ))
         }
         Event::Start(Tag::List(first_num)) => {
             let ordered = first_num.is_some();
-            let (items, end_offset) = collect_list_items(
-                iter,
-                range.end,
-                line_index,
-                source,
-                path,
-                code_blocks,
-            );
+            let (items, end_offset) =
+                collect_list_items(iter, range.end, line_index, source, path, code_blocks);
             Some((BlockElement::List { ordered, items }, end_offset))
         }
         Event::Start(Tag::Table(_)) => {
@@ -1258,43 +1242,40 @@ where
                 inlines.push(InlineItem::Text("**".to_string()), true);
                 return true;
             }
-            let (sub, _) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Strong)),
-            );
+            let (sub, _) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Strong))
+            });
             let text = sub.0.into_iter().map(inline_to_string).collect();
             inlines.push(InlineItem::Bold(text), false);
             true
         }
         Event::Start(Tag::Emphasis) => {
-            let (sub, _) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Emphasis)),
-            );
+            let (sub, _) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Emphasis))
+            });
             let text = sub.0.into_iter().map(inline_to_string).collect();
             inlines.push(InlineItem::Italic(text), false);
             true
         }
         Event::Start(Tag::Strikethrough) => {
-            let (sub, _) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Strikethrough)),
-            );
+            let (sub, _) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Strikethrough))
+            });
             let text = sub.0.into_iter().map(inline_to_string).collect();
             inlines.push(InlineItem::Strikethrough(text), false);
             true
         }
-        Event::Start(Tag::Link { dest_url, title, .. }) => {
-            let (sub, _) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Link)),
-            );
+        Event::Start(Tag::Link {
+            dest_url, title, ..
+        }) => {
+            let (sub, _) =
+                collect_inlines_until(iter, source, &mut |e| matches!(e, Event::End(TagEnd::Link)));
             let text = sub.0.into_iter().map(inline_to_string).collect();
-            let title = if title.is_empty() { None } else { Some(title.into_string()) };
+            let title = if title.is_empty() {
+                None
+            } else {
+                Some(title.into_string())
+            };
             inlines.push(
                 InlineItem::Link {
                     text,
@@ -1305,14 +1286,18 @@ where
             );
             true
         }
-        Event::Start(Tag::Image { dest_url, title, .. }) => {
-            let (sub, _) = collect_inlines_until(
-                iter,
-                source,
-                &mut |e| matches!(e, Event::End(TagEnd::Image)),
-            );
+        Event::Start(Tag::Image {
+            dest_url, title, ..
+        }) => {
+            let (sub, _) = collect_inlines_until(iter, source, &mut |e| {
+                matches!(e, Event::End(TagEnd::Image))
+            });
             let alt = sub.0.into_iter().map(inline_to_string).collect();
-            let title = if title.is_empty() { None } else { Some(title.into_string()) };
+            let title = if title.is_empty() {
+                None
+            } else {
+                Some(title.into_string())
+            };
             inlines.push(
                 InlineItem::Image {
                     alt,
@@ -1435,7 +1420,11 @@ where
                         child_idx += 1;
                     }
                 }
-                items.push(ListItem { checked, body, marker });
+                items.push(ListItem {
+                    checked,
+                    body,
+                    marker,
+                });
                 item_idx += 1;
                 end_offset = item_end;
             }
@@ -1453,7 +1442,6 @@ fn collect_table<'a, I>(
 ) -> (Vec<InlineGroup>, Vec<Vec<InlineGroup>>, usize)
 where
     I: Iterator<Item = (Event<'a>, std::ops::Range<usize>)>,
-
 {
     let mut headers = Vec::new();
     let mut rows = Vec::new();
@@ -1507,7 +1495,10 @@ mod tests {
         // 2. - first para\n\n  second para => - first para\n  second para
         let doc2 = parse_markdown("- first para\n\n  second para");
         assert_eq!(doc2.blocks.len(), 1);
-        assert_eq!(doc2.blocks[0].to_plain_text(), "- first para\n  second para");
+        assert_eq!(
+            doc2.blocks[0].to_plain_text(),
+            "- first para\n  second para"
+        );
 
         // 3. > ```rust\n> fn a() {}\n> ```\n> next => fn a() {}\nnext
         let doc3 = parse_markdown("> ```rust\n> fn a() {}\n> ```\n> next");
@@ -1517,7 +1508,10 @@ mod tests {
         // 4. List item with para -> code -> para => - before\n  fn a() {}\n  after
         let doc4 = parse_markdown("- before\n  ```rust\n  fn a() {}\n  ```\n  after");
         assert_eq!(doc4.blocks.len(), 1);
-        assert_eq!(doc4.blocks[0].to_plain_text(), "- before\n  fn a() {}\n  after");
+        assert_eq!(
+            doc4.blocks[0].to_plain_text(),
+            "- before\n  fn a() {}\n  after"
+        );
 
         // 5. Code with blank line in list: - x\n  a\n  \n  b\n
         let doc5 = parse_markdown("- x\n  ```\n  a\n\n  b\n  ```");
@@ -1527,7 +1521,10 @@ mod tests {
         // 6. Code as first child in list: - fn a() {}\n  let b = 1;\n
         let doc6 = parse_markdown("- ```\n  fn a() {}\n  let b = 1;\n  ```");
         assert_eq!(doc6.blocks.len(), 1);
-        assert_eq!(doc6.blocks[0].to_plain_text(), "- fn a() {}\n  let b = 1;\n");
+        assert_eq!(
+            doc6.blocks[0].to_plain_text(),
+            "- fn a() {}\n  let b = 1;\n"
+        );
 
         // 7. Adjacent code blocks in quote: a\nb\nafter
         let doc7 = parse_markdown("> ```\n> a\n> ```\n> ```\n> b\n> ```\n> after");
@@ -1545,7 +1542,12 @@ mod tests {
         let total_chars = flat.text.chars().count();
         for seg in &flat.segments {
             assert!(seg.char_range.start <= seg.char_range.end);
-            assert!(seg.char_range.end <= total_chars, "segment {:?} exceeds total chars {}", seg, total_chars);
+            assert!(
+                seg.char_range.end <= total_chars,
+                "segment {:?} exceeds total chars {}",
+                seg,
+                total_chars
+            );
         }
     }
 
@@ -1562,7 +1564,9 @@ mod tests {
                     _ => panic!("expected paragraph"),
                 }
                 match &items[0].body[1] {
-                    BlockElement::List { items: child_items, .. } => {
+                    BlockElement::List {
+                        items: child_items, ..
+                    } => {
                         assert_eq!(child_items.len(), 2);
                     }
                     _ => panic!("expected child list"),
@@ -1591,7 +1595,10 @@ mod tests {
         // Check Arc sharing with AST BlockElement
         match &doc1.blocks[0] {
             BlockElement::FencedCode { code, .. } => {
-                assert!(Arc::ptr_eq(code, &cb1.key.payload), "AST code and CodeKey must share the exact same Arc");
+                assert!(
+                    Arc::ptr_eq(code, &cb1.key.payload),
+                    "AST code and CodeKey must share the exact same Arc"
+                );
             }
             _ => panic!("Expected FencedCode"),
         }
@@ -1702,7 +1709,9 @@ mod tests {
 
     #[test]
     fn cjk_punctuation_bold_parses_as_bold_and_respects_escapes() {
-        let doc = parse_markdown("这套系统设计了一个很干净的**“强租户隔离”**结构：并包含**（说明）**与\\**“转义”**。");
+        let doc = parse_markdown(
+            "这套系统设计了一个很干净的**“强租户隔离”**结构：并包含**（说明）**与\\**“转义”**。",
+        );
         let BlockElement::Paragraph(inlines) = &doc.blocks[0] else {
             panic!("expected paragraph");
         };
@@ -1736,29 +1745,61 @@ mod tests {
 /// Locate only the destination of an inline image, after verifying the parser's
 /// occurrence and decoded destination. Reference-style and ambiguous syntax
 /// deliberately return None so the caller never guesses a source edit.
-pub fn image_source_target_range(source: &str, occurrence: std::ops::Range<usize>, expected_url: &str) -> Option<std::ops::Range<usize>> {
+pub fn image_source_target_range(
+    source: &str,
+    occurrence: std::ops::Range<usize>,
+    expected_url: &str,
+) -> Option<std::ops::Range<usize>> {
     let raw = source.get(occurrence.clone())?;
-    let (dest_url, event_range) = Parser::new_ext(raw, Options::all()).into_offset_iter().find_map(|(event, range)| {
-        if let Event::Start(Tag::Image { dest_url, .. }) = event { Some((dest_url, range)) } else { None }
-    })?;
-    if event_range != (0..raw.len()) || dest_url.as_ref() != expected_url { return None; }
+    let (dest_url, event_range) = Parser::new_ext(raw, Options::all())
+        .into_offset_iter()
+        .find_map(|(event, range)| {
+            if let Event::Start(Tag::Image { dest_url, .. }) = event {
+                Some((dest_url, range))
+            } else {
+                None
+            }
+        })?;
+    if event_range != (0..raw.len()) || dest_url.as_ref() != expected_url {
+        return None;
+    }
     let bytes = raw.as_bytes();
-    if !bytes.starts_with(b"![") { return None; }
+    if !bytes.starts_with(b"![") {
+        return None;
+    }
     let mut i = 2;
     let mut depth = 1usize;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() => i += 2,
-            b'[' => { depth += 1; i += 1; },
-            b']' => { depth -= 1; i += 1; if depth == 0 { break; } },
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
             _ => i += 1,
         }
     }
-    if depth != 0 || bytes.get(i) != Some(&b'(') { return None; }
+    if depth != 0 || bytes.get(i) != Some(&b'(') {
+        return None;
+    }
     i += 1;
-    while bytes.get(i).is_some_and(|b| b.is_ascii_whitespace() && *b != b'\n' && *b != b'\r') { i += 1; }
+    while bytes
+        .get(i)
+        .is_some_and(|b| b.is_ascii_whitespace() && *b != b'\n' && *b != b'\r')
+    {
+        i += 1;
+    }
     let angle = bytes.get(i) == Some(&b'<');
-    if angle { i += 1; }
+    if angle {
+        i += 1;
+    }
     let start = i;
     let mut parens = 0usize;
     while i < bytes.len() {
@@ -1766,15 +1807,25 @@ pub fn image_source_target_range(source: &str, occurrence: std::ops::Range<usize
             b'\\' if i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() => i += 2,
             b'>' if angle => break,
             b'\n' | b'\r' => return None,
-            b'(' if !angle => { parens += 1; i += 1; },
+            b'(' if !angle => {
+                parens += 1;
+                i += 1;
+            }
             b')' if !angle && parens == 0 => break,
-            b')' if !angle => { parens -= 1; i += 1; },
+            b')' if !angle => {
+                parens -= 1;
+                i += 1;
+            }
             b if !angle && b.is_ascii_whitespace() && parens == 0 => break,
             _ => i += 1,
         }
     }
-    if i == start || i >= bytes.len() || parens != 0 { return None; }
-    if angle && bytes[i] != b'>' { return None; }
+    if i == start || i >= bytes.len() || parens != 0 {
+        return None;
+    }
+    if angle && bytes[i] != b'>' {
+        return None;
+    }
     let absolute = occurrence.start.checked_add(start)?..occurrence.start.checked_add(i)?;
     source.get(absolute.clone())?;
     Some(absolute)

@@ -1,3 +1,5 @@
+use gpui::TestAppContext;
+use std::sync::Arc;
 use zmark_app::state::{AppState, ViewMode};
 #[allow(unused_imports)]
 use zmark_app::views::editor::MarkdownTokenKind;
@@ -6,11 +8,11 @@ use zmark_app::views::preview::obs;
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
 use zmark_core::syntax::{CodeKey, SyntaxRole};
-use gpui::TestAppContext;
-use std::sync::Arc;
 
 #[gpui::test]
-async fn test_workspace_single_cache_entry_shared_across_editor_and_preview(cx: &mut TestAppContext) {
+async fn test_workspace_single_cache_entry_shared_across_editor_and_preview(
+    cx: &mut TestAppContext,
+) {
     // Document with CRLF and list-nested code block
     let md = "# Title\r\n\r\n- item\r\n\r\n  ```rust\r\n  fn a() {}\r\n  ```\r\n";
 
@@ -136,7 +138,10 @@ async fn test_workspace_edit_then_draw_buffer_leads_ast(cx: &mut TestAppContext)
             ws.state.editor.insert_text("// comment\n");
             ws.state.sync_from_editor();
             ws.schedule_parse(cx);
-            assert!(ws.state.doc().is_parse_stale(), "buffer must lead AST during debounce");
+            assert!(
+                ws.state.doc().is_parse_stale(),
+                "buffer must lead AST during debounce"
+            );
         });
     });
 
@@ -149,12 +154,19 @@ async fn test_workspace_edit_then_draw_buffer_leads_ast(cx: &mut TestAppContext)
     let tokens = obs::editor_tokens(4).expect("tokens for line 4 must be Some");
     assert!(!tokens.is_empty(), "tokens for line 4 must not be empty");
     assert!(
-        tokens.iter().all(|t| t.kind == MarkdownTokenKind::CodeText || t.kind == MarkdownTokenKind::Plain),
+        tokens
+            .iter()
+            .all(|t| t.kind == MarkdownTokenKind::CodeText || t.kind == MarkdownTokenKind::Plain),
         "All tokens must be CodeText (or Plain), got: {:?}",
         tokens
     );
     assert!(
-        !tokens.iter().any(|t| matches!(t.kind, MarkdownTokenKind::Keyword | MarkdownTokenKind::Number | MarkdownTokenKind::CodeDelimiter)),
+        !tokens.iter().any(|t| matches!(
+            t.kind,
+            MarkdownTokenKind::Keyword
+                | MarkdownTokenKind::Number
+                | MarkdownTokenKind::CodeDelimiter
+        )),
         "No token should be Keyword, Number, or CodeDelimiter during stale debounce, got: {:?}",
         tokens
     );
@@ -162,7 +174,8 @@ async fn test_workspace_edit_then_draw_buffer_leads_ast(cx: &mut TestAppContext)
     assert_eq!(combined_text, "fn a() {}");
 
     // Now let the debounce parse land:
-    cx.executor().advance_clock(std::time::Duration::from_millis(150));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
     cx.run_until_parked();
     cx.update(|window, cx| {
         let _ = window.draw(cx);
@@ -172,13 +185,18 @@ async fn test_workspace_edit_then_draw_buffer_leads_ast(cx: &mut TestAppContext)
     // Read obs::editor_tokens(4) again:
     let tokens_after = obs::editor_tokens(4).expect("tokens for line 4 after parse must be Some");
     assert!(
-        tokens_after.iter().any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn"),
+        tokens_after
+            .iter()
+            .any(|t| t.kind == MarkdownTokenKind::Keyword && t.text == "fn"),
         "Tokens must contain Keyword for 'fn', got: {:?}",
         tokens_after
     );
     cx.update(|_window, cx| {
         let ws = view.read(cx);
-        assert!(!ws.state.doc().is_parse_stale(), "AST must no longer be stale");
+        assert!(
+            !ws.state.doc().is_parse_stale(),
+            "AST must no longer be stale"
+        );
     });
 }
 
@@ -207,20 +225,30 @@ async fn test_workspace_preview_only_highlight_and_single_entry(cx: &mut TestApp
         let ws = view.read(cx);
         let cache = ws.syntax_cache.lock().unwrap();
 
-        assert_eq!(cache.entries.len(), 1, "Preview-only must have exactly 1 cache entry");
+        assert_eq!(
+            cache.entries.len(),
+            1,
+            "Preview-only must have exactly 1 cache entry"
+        );
         let entry = &cache.entries[0];
         assert_eq!(entry.key.language, Some("Rust"));
         assert_eq!(entry.key.payload.as_ref(), "fn a() { let v = 1; }\n");
 
         assert!(
-            entry.spans.iter().any(|s| s.role == SyntaxRole::Keyword || s.role == SyntaxRole::Number),
+            entry
+                .spans
+                .iter()
+                .any(|s| s.role == SyntaxRole::Keyword || s.role == SyntaxRole::Number),
             "Entry spans must contain Keyword or Number, got: {:?}",
             entry.spans
         );
 
-        let last_highlights = obs::last_code_highlights().expect("obs::last_code_highlights must be Some");
+        let last_highlights =
+            obs::last_code_highlights().expect("obs::last_code_highlights must be Some");
         assert!(
-            last_highlights.iter().any(|(_, h)| h.color == Some(ws.state.theme.syntax_keyword)),
+            last_highlights
+                .iter()
+                .any(|(_, h)| h.color == Some(ws.state.theme.syntax_keyword)),
             "Highlights must contain a highlight with syntax_keyword color"
         );
     });

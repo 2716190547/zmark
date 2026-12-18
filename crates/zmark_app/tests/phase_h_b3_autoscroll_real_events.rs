@@ -10,11 +10,11 @@
 //! `green_autoscroll_stops_on_mouse_up` PASSES, the focus-loss and
 //! document-end cases FAIL (feature missing).
 
+use gpui::{px, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext};
+use std::time::Duration;
 use zmark_app::state::{AppState, ViewMode};
 use zmark_app::views::workspace::WorkspaceView;
 use zmark_core::document::Document;
-use gpui::{px, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext};
-use std::time::Duration;
 
 struct Harness {
     view: gpui::Entity<WorkspaceView>,
@@ -76,8 +76,12 @@ impl Harness {
             let top = ws.preview_list.logical_scroll_top();
             State {
                 selecting: ws.is_preview_selecting,
-                anchor: ws.preview_selection.map(|s| (s.anchor.block_ix, s.anchor.char_offset)),
-                head: ws.preview_selection.map(|s| (s.head.block_ix, s.head.char_offset)),
+                anchor: ws
+                    .preview_selection
+                    .map(|s| (s.anchor.block_ix, s.anchor.char_offset)),
+                head: ws
+                    .preview_selection
+                    .map(|s| (s.head.block_ix, s.head.char_offset)),
                 top_item: top.item_ix,
                 top_offset: f32::from(top.offset_in_item),
                 task_active: ws.preview_autoscroll_task.is_some(),
@@ -124,9 +128,15 @@ async fn red_edge_autoscroll_head_must_follow_pointer(cx: &mut TestAppContext) {
 
     // (1) "block under the pointer" measured by the production hit test
     h.press(cx, edge);
-    let under_pointer = h.state(cx).anchor.expect("a press on a block must produce an anchor");
+    let under_pointer = h
+        .state(cx)
+        .anchor
+        .expect("a press on a block must produce an anchor");
     h.release(cx, edge);
-    println!("B3 block under the bottom-edge pointer (production hit test) = {:?}", under_pointer);
+    println!(
+        "B3 block under the bottom-edge pointer (production hit test) = {:?}",
+        under_pointer
+    );
 
     // (2) start a selection in a paragraph, then park the pointer at the edge
     let start = Point {
@@ -135,12 +145,18 @@ async fn red_edge_autoscroll_head_must_follow_pointer(cx: &mut TestAppContext) {
     };
     h.press(cx, start);
     let s0 = h.state(cx);
-    assert!(s0.selecting, "pressing inside the pane must start a selection: {s0:?}");
+    assert!(
+        s0.selecting,
+        "pressing inside the pane must start a selection: {s0:?}"
+    );
     cx.simulate_mouse_move(edge, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     let s1 = h.state(cx);
     println!("B3 press {:?} then drag to the edge: {s1:?}", s0.anchor);
-    assert!(s1.task_active, "holding the pointer at the edge must start the autoscroll task");
+    assert!(
+        s1.task_active,
+        "holding the pointer at the edge must start the autoscroll task"
+    );
 
     // (3) pointer stays still; only time advances
     for _ in 0..10 {
@@ -155,9 +171,16 @@ async fn red_edge_autoscroll_head_must_follow_pointer(cx: &mut TestAppContext) {
 
     h.release(cx, edge);
     h.press(cx, edge);
-    let current_pointer = h.state(cx).anchor.expect("a press after scrolling must hit revealed text");
+    let current_pointer = h
+        .state(cx)
+        .anchor
+        .expect("a press after scrolling must hit revealed text");
     h.release(cx, edge);
-    assert_eq!(s2.head, Some(current_pointer), "the parked head must match the actual character under the pointer after scrolling");
+    assert_eq!(
+        s2.head,
+        Some(current_pointer),
+        "the parked head must match the actual character under the pointer after scrolling"
+    );
     assert_ne!(
         s2.head, s1.head,
         "with the pointer parked at the edge the head must keep following newly revealed text (head did not move: {:?})",
@@ -284,7 +307,10 @@ async fn red_autoscroll_must_stop_at_document_end(cx: &mut TestAppContext) {
     };
     h.press(cx, mid);
     let s0 = h.state(cx);
-    assert!(s0.selecting, "precondition: pressing inside the pane must start a selection: {s0:?}");
+    assert!(
+        s0.selecting,
+        "precondition: pressing inside the pane must start a selection: {s0:?}"
+    );
     cx.simulate_mouse_move(edge, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     for _ in 0..40 {

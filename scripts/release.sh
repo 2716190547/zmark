@@ -92,7 +92,7 @@ MACOS_ZIP="$MACOS_DIR/ZMark-$VERSION-macos.zip"
 DMG="$MACOS_DIR/ZMark-$VERSION.dmg"
 LINUX_DEB="$LINUX_DIR/ZMark-$VERSION-linux-x86_64.deb"
 LINUX_TAR="$LINUX_DIR/ZMark-$VERSION-linux-x86_64.tar.gz"
-for ASSET in "$MACOS_ZIP" "$WINDOWS_ASSET" "$DMG" "$DMG.sha256" "$LINUX_DEB" "$LINUX_TAR" "$LINUX_DIR/SHA256SUMS-linux"; do
+for ASSET in "$MACOS_ZIP" "$WINDOWS_ASSET" "$LINUX_DEB"; do
     if [ ! -s "$ASSET" ]; then
         echo "error: run $RUN_ID is missing $(basename "$ASSET")" >&2
         exit 1
@@ -107,6 +107,34 @@ if [ "$PACKAGED_VERSION" != "$VERSION" ]; then
     echo "error: packaged version $PACKAGED_VERSION != $VERSION" >&2
     exit 1
 fi
+
+if [ ! -s "$DMG" ] || [ ! -s "$DMG.sha256" ]; then
+    echo "==> Building and verifying macOS DMG from verified ZMark.app..."
+    DMG_STAGE="$VERIFY_DIR/dmg-stage"
+    rm -rf "$DMG_STAGE"
+    mkdir -p "$DMG_STAGE"
+    ditto "$VERIFY_DIR/ZMark.app" "$DMG_STAGE/ZMark.app"
+    ln -s /Applications "$DMG_STAGE/Applications"
+    hdiutil create -volname "ZMark $VERSION" -srcfolder "$DMG_STAGE" \
+        -ov -format UDZO "$DMG"
+    hdiutil verify "$DMG"
+    (cd "$MACOS_DIR" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+fi
+
+if [ ! -s "$LINUX_TAR" ]; then
+    echo "==> Repacking Linux tarball from $(basename "$LINUX_DEB")..."
+    python3 "$DIR/scripts/deb_to_tarball.py" "$LINUX_DEB" "$LINUX_TAR"
+fi
+if [ ! -s "$LINUX_DIR/SHA256SUMS-linux" ]; then
+    (cd "$LINUX_DIR" && shasum -a 256 "$(basename "$LINUX_DEB")" "$(basename "$LINUX_TAR")" > SHA256SUMS-linux)
+fi
+
+for ASSET in "$ZIP" "$WINDOWS_ASSET" "$DMG" "$DMG.sha256" "$LINUX_DEB" "$LINUX_TAR" "$LINUX_DIR/SHA256SUMS-linux"; do
+    if [ ! -s "$ASSET" ]; then
+        echo "error: release preparation is missing $(basename "$ASSET")" >&2
+        exit 1
+    fi
+done
 
 GATE_RECORD="$(git rev-parse --git-path zmark-full-gate)"
 if [ -f "$GATE_RECORD" ] && [ "$(cat "$GATE_RECORD")" = "$SOURCE_COMMIT" ]; then

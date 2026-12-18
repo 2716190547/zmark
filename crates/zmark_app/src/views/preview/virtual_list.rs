@@ -7,7 +7,6 @@
 //! and derives every scroll position from prefix sums instead of measured-only
 //! offsets. It is intentionally local: no new GPUI version or dependency.
 
-use zmark_core::ast::{flatten_block, BlockElement, ParsedDocument};
 use gpui::{point, px, size, Bounds, ListOffset, Pixels, Point, ScrollHandle, Size};
 use std::{
     cell::{Cell, RefCell},
@@ -15,6 +14,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use zmark_core::ast::{BlockElement, ParsedDocument};
 
 const DEFAULT_ITEM_HEIGHT: f32 = 40.0;
 
@@ -29,14 +29,14 @@ pub type MeasurementSink = Rc<RefCell<Vec<(usize, f32)>>>;
 
 #[derive(Clone)]
 pub struct PreviewScrollState {
-    scroll: ScrollHandle,
+    scrollbar: PreviewScrollbar,
     sizes: Vec<f32>,
     origins: Vec<f32>,
     padding_top: f32,
     padding_bottom: f32,
     total: f32,
-    total_shared: Rc<Cell<f32>>,
-    layout_key: u128,
+
+    layout_key: Option<LayoutKey>,
     last_parsed_ptr: usize,
     /// Font size and family key the measured heights were taken with.
     last_font_key: u32,
@@ -52,6 +52,12 @@ pub struct PreviewScrollState {
     measured_ast: Option<Arc<ParsedDocument>>,
     /// Scroll position from a restored [`PreviewSnapshot`], applied by the next layout.
     pending_restore: Option<(usize, f32)>,
+}
+
+#[derive(Clone)]
+pub struct PreviewScrollbar {
+    scroll: ScrollHandle,
+    total_shared: Rc<Cell<f32>>,
     /// (scroll offset when set, requested block, in-block progress). Keeps a
     /// programmatic `scroll_to` meaningful when GPUI clamps a short document.
     logical_override: Rc<Cell<Option<(f32, usize, f32)>>>,
@@ -71,14 +77,22 @@ impl Default for PreviewScrollState {
 impl PreviewScrollState {
     pub fn new() -> Self {
         Self {
-            scroll: ScrollHandle::new(),
+            scrollbar: PreviewScrollbar {
+                scroll: ScrollHandle::new(),
+                total_shared: Rc::new(Cell::new(48.0)),
+                logical_override: Rc::new(Cell::new(None)),
+                scrollbar_dragging: Rc::new(Cell::new(false)),
+                scrollbar_drag_ratio: Rc::new(Cell::new(None)),
+                scrollbar_drag_until: Rc::new(Cell::new(None)),
+                scrollbar_scrolled: Rc::new(Cell::new(false)),
+                shared_content_height: Rc::new(Cell::new(None)),
+            },
             sizes: Vec::new(),
             origins: Vec::new(),
             padding_top: 24.0,
             padding_bottom: 24.0,
             total: 48.0,
-            total_shared: Rc::new(Cell::new(48.0)),
-            layout_key: 0,
+            layout_key: None,
             last_parsed_ptr: 0,
             last_font_key: 0,
             reading_mode: zmark_core::config::ReadingMode::Standard,
@@ -88,17 +102,11 @@ impl PreviewScrollState {
             measured: Vec::new(),
             measured_ast: None,
             pending_restore: None,
-            logical_override: Rc::new(Cell::new(None)),
-            scrollbar_dragging: Rc::new(Cell::new(false)),
-            scrollbar_drag_ratio: Rc::new(Cell::new(None)),
-            scrollbar_drag_until: Rc::new(Cell::new(None)),
-            scrollbar_scrolled: Rc::new(Cell::new(false)),
-            shared_content_height: Rc::new(Cell::new(None)),
         }
     }
 
     pub fn scroll_handle(&self) -> &ScrollHandle {
-        &self.scroll
+        &self.scrollbar.scroll
     }
 
     pub fn set_reading_mode(&mut self, mode: zmark_core::config::ReadingMode) {
@@ -126,10 +134,6 @@ impl PreviewScrollState {
         self.pending.clone()
     }
 
-    pub fn item_count(&self) -> usize {
-        self.sizes.len()
-    }
-
     pub fn sizes(&self) -> &[f32] {
         &self.sizes
     }
@@ -143,66 +147,58 @@ impl PreviewScrollState {
     }
 
     pub fn offset(&self) -> f32 {
-        (-f32::from(self.scroll.offset().y)).max(0.0)
+        (-f32::from(self.scrollbar.scroll.offset().y)).max(0.0)
     }
 
     pub fn max_scroll(&self) -> f32 {
-        let viewport_h = f32::from(self.scroll.bounds().size.height).max(1.0);
+        let viewport_h = f32::from(self.scrollbar.scroll.bounds().size.height).max(1.0);
         (self.total - viewport_h).max(0.0)
     }
 
     pub fn set_scroll_offset(&mut self, desired: f32) {
         let clamped = desired.clamp(0.0, self.max_scroll());
-        self.scroll.set_offset(point(px(0.), px(-clamped)));
-        self.logical_override.set(None);
+        self.scrollbar
+            .scroll
+            .set_offset(point(px(0.), px(-clamped)));
+        self.scrollbar.logical_override.set(None);
     }
 
     pub fn is_scrollbar_dragging(&self) -> bool {
-        self.scrollbar_dragging.get()
+        self.scrollbar.scrollbar_dragging.get()
     }
 
     pub fn take_scrollbar_scrolled(&self) -> bool {
-        self.scrollbar_scrolled.replace(false)
+        self.scrollbar.scrollbar_scrolled.replace(false)
     }
 
     pub fn active_drag_ratio(&self) -> Option<f32> {
-        if self.scrollbar_dragging.get()
+        if self.scrollbar.scrollbar_dragging.get()
             || self
+                .scrollbar
                 .scrollbar_drag_until
                 .get()
                 .is_some_and(|until| Instant::now() < until)
         {
-            self.scrollbar_drag_ratio.get()
+            self.scrollbar.scrollbar_drag_ratio.get()
         } else {
-            self.scrollbar_drag_ratio.set(None);
-            self.scrollbar_drag_until.set(None);
+            self.scrollbar.scrollbar_drag_ratio.set(None);
+            self.scrollbar.scrollbar_drag_until.set(None);
             None
         }
     }
 
     pub fn cancel_scrollbar_drag(&self) {
-        self.scrollbar_dragging.set(false);
-        self.scrollbar_drag_ratio.set(None);
-        self.scrollbar_drag_until.set(None);
+        self.scrollbar.scrollbar_dragging.set(false);
+        self.scrollbar.scrollbar_drag_ratio.set(None);
+        self.scrollbar.scrollbar_drag_until.set(None);
     }
 
     pub fn shared_content_height(&self) -> Option<f32> {
-        self.shared_content_height.get()
+        self.scrollbar.shared_content_height.get()
     }
 
     pub fn set_shared_content_height(&self, height: Option<f32>) {
-        self.shared_content_height.set(height);
-    }
-
-    fn virtual_scroll_bounds(&self) -> (f32, f32, f32) {
-        let viewport_h = f32::from(self.scroll.bounds().size.height).max(1.0);
-        let real_max = (self.total_shared.get() - viewport_h).max(0.0);
-        let virtual_total = match self.shared_content_height.get() {
-            Some(shared) if real_max > 0.5 => shared.max(self.total_shared.get()),
-            _ => self.total_shared.get(),
-        };
-        let virtual_max = (virtual_total - viewport_h).max(0.0);
-        (real_max, virtual_total, virtual_max)
+        self.scrollbar.shared_content_height.set(height);
     }
 
     pub fn scroll_ratio(&self) -> f32 {
@@ -221,17 +217,17 @@ impl PreviewScrollState {
         // clamps in the next prepaint. Wheeling past the end therefore leaves an
         // overshot offset here; ranging from it skipped the blocks at the top of
         // the viewport and left that area blank for a frame. Clamp first.
-        let raw = -f32::from(self.scroll.offset().y);
+        let raw = -f32::from(self.scrollbar.scroll.offset().y);
         let clamped = raw.clamp(0.0, self.max_scroll());
         if (raw - clamped).abs() > 0.01 {
-            let x = self.scroll.offset().x;
-            self.scroll.set_offset(point(x, px(-clamped)));
+            let x = self.scrollbar.scroll.offset().x;
+            self.scrollbar.scroll.set_offset(point(x, px(-clamped)));
         }
         let range = if self.sizes.is_empty() {
             0..0
         } else {
             let offset = self.offset();
-            let viewport_h = f32::from(self.scroll.bounds().size.height).max(1.0);
+            let viewport_h = f32::from(self.scrollbar.scroll.bounds().size.height).max(1.0);
             // Only overdraw below the viewport. Rendering blocks above the top
             // registers off-screen text bounds and breaks real hit-test controls.
             let start_y = offset.max(0.0);
@@ -268,11 +264,11 @@ impl PreviewScrollState {
     }
 
     pub fn block_progress_at_offset(&mut self, offset: f32) -> (usize, f32) {
-        if let Some((stored, ix, progress)) = self.logical_override.get() {
+        if let Some((stored, ix, progress)) = self.scrollbar.logical_override.get() {
             if (stored - offset).abs() <= 0.5 {
                 return (ix, progress);
             }
-            self.logical_override.set(None);
+            self.scrollbar.logical_override.set(None);
         }
         self.progress_from_offset(offset)
     }
@@ -304,7 +300,7 @@ impl PreviewScrollState {
             self.reading_mode,
             self.show_line_numbers,
         );
-        if key == self.layout_key && self.sizes.len() == parsed.blocks.len() {
+        if Some(key) == self.layout_key && self.sizes.len() == parsed.blocks.len() {
             return false;
         }
         let old_offset = self.offset();
@@ -325,11 +321,12 @@ impl PreviewScrollState {
             // change those heights are stale but far closer than an estimate.
             // After `restore` there is no AST to compare; the caller vouched
             // that the source is unchanged, so heights apply one-to-one.
-            self.measured = if self.measured_ast.is_none() && self.measured.len() == parsed.blocks.len() {
-                std::mem::take(&mut self.measured)
-            } else {
-                carry_measured(self.measured_ast.as_deref(), &self.measured, parsed)
-            };
+            self.measured =
+                if self.measured_ast.is_none() && self.measured.len() == parsed.blocks.len() {
+                    std::mem::take(&mut self.measured)
+                } else {
+                    carry_measured(self.measured_ast.as_deref(), &self.measured, parsed)
+                };
             self.last_font_key = font_key;
             self.pending.borrow_mut().clear();
             self.last_parsed_ptr = ptr;
@@ -337,13 +334,17 @@ impl PreviewScrollState {
         }
         self.padding_top = rem * 1.5;
         self.padding_bottom = rem * 1.5;
-        self.sizes = estimate_sizes(parsed, max_width, font_size, line_height, rem, self.reading_mode)
-            .into_iter()
-            .enumerate()
-            .map(|(ix, estimate)| self.measured.get(ix).copied().flatten().unwrap_or(estimate))
-            .collect();
+        self.sizes = estimate_sizes(
+            parsed,
+            max_width,
+            font_size,
+            line_height,
+            rem,
+            self.reading_mode,
+            &self.measured,
+        );
         self.recompute();
-        self.layout_key = key;
+        self.layout_key = Some(key);
         let new_offset = if let Some((ix, progress)) = self.pending_restore.take() {
             self.offset_for_block(ix, progress)
         } else if was_at_end {
@@ -432,7 +433,7 @@ impl PreviewScrollState {
             y += h;
         }
         self.total = y + self.padding_bottom;
-        self.total_shared.set(self.total);
+        self.scrollbar.total_shared.set(self.total);
     }
 
     // ---- `ListState`-shaped compatibility methods used by behaviour tests ----
@@ -465,27 +466,23 @@ impl PreviewScrollState {
         self.last_parsed_ptr = 0;
         self.pending.borrow_mut().clear();
         self.recompute();
-        self.layout_key = 0;
-        self.logical_override.set(None);
+        self.layout_key = None;
+        self.scrollbar.logical_override.set(None);
         self.cancel_scrollbar_drag();
-        self.scrollbar_scrolled.set(false);
-        self.shared_content_height.set(None);
+        self.scrollbar.scrollbar_scrolled.set(false);
+        self.scrollbar.shared_content_height.set(None);
         self.set_scroll_offset(0.0);
     }
 
     /// Force the next render to rebuild estimates from the current AST while
     /// keeping the current scroll offset.
     pub fn invalidate_layout(&mut self) {
-        self.layout_key = 0;
-    }
-
-    pub fn splice(&mut self, _old: std::ops::Range<usize>, count: usize) {
-        self.reset(count);
+        self.layout_key = None;
     }
 
     pub fn logical_scroll_top(&self) -> ListOffset {
         let offset = self.offset();
-        let (ix, progress) = match self.logical_override.get() {
+        let (ix, progress) = match self.scrollbar.logical_override.get() {
             Some((stored, ix, progress)) if (stored - offset).abs() <= 0.5 => (ix, progress),
             _ => self.progress_from_offset(offset),
         };
@@ -500,13 +497,15 @@ impl PreviewScrollState {
         let h = self.sizes.get(ix).copied().unwrap_or(0.0).max(1.0);
         let progress = (f32::from(top.offset_in_item) / h).clamp(0.0, 1.0);
         self.set_scroll_offset(self.offset_for_block(ix, progress));
-        self.logical_override.set(Some((self.offset(), ix, progress)));
+        self.scrollbar
+            .logical_override
+            .set(Some((self.offset(), ix, progress)));
     }
 
     pub fn bounds_for_item(&self, ix: usize) -> Option<Bounds<Pixels>> {
         let h = *self.sizes.get(ix)?;
-        let viewport = self.scroll.bounds();
-        let y = viewport.origin.y + px(self.origins[ix]) + self.scroll.offset().y;
+        let viewport = self.scrollbar.scroll.bounds();
+        let y = viewport.origin.y + px(self.origins[ix]) + self.scrollbar.scroll.offset().y;
         Some(Bounds::new(
             point(viewport.origin.x, y),
             size(viewport.size.width, px(h)),
@@ -514,22 +513,30 @@ impl PreviewScrollState {
     }
 
     pub fn viewport_bounds(&self) -> Bounds<Pixels> {
-        self.scroll.bounds()
+        self.scrollbar.scroll.bounds()
     }
 
-    pub fn max_offset_for_scrollbar(&self) -> Size<Pixels> {
-        Size {
-            width: px(0.),
-            height: px(self.max_scroll()),
-        }
+    pub fn scrollbar(&self) -> &PreviewScrollbar {
+        &self.scrollbar
     }
-
-    pub fn scroll_px_offset_for_scrollbar(&self) -> Point<Pixels> {
-        point(px(0.), px(-self.offset()))
+    pub fn scrollbar_drag_started(&self) {
+        self.scrollbar.scrollbar_drag_started();
     }
+    pub fn scrollbar_drag_ended(&self) {
+        self.scrollbar.scrollbar_drag_ended();
+    }
+}
 
-    pub fn set_offset_from_scrollbar(&mut self, position: Point<Pixels>) {
-        self.set_scroll_offset((-f32::from(position.y)).max(0.0));
+impl PreviewScrollbar {
+    fn virtual_scroll_bounds(&self) -> (f32, f32, f32) {
+        let viewport_h = f32::from(self.scroll.bounds().size.height).max(1.0);
+        let real_max = (self.total_shared.get() - viewport_h).max(0.0);
+        let virtual_total = match self.shared_content_height.get() {
+            Some(shared) if real_max > 0.5 => shared.max(self.total_shared.get()),
+            _ => self.total_shared.get(),
+        };
+        let virtual_max = (virtual_total - viewport_h).max(0.0);
+        (real_max, virtual_total, virtual_max)
     }
 
     pub fn scrollbar_drag_started(&self) {
@@ -538,8 +545,9 @@ impl PreviewScrollState {
         let viewport_h = f32::from(self.scroll.bounds().size.height).max(1.0);
         let max_scroll = (self.total_shared.get() - viewport_h).max(0.0);
         if max_scroll > 0.5 {
-            self.scrollbar_drag_ratio
-                .set(Some((self.offset() / max_scroll).clamp(0.0, 1.0)));
+            self.scrollbar_drag_ratio.set(Some(
+                ((-f32::from(self.scroll.offset().y)).max(0.0) / max_scroll).clamp(0.0, 1.0),
+            ));
         }
     }
 
@@ -552,7 +560,7 @@ impl PreviewScrollState {
     }
 }
 
-impl gpui_component::scroll::ScrollbarHandle for PreviewScrollState {
+impl gpui_component::scroll::ScrollbarHandle for PreviewScrollbar {
     fn viewport_bounds(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
     }
@@ -599,21 +607,67 @@ impl gpui_component::scroll::ScrollbarHandle for PreviewScrollState {
     }
 }
 
+impl gpui_component::scroll::ScrollbarHandle for PreviewScrollState {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.scrollbar.viewport_bounds()
+    }
+    fn offset(&self) -> Point<Pixels> {
+        self.scrollbar.offset()
+    }
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.scrollbar.set_offset(offset);
+    }
+    fn content_size(&self) -> Size<Pixels> {
+        self.scrollbar.content_size()
+    }
+    fn start_drag(&self) {
+        self.scrollbar.start_drag();
+    }
+    fn end_drag(&self) {
+        self.scrollbar.end_drag();
+    }
+}
+
 /// Maps measured heights from `old` onto `new` for blocks that did not change:
 /// the common prefix and the common suffix. Edited blocks start unmeasured.
-fn carry_measured(old: Option<&ParsedDocument>, measured: &[Option<f32>], new: &ParsedDocument) -> Vec<Option<f32>> {
+fn carry_measured(
+    old: Option<&ParsedDocument>,
+    measured: &[Option<f32>],
+    new: &ParsedDocument,
+) -> Vec<Option<f32>> {
     let mut out = vec![None; new.blocks.len()];
-    let Some(old) = old else { return out; };
-    if old.blocks.len() != measured.len() { return out; }
+    let Some(old) = old else {
+        return out;
+    };
+    if old.blocks.len() != measured.len() {
+        return out;
+    }
     let (a, b) = (&old.blocks, &new.blocks);
     let prefix = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
     let max_suffix = a.len().min(b.len()) - prefix;
-    let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
+    let suffix = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take(max_suffix)
+        .take_while(|(x, y)| x == y)
+        .count();
     out[..prefix].copy_from_slice(&measured[..prefix]);
     for k in 0..suffix {
         out[b.len() - 1 - k] = measured[a.len() - 1 - k];
     }
     out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct LayoutKey {
+    document: usize,
+    width: u32,
+    font: u32,
+    line_height: u32,
+    rem: u32,
+    mode: zmark_core::config::ReadingMode,
+    line_numbers: bool,
 }
 
 fn layout_key(
@@ -624,15 +678,16 @@ fn layout_key(
     rem: f32,
     reading_mode: zmark_core::config::ReadingMode,
     show_line_numbers: bool,
-) -> u128 {
-    let ptr = Arc::as_ptr(parsed) as usize as u128;
-    let width = max_width.round() as u32 as u128;
-    let font = crate::platform::font_layout_key(font_size) as u128;
-    let lh = line_height.to_bits() as u128;
-    let rem_bits = rem.to_bits() as u128;
-    let mode_bits = (reading_mode as u8 as u128) << 60;
-    let line_num_bit = u128::from(show_line_numbers) << 62;
-    (ptr << 64) ^ mode_bits ^ line_num_bit | (width << 40) | (font << 20) | (lh << 10) | rem_bits
+) -> LayoutKey {
+    LayoutKey {
+        document: Arc::as_ptr(parsed) as usize,
+        width: max_width.round().to_bits(),
+        font: crate::platform::font_layout_key(font_size),
+        line_height: line_height.to_bits(),
+        rem: rem.to_bits(),
+        mode: reading_mode,
+        line_numbers: show_line_numbers,
+    }
 }
 
 fn wrapped_lines(chars: usize, chars_per_line: f32) -> f32 {
@@ -646,6 +701,7 @@ fn estimate_sizes(
     line_height: f32,
     rem: f32,
     reading_mode: zmark_core::config::ReadingMode,
+    measured: &[Option<f32>],
 ) -> Vec<f32> {
     use zmark_core::config::ReadingMode;
     let mode_lh = match reading_mode {
@@ -666,17 +722,11 @@ fn estimate_sizes(
     parsed
         .blocks
         .iter()
-        .map(|block| {
-            // Only paragraphs use the flattened text height. Flattening every
-            // heading/list/quote/table on each layout rebuild copied text that
-            // the estimate below never reads.
-            let text_h = match block {
-                BlockElement::Paragraph(_) => {
-                    let flat = flatten_block(block, "0");
-                    wrapped_lines(flat.text.chars().count(), chars_per_line) * lh
-                }
-                _ => 0.0,
-            };
+        .enumerate()
+        .map(|(index, block)| {
+            if let Some(Some(height)) = measured.get(index) {
+                return *height;
+            }
             let h = match block {
                 BlockElement::Heading { level, .. } => {
                     let mult = match level {
@@ -688,7 +738,9 @@ fn estimate_sizes(
                     // Deliberately below real prepaint height; measured bounds grow it.
                     font_size * mult * 1.75 + rem * 0.75
                 }
-                BlockElement::Paragraph(_) => text_h,
+                BlockElement::Paragraph(group) => {
+                    wrapped_lines(group.plain_char_count(), chars_per_line) * lh
+                }
                 BlockElement::FencedCode { lang, code } => {
                     if lang.as_deref() == Some("mermaid") {
                         360.0
@@ -730,28 +782,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn layout_distinguishes_nearby_widths_at_the_same_font_size() {
+        let parsed = Arc::new(zmark_core::ast::parse_markdown("test"));
+        let mut state = PreviewScrollState::new();
+        assert!(state.ensure_layout(&parsed, 760., 16., 1.5, 16.));
+        assert!(state.ensure_layout(&parsed, 752., 16., 1.5, 16.));
+        assert!(!state.ensure_layout(&parsed, 752., 16., 1.5, 16.));
+    }
+
+    #[test]
     fn visible_range_clamps_an_offset_past_the_end() {
         let mut state = PreviewScrollState::new();
         state.reset(50);
         let max = state.max_scroll();
-        state.scroll.set_offset(point(px(0.), px(-(max + 500.0))));
+        state
+            .scrollbar
+            .scroll
+            .set_offset(point(px(0.), px(-(max + 500.0))));
         let (range, _) = state.visible_range(32.0);
-        assert!((state.offset() - max).abs() < 0.01, "offset {} not clamped to {max}", state.offset());
+        assert!(
+            (state.offset() - max).abs() < 0.01,
+            "offset {} not clamped to {max}",
+            state.offset()
+        );
         // A unit test has no viewport (height 0), so at the end nothing is visible and the
         // range is empty at the block count; a non-empty range must not start below the top.
         assert!(
-            state.origins.get(range.start).is_none_or(|origin| *origin <= max),
+            state
+                .origins
+                .get(range.start)
+                .is_none_or(|origin| *origin <= max),
             "range {range:?} starts below the viewport top"
         );
     }
 
     #[test]
     fn restore_reuses_heights_and_scroll_position() {
-        let source = (0..30).map(|i| format!("Paragraph {i}\n\n")).collect::<String>();
+        let source = (0..30)
+            .map(|i| format!("Paragraph {i}\n\n"))
+            .collect::<String>();
         let parsed = Arc::new(zmark_core::ast::parse_markdown(&source));
         let mut state = PreviewScrollState::new();
         state.ensure_layout(&parsed, 900.0, 14.0, 1.5, 16.0);
-        for ix in 0..30 { state.measurement_sink().borrow_mut().push((ix, 90.0)); }
+        for ix in 0..30 {
+            state.measurement_sink().borrow_mut().push((ix, 90.0));
+        }
         state.apply_measured(None);
         state.set_scroll_offset(state.offset_for_block(12, 0.5));
         let snapshot = state.snapshot();
@@ -768,13 +843,19 @@ mod tests {
         let old = zmark_core::ast::parse_markdown("a\n\n- [ ] b\n\nc\n\nd\n");
         let new = zmark_core::ast::parse_markdown("a\n\n- [x] b\n\nc\n\nd\n");
         let measured = vec![Some(10.0), Some(20.0), Some(30.0), Some(40.0)];
-        assert_eq!(carry_measured(Some(&old), &measured, &new), vec![Some(10.0), None, Some(30.0), Some(40.0)]);
+        assert_eq!(
+            carry_measured(Some(&old), &measured, &new),
+            vec![Some(10.0), None, Some(30.0), Some(40.0)]
+        );
         assert_eq!(carry_measured(Some(&old), &measured, &old), measured);
         // Inserting before a block keeps the suffix. The old list is not part of it: a task
         // item carries its marker's source byte range, which the insertion shifts, so that
         // block is measured again (harmless: only its own height is re-measured).
         let inserted = zmark_core::ast::parse_markdown("a\n\nnew\n\n- [ ] b\n\nc\n\nd\n");
-        assert_eq!(carry_measured(Some(&old), &measured, &inserted), vec![Some(10.0), None, None, Some(30.0), Some(40.0)]);
+        assert_eq!(
+            carry_measured(Some(&old), &measured, &inserted),
+            vec![Some(10.0), None, None, Some(30.0), Some(40.0)]
+        );
         // Blocks without source ranges survive an insertion before them.
         let plain_old = zmark_core::ast::parse_markdown("a\n\nb\n\nc\n\nd\n");
         let plain_new = zmark_core::ast::parse_markdown("a\n\nnew\n\nb\n\nc\n\nd\n");
@@ -861,13 +942,6 @@ fn estimate_block(
     rem: f32,
     font_size: f32,
 ) -> f32 {
-    let text_h = match block {
-        BlockElement::Paragraph(_) => {
-            let flat = flatten_block(block, "0");
-            wrapped_lines(flat.text.chars().count(), *chars_per_line) * *lh
-        }
-        _ => 0.0,
-    };
     match block {
         BlockElement::Heading { level, .. } => {
             let mult = match level {
@@ -903,7 +977,9 @@ fn estimate_block(
             })
             .sum::<f32>(),
         BlockElement::Table { rows, .. } => (rows.len() + 1) as f32 * (*lh + rem * 0.75),
-        BlockElement::Paragraph(_) => text_h,
+        BlockElement::Paragraph(group) => {
+            wrapped_lines(group.plain_char_count(), *chars_per_line) * *lh
+        }
         BlockElement::TableOfContents => rem * 7.5,
         BlockElement::Spacer { lines } => (*lines as f32) * 14.0,
         BlockElement::Rule => rem * 2.0,

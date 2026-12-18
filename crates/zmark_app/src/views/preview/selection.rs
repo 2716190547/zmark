@@ -1,6 +1,6 @@
 use gpui::*;
-use zmark_core::ast::{BlockElement, ParsedDocument};
 use std::sync::Arc;
+use zmark_core::ast::{BlockElement, ParsedDocument};
 
 #[cfg(feature = "test-observation")]
 use super::obs;
@@ -13,7 +13,10 @@ pub struct PreviewCharPosition {
 
 impl PreviewCharPosition {
     pub fn new(block_ix: usize, char_offset: usize) -> Self {
-        Self { block_ix, char_offset }
+        Self {
+            block_ix,
+            char_offset,
+        }
     }
 }
 
@@ -38,13 +41,20 @@ impl PreviewSelection {
         }
     }
 
-    pub fn char_range_for_block(&self, block_ix: usize, block_len: usize) -> Option<std::ops::Range<usize>> {
+    pub fn char_range_for_block(
+        &self,
+        block_ix: usize,
+        block_len: usize,
+    ) -> Option<std::ops::Range<usize>> {
         let (start, end) = self.normalized();
         if block_ix < start.block_ix || block_ix > end.block_ix {
             return None;
         }
         let (s_char, e_char) = if start.block_ix == end.block_ix {
-            (start.char_offset.min(block_len), end.char_offset.min(block_len))
+            (
+                start.char_offset.min(block_len),
+                end.char_offset.min(block_len),
+            )
         } else if block_ix == start.block_ix {
             (start.char_offset.min(block_len), block_len)
         } else if block_ix == end.block_ix {
@@ -70,7 +80,10 @@ pub fn serialize_preview_selection(parsed: &ParsedDocument, range: PreviewSelect
     )
 }
 
-pub fn char_range_to_byte_range(s: &str, char_range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+pub fn char_range_to_byte_range(
+    s: &str,
+    char_range: std::ops::Range<usize>,
+) -> std::ops::Range<usize> {
     if char_range.start >= char_range.end {
         return 0..0;
     }
@@ -89,7 +102,13 @@ pub fn char_range_to_byte_range(s: &str, char_range: std::ops::Range<usize>) -> 
         current_char += 1;
     }
 
-    let start = byte_start.unwrap_or_else(|| if current_char <= char_range.start { s.len() } else { 0 });
+    let start = byte_start.unwrap_or_else(|| {
+        if current_char <= char_range.start {
+            s.len()
+        } else {
+            0
+        }
+    });
     let end = byte_end.unwrap_or(s.len());
     let start = start.min(end);
     start..end
@@ -102,7 +121,9 @@ pub fn apply_selection_to_highlights(
     selection_byte_range: std::ops::Range<usize>,
     selection_bg: Hsla,
 ) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
-    if selection_byte_range.start >= selection_byte_range.end || selection_byte_range.start >= text.len() {
+    if selection_byte_range.start >= selection_byte_range.end
+        || selection_byte_range.start >= text.len()
+    {
         return existing_highlights.to_vec();
     }
 
@@ -167,23 +188,6 @@ pub fn apply_selection_to_highlights(
     result
 }
 
-#[allow(dead_code)]
-pub fn apply_system_selection_to_highlights(
-    text: &str,
-    existing: &[(std::ops::Range<usize>, HighlightStyle)],
-    range: std::ops::Range<usize>,
-    background: Hsla,
-    foreground: Hsla,
-) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
-    let mut highlights = apply_selection_to_highlights(text, existing, range.clone(), background);
-    for (span, style) in &mut highlights {
-        if span.start >= range.start && span.end <= range.end {
-            style.color = Some(foreground);
-        }
-    }
-    highlights
-}
-
 pub fn detect_edge_autoscroll(
     mouse_y: f32,
     container_top: f32,
@@ -195,7 +199,8 @@ pub fn detect_edge_autoscroll(
         let factor = ((container_top + EDGE_ZONE - mouse_y) / EDGE_ZONE).clamp(0.1, 1.0);
         Some(-factor * MAX_SPEED)
     } else if mouse_y > container_top + container_height - EDGE_ZONE {
-        let factor = ((mouse_y - (container_top + container_height - EDGE_ZONE)) / EDGE_ZONE).clamp(0.1, 1.0);
+        let factor = ((mouse_y - (container_top + container_height - EDGE_ZONE)) / EDGE_ZONE)
+            .clamp(0.1, 1.0);
         Some(factor * MAX_SPEED)
     } else {
         None
@@ -218,7 +223,11 @@ impl CapturedTextLayout {
         }
     }
 
-    pub fn closest_byte_index_for_position(&self, position: Point<Pixels>, text_len: usize) -> usize {
+    pub fn closest_byte_index_for_position(
+        &self,
+        position: Point<Pixels>,
+        text_len: usize,
+    ) -> usize {
         if self.lines.is_empty() || self.line_height <= px(0.) {
             return 0;
         }
@@ -243,7 +252,11 @@ impl CapturedTextLayout {
         text_len
     }
 
-    pub fn byte_index_at_position(&self, position: Point<Pixels>, text_len: usize) -> Option<usize> {
+    pub fn byte_index_at_position(
+        &self,
+        position: Point<Pixels>,
+        text_len: usize,
+    ) -> Option<usize> {
         if self.lines.is_empty() || self.line_height <= px(0.) || position.y < self.bounds.top() {
             return None;
         }
@@ -329,7 +342,9 @@ pub(crate) fn with_text_probe(
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
-            reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            reg.retain(|r| {
+                !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset)
+            });
             let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
@@ -345,7 +360,9 @@ pub(crate) fn with_text_probe(
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,
                 links: info.links.clone(),
-                layout: text_layout.as_ref().map(CapturedTextLayout::from_text_layout),
+                layout: text_layout
+                    .as_ref()
+                    .map(CapturedTextLayout::from_text_layout),
             });
         },
         |_bounds, _paint, _window, _cx| {},
@@ -373,7 +390,9 @@ pub(crate) fn with_text_probe_stateful(
             obs::log_bounds(&key, bounds);
 
             let mut reg = regions.lock().unwrap();
-            reg.retain(|r| !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset));
+            reg.retain(|r| {
+                !(r.block_ix == info.block_ix && r.flat_char_offset == info.flat_char_offset)
+            });
             let scale = f32::from(crate::views::ui_px(1., window));
             reg.push(TextLayoutRegion {
                 block_ix: info.block_ix,
@@ -389,7 +408,9 @@ pub(crate) fn with_text_probe_stateful(
                 content_key: info.content_key.clone(),
                 fence_open_line: info.fence_open_line,
                 links: info.links.clone(),
-                layout: text_layout.as_ref().map(CapturedTextLayout::from_text_layout),
+                layout: text_layout
+                    .as_ref()
+                    .map(CapturedTextLayout::from_text_layout),
             });
         },
         |_bounds, _paint, _window, _cx| {},
@@ -460,7 +481,8 @@ impl Element for SelectableStyledText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.styled.prepaint(id, inspector_id, bounds, state, window, cx);
+        self.styled
+            .prepaint(id, inspector_id, bounds, state, window, cx);
     }
 
     fn paint(
@@ -477,12 +499,19 @@ impl Element for SelectableStyledText {
             if range.start < range.end {
                 let layout = self.styled.layout();
                 let _ = layout.paint_background(window, cx);
-                paint_selection_quads(layout, range.clone(), self.selection_bg, self.extends_past_end, window);
+                paint_selection_quads(
+                    layout,
+                    range.clone(),
+                    self.selection_bg,
+                    self.extends_past_end,
+                    window,
+                );
                 let _ = layout.paint_foreground(window, cx);
                 return;
             }
         }
-        self.styled.paint(id, inspector_id, bounds, state, prepaint, window, cx);
+        self.styled
+            .paint(id, inspector_id, bounds, state, prepaint, window, cx);
     }
 }
 
@@ -546,8 +575,12 @@ fn paint_selection_quads(
             let g_end = hard_line_byte_start + sub_byte_end;
             let is_last_sub = sub_ix + 1 == sub_count;
             let is_very_last_line = is_last_sub && hard_idx + 1 == lines.len();
-            let has_trailing_nl = is_last_sub && byte_range.start <= hard_byte_end && byte_range.end > hard_byte_end;
-            let has_block_tail = is_very_last_line && extends_past_end && byte_range.start <= hard_byte_end && byte_range.end >= hard_byte_end;
+            let has_trailing_nl =
+                is_last_sub && byte_range.start <= hard_byte_end && byte_range.end > hard_byte_end;
+            let has_block_tail = is_very_last_line
+                && extends_past_end
+                && byte_range.start <= hard_byte_end
+                && byte_range.end >= hard_byte_end;
             let intersects_chars = byte_range.start < g_end && byte_range.end > g_start;
 
             if intersects_chars || has_trailing_nl || has_block_tail {
@@ -555,11 +588,12 @@ fn paint_selection_quads(
                     let local_s = byte_range.start.max(g_start) - hard_line_byte_start;
                     let local_e = byte_range.end.min(g_end) - hard_line_byte_start;
                     let x0 = bounds.origin.x + (unwrapped.x_for_index(local_s) - sub_x_start);
-                    let x1 = bounds.origin.x + if local_e == sub_byte_end {
-                        sub_x_end - sub_x_start
-                    } else {
-                        unwrapped.x_for_index(local_e) - sub_x_start
-                    };
+                    let x1 = bounds.origin.x
+                        + if local_e == sub_byte_end {
+                            sub_x_end - sub_x_start
+                        } else {
+                            unwrapped.x_for_index(local_e) - sub_x_start
+                        };
                     (x0, x1)
                 } else {
                     (bounds.origin.x, bounds.origin.x)
@@ -593,10 +627,20 @@ fn paint_selection_quads(
     }
 
     for i in 0..sel_lines.len() {
-        let prev_connected = i > 0 && sel_lines[i - 1].visual_row_index + 1 == sel_lines[i].visual_row_index;
-        let next_connected = i + 1 < sel_lines.len() && sel_lines[i].visual_row_index + 1 == sel_lines[i + 1].visual_row_index;
-        let top = if prev_connected { sel_lines[i].line_y } else { sel_lines[i].tight_top };
-        let bottom = if next_connected { sel_lines[i].line_bottom } else { sel_lines[i].tight_bottom };
+        let prev_connected =
+            i > 0 && sel_lines[i - 1].visual_row_index + 1 == sel_lines[i].visual_row_index;
+        let next_connected = i + 1 < sel_lines.len()
+            && sel_lines[i].visual_row_index + 1 == sel_lines[i + 1].visual_row_index;
+        let top = if prev_connected {
+            sel_lines[i].line_y
+        } else {
+            sel_lines[i].tight_top
+        };
+        let bottom = if next_connected {
+            sel_lines[i].line_bottom
+        } else {
+            sel_lines[i].tight_bottom
+        };
         window.paint_quad(fill(
             Bounds::from_corners(point(sel_lines[i].x0, top), point(sel_lines[i].x1, bottom)),
             color,
@@ -627,11 +671,7 @@ fn segment_bounds_for_offset(
         .segments
         .iter()
         .find(|s| offset >= s.char_range.start && offset < s.char_range.end)
-        .or_else(|| {
-            flat.segments
-                .iter()
-                .find(|s| offset == s.char_range.end)
-        })
+        .or_else(|| flat.segments.iter().find(|s| offset == s.char_range.end))
     {
         return seg.char_range.start.min(total_chars)..seg.char_range.end.min(total_chars);
     }
@@ -648,7 +688,10 @@ fn segment_bounds_for_offset(
         .unwrap_or(0..total_chars)
 }
 
-pub fn preview_word_range_in_block(block: &BlockElement, char_offset: usize) -> std::ops::Range<usize> {
+pub fn preview_word_range_in_block(
+    block: &BlockElement,
+    char_offset: usize,
+) -> std::ops::Range<usize> {
     let flat = zmark_core::ast::flatten_block(block, "0");
     let chars: Vec<char> = flat.text.chars().collect();
     let seg = segment_bounds_for_offset(&flat, chars.len(), char_offset);
@@ -694,7 +737,10 @@ pub fn preview_word_range_in_block(block: &BlockElement, char_offset: usize) -> 
     start..end
 }
 
-pub fn preview_paragraph_range_in_block(block: &BlockElement, char_offset: usize) -> std::ops::Range<usize> {
+pub fn preview_paragraph_range_in_block(
+    block: &BlockElement,
+    char_offset: usize,
+) -> std::ops::Range<usize> {
     let flat = zmark_core::ast::flatten_block(block, "0");
     let chars: Vec<char> = flat.text.chars().collect();
     let seg = segment_bounds_for_offset(&flat, chars.len(), char_offset);
@@ -834,7 +880,10 @@ fn build_visual_lines(
 
                         if !vls.is_empty() {
                             for vl in vls {
-                                let vl_str: String = chars[vl.char_start..vl.char_start + vl.char_len].iter().collect();
+                                let vl_str: String = chars
+                                    [vl.char_start..vl.char_start + vl.char_len]
+                                    .iter()
+                                    .collect();
                                 visual_lines.push((vl_str, current_char_offset + vl.char_start));
                             }
                             wrapped = true;
@@ -886,7 +935,13 @@ pub fn calculate_text_click_char_offset(
     };
 
     let (ref vl_str, vl_offset) = visual_lines[line_idx];
-    let line_offset = calculate_single_line_char_offset_with_font(text_system, vl_str, x_pos, font_name, font_size);
+    let line_offset = calculate_single_line_char_offset_with_font(
+        text_system,
+        vl_str,
+        x_pos,
+        font_name,
+        font_size,
+    );
     (vl_offset + line_offset).min(total_chars)
 }
 
@@ -898,17 +953,16 @@ fn compute_offset_in_region(
     total_block_chars: usize,
 ) -> usize {
     let offset_in_region = if let Some(ref layout) = region.layout {
-        let byte_idx = layout.closest_byte_index_for_position(
-            point(px(click_x), px(click_y)),
-            region.text.len(),
-        );
+        let byte_idx = layout
+            .closest_byte_index_for_position(point(px(click_x), px(click_y)), region.text.len());
         byte_offset_to_char_offset(&region.text, byte_idx)
     } else {
         let rx = f32::from(region.bounds.left()) + region.padding_left;
         let ry = f32::from(region.bounds.top()) + region.padding_top;
         let local_x = (click_x - rx).max(0.0);
         let local_y = (click_y - ry).max(0.0);
-        let rw = (f32::from(region.bounds.size.width) - region.padding_left - region.padding_right).max(10.0);
+        let rw = (f32::from(region.bounds.size.width) - region.padding_left - region.padding_right)
+            .max(10.0);
 
         calculate_text_click_char_offset(
             text_system,
@@ -965,7 +1019,13 @@ pub fn hit_test_char_offset_in_block(
         let h = f32::from(r.bounds.size.height);
         click_x >= l && click_x <= l + w && click_y >= t && click_y <= t + h
     }) {
-        return compute_offset_in_region(text_system, r, click_x, click_y, block_text.chars().count());
+        return compute_offset_in_region(
+            text_system,
+            r,
+            click_x,
+            click_y,
+            block_text.chars().count(),
+        );
     }
 
     let y_matching: Vec<&TextLayoutRegion> = matching_regions
@@ -988,7 +1048,13 @@ pub fn hit_test_char_offset_in_block(
                 da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
             })
             .unwrap();
-        return compute_offset_in_region(text_system, best, click_x, click_y, block_text.chars().count());
+        return compute_offset_in_region(
+            text_system,
+            best,
+            click_x,
+            click_y,
+            block_text.chars().count(),
+        );
     }
 
     let best = matching_regions
@@ -1002,7 +1068,13 @@ pub fn hit_test_char_offset_in_block(
         })
         .unwrap();
 
-    compute_offset_in_region(text_system, best, click_x, click_y, block_text.chars().count())
+    compute_offset_in_region(
+        text_system,
+        best,
+        click_x,
+        click_y,
+        block_text.chars().count(),
+    )
 }
 
 pub fn hit_test_point_across_all_regions(
@@ -1047,7 +1119,8 @@ pub fn hit_test_point_across_all_regions(
         .map(|b| b.to_plain_text().chars().count())
         .unwrap_or(0);
 
-    let offset = compute_offset_in_region(text_system, &matching_region, click_x, click_y, block_len);
+    let offset =
+        compute_offset_in_region(text_system, &matching_region, click_x, click_y, block_len);
 
     Some(PreviewCharPosition::new(matching_region.block_ix, offset))
 }
@@ -1064,10 +1137,8 @@ fn char_index_at_point_in_region(
         return None;
     }
     if let Some(ref layout) = region.layout {
-        let byte_idx = layout.byte_index_at_position(
-            point(px(click_x), px(click_y)),
-            region.text.len(),
-        )?;
+        let byte_idx =
+            layout.byte_index_at_position(point(px(click_x), px(click_y)), region.text.len())?;
         return Some(byte_offset_to_char_offset(&region.text, byte_idx));
     }
     let rx = f32::from(region.bounds.left()) + region.padding_left;
@@ -1141,8 +1212,14 @@ pub fn link_at_point(
     });
 
     for region in matching {
-        if let Some(local_offset) = char_index_at_point_in_region(text_system, region, click_x, click_y) {
-            if let Some((_, url)) = region.links.iter().find(|(range, _)| range.contains(&local_offset)) {
+        if let Some(local_offset) =
+            char_index_at_point_in_region(text_system, region, click_x, click_y)
+        {
+            if let Some((_, url)) = region
+                .links
+                .iter()
+                .find(|(range, _)| range.contains(&local_offset))
+            {
                 return Some(url.clone());
             }
         }

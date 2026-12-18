@@ -19,6 +19,7 @@ on:
       - "about.toml"
       - "LICENSE-*"
       - "scripts/release.sh"
+      - "scripts/deb_to_tarball.py"
       - "scripts/test_release_assets.sh"
 
 jobs:
@@ -132,15 +133,7 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent \
             target/bundle/ZMark.app "ZMark-${ZMARK_VERSION}-macos.zip"
 
-          mkdir -p dmg-stage
-          ditto target/bundle/ZMark.app dmg-stage/ZMark.app
-          ln -s /Applications dmg-stage/Applications
-          hdiutil create -volname "ZMark ${ZMARK_VERSION}" -srcfolder dmg-stage \
-            -ov -format UDZO "ZMark-${ZMARK_VERSION}.dmg"
-          hdiutil verify "ZMark-${ZMARK_VERSION}.dmg"
-          shasum -a 256 "ZMark-${ZMARK_VERSION}.dmg" > "ZMark-${ZMARK_VERSION}.dmg.sha256"
-
-      - name: Package Linux tarball and deb
+      - name: Package Linux deb
         if: matrix.task == 'package' && runner.os == 'Linux'
         run: |
           VERSION="$ZMARK_VERSION"
@@ -178,20 +171,13 @@ jobs:
            GPU-accelerated Markdown reader and editor built with Rust and GPUI.
           Depends: libc6, libgcc-s1, libstdc++6, libx11-6, libxcb1, libxkbcommon0, libwayland-client0, libvulkan1
           EOF
-          dpkg-deb --build --root-owner-group "$PKG" \
+          dpkg-deb -Zxz --build --root-owner-group "$PKG" \
             "ZMark-${VERSION}-linux-${ARCH}.deb"
-          tar -czf "ZMark-${VERSION}-linux-${ARCH}.tar.gz" -C "$PKG" usr
-          sha256sum ZMark-${VERSION}-linux-${ARCH}.* > SHA256SUMS-linux
 
-      - name: Package Windows zip
+      - name: Package Windows installer
         if: matrix.task == 'package' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item target/release/zmark_app.exe package/ZMark.exe
-          Copy-Item -Recurse target/licenses package/licenses
-          $zip = "ZMark-$($env:ZMARK_VERSION)-windows-x86_64.zip"
-          Compress-Archive -Path package/* -DestinationPath $zip
           choco install nsis -y --no-progress
           $root = (Get-Location).Path
           & "C:\Program Files (x86)\NSIS\makensis.exe" `
@@ -208,12 +194,8 @@ jobs:
         with:
           name: ${{ matrix.platform.artifact }}
           path: |
-            ZMark-*.zip
-            ZMark-*.dmg
-            ZMark-*.dmg.sha256
+            ZMark-*-macos.zip
             ZMark-*-setup.exe
-            ZMark-*.tar.gz
             ZMark-*.deb
-            SHA256SUMS-linux
           if-no-files-found: error
           overwrite: true

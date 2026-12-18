@@ -14,6 +14,9 @@ if git diff --quiet HEAD --; then
     rm -f "$GATE_RECORD"
 fi
 
+echo "==> cargo fmt --all -- --check"
+cargo fmt --all -- --check
+
 echo "==> cargo test --workspace"
 cargo test --workspace
 
