@@ -586,7 +586,12 @@ impl Render for SettingsWindowView {
             let view = cx.entity().clone();
             Arc::new(move |enabled: bool, _window: &mut Window, cx: &mut App| {
                 view.update(cx, |this, cx| {
+                    let was_auto_scroll_enabled = this.preferences.auto_scroll_enabled;
                     local(&mut this.preferences, enabled);
+                    if was_auto_scroll_enabled != this.preferences.auto_scroll_enabled {
+                        // Restore the Find fallback if the reader had claimed F3.
+                        crate::actions::sync_key_bindings(&this.preferences, cx);
+                    }
                     if let Some(ws) = this.workspace.upgrade() {
                         ws.update(cx, |ws, cx| {
                             remote(&mut ws.state, enabled);
@@ -1050,6 +1055,10 @@ impl Render for SettingsWindowView {
                                     });
                                 },
                             );
+                            let on_toggle_auto_scroll = on_pref(
+                                |p, v| p.auto_scroll_enabled = v,
+                                crate::state::AppState::set_auto_scroll_enabled,
+                            );
                             let on_toggle_reduce_motion = on_pref(
                                 |p, v| p.reduce_motion = v,
                                 crate::state::AppState::set_reduce_motion,
@@ -1057,10 +1066,12 @@ impl Render for SettingsWindowView {
                             render_display_tab(
                                 font_selects,
                                 self.preferences.reading_mode,
+                                self.preferences.auto_scroll_enabled,
                                 self.preferences.reduce_motion,
                                 &theme,
                                 strings,
                                 on_set_reading_mode,
+                                on_toggle_auto_scroll,
                                 on_toggle_reduce_motion,
                                 zoom_controls,
                             )
@@ -2169,10 +2180,12 @@ fn render_appearance_tab(
 fn render_display_tab(
     font_selects: Option<(Entity<FontSelectState>, Entity<FontSelectState>)>,
     reading_mode: zmark_core::config::ReadingMode,
+    auto_scroll_enabled: bool,
     reduce_motion: bool,
     theme: &ThemeColors,
     strings: &'static I18nStrings,
     on_set_reading_mode: Arc<dyn Fn(zmark_core::config::ReadingMode, &mut Window, &mut App)>,
+    on_toggle_auto_scroll: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     on_toggle_reduce_motion: Arc<dyn Fn(bool, &mut Window, &mut App)>,
     zoom_controls: impl IntoElement,
 ) -> impl IntoElement {
@@ -2222,6 +2235,20 @@ fn render_display_tab(
                                 move |_, window, cx| on_set(mode_opt, window, cx),
                             )
                         })),
+                    theme,
+                )
+                .into_any_element(),
+                render_setting_row(
+                    strings.auto_scroll_label,
+                    Some(strings.auto_scroll_desc.into()),
+                    render_ios_toggle(
+                        "toggle_auto_scroll",
+                        auto_scroll_enabled,
+                        theme,
+                        move |_, window, cx| {
+                            on_toggle_auto_scroll(!auto_scroll_enabled, window, cx)
+                        },
+                    ),
                     theme,
                 )
                 .into_any_element(),

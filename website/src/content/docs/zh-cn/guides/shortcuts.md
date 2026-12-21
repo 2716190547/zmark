@@ -23,6 +23,11 @@ tableOfContents: false
 | 下一个 / 上一个匹配 | <kbd>Cmd</kbd> + <kbd>G</kbd> / <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>（<kbd>F3</kbd> / <kbd>Shift</kbd> + <kbd>F3</kbd>） | <kbd>Ctrl</kbd> + <kbd>G</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>G</kbd>（<kbd>F3</kbd> / <kbd>Shift</kbd> + <kbd>F3</kbd>） |
 | 加粗 | <kbd>Cmd</kbd> + <kbd>B</kbd> | <kbd>Ctrl</kbd> + <kbd>B</kbd> |
 | 有序列表 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>7</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>7</kbd> |
+| 开始 / 暂停自动滚动 | <kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> |
+| 开始 / 暂停自动滚动（仅预览） | <kbd>Space</kbd> | <kbd>Space</kbd> |
+| 加速 / 减速（滚动时） | <kbd>↑</kbd> / <kbd>↓</kbd> | <kbd>↑</kbd> / <kbd>↓</kbd> |
 | 退出多选、关闭查找或对话框 | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
+
+在 **设置 → 显示与字体 → 自动滚动** 中开启功能（默认关闭），再从 Markdown 预览或 TXT 的工具栏启动。工具栏的 1× 至 5× 表示五个速度档位，越往上提速越多。按上下键或点击加减按钮切换整档，按住 `Shift` 配合默认上下键或加减按钮可微调 0.1 档。应用会记住上次的档位。按 `Esc`、手动滚动、点击正文、打开查找或切换窗口都会暂停，需手动继续。
 
 按 <kbd>Cmd</kbd> / <kbd>Ctrl</kbd> 加 <kbd>+</kbd>、<kbd>−</kbd>、<kbd>0</kbd> 缩放界面。

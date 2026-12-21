@@ -214,13 +214,15 @@ pub enum ShortcutGroup {
     FilesAndDocuments,
     ViewAndSidebar,
     FindAndFormatting,
+    AutoScroll,
 }
 
 impl ShortcutGroup {
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::FilesAndDocuments,
         Self::ViewAndSidebar,
         Self::FindAndFormatting,
+        Self::AutoScroll,
     ];
 }
 
@@ -245,10 +247,14 @@ pub enum ShortcutActionId {
     FindPrevious,
     SourceBold,
     SourceNumberedList,
+    ToggleAutoScroll,
+    TogglePreviewAutoScroll,
+    AutoScrollFaster,
+    AutoScrollSlower,
 }
 
 impl ShortcutActionId {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::OpenFileDialog,
         Self::NewDraft,
         Self::SaveFile,
@@ -267,6 +273,10 @@ impl ShortcutActionId {
         Self::FindPrevious,
         Self::SourceBold,
         Self::SourceNumberedList,
+        Self::ToggleAutoScroll,
+        Self::TogglePreviewAutoScroll,
+        Self::AutoScrollFaster,
+        Self::AutoScrollSlower,
     ];
 
     /// Stable TOML key persisted in `[shortcuts]`.
@@ -290,6 +300,10 @@ impl ShortcutActionId {
             Self::FindPrevious => "find_previous",
             Self::SourceBold => "format_bold",
             Self::SourceNumberedList => "format_numbered_list",
+            Self::ToggleAutoScroll => "toggle_auto_scroll",
+            Self::TogglePreviewAutoScroll => "toggle_preview_auto_scroll",
+            Self::AutoScrollFaster => "auto_scroll_faster",
+            Self::AutoScrollSlower => "auto_scroll_slower",
         }
     }
 
@@ -318,6 +332,10 @@ impl ShortcutActionId {
             Self::FindPrevious => "secondary-shift-g",
             Self::SourceBold => "secondary-b",
             Self::SourceNumberedList => "secondary-shift-7",
+            Self::ToggleAutoScroll => "secondary-shift-r",
+            Self::TogglePreviewAutoScroll => "space",
+            Self::AutoScrollFaster => "up",
+            Self::AutoScrollSlower => "down",
         }
     }
 
@@ -345,6 +363,10 @@ impl ShortcutActionId {
             | Self::TogglePreviewMode
             | Self::TogglePreviewInlineEdit
             | Self::ToggleSettings => ShortcutGroup::ViewAndSidebar,
+            Self::ToggleAutoScroll
+            | Self::TogglePreviewAutoScroll
+            | Self::AutoScrollFaster
+            | Self::AutoScrollSlower => ShortcutGroup::AutoScroll,
             Self::FindInFile
             | Self::FindNext
             | Self::FindPrevious
@@ -442,6 +464,10 @@ pub enum TextSelectionColor {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_auto_scroll_speed() -> u16 {
+    Preferences::AUTO_SCROLL_SPEEDS[0]
 }
 
 fn default_auto_save_delay() -> u64 {
@@ -575,6 +601,11 @@ pub struct Preferences {
     /// Preview typography preset (`standard`, `newsprint`, `book`, or `compact`).
     #[serde(default)]
     pub reading_mode: ReadingMode,
+    #[serde(default)]
+    pub auto_scroll_enabled: bool,
+    /// Tenths of normal speed. Running state is never persisted.
+    #[serde(default = "default_auto_scroll_speed")]
+    pub auto_scroll_speed: u16,
     /// Expand preview content to the full pane width instead of capping at `max_column_width`.
     #[serde(default)]
     pub preview_full_width: bool,
@@ -642,6 +673,8 @@ impl Default for Preferences {
             show_tab_bar: false,
             preview_inline_edit: false,
             reading_mode: ReadingMode::Standard,
+            auto_scroll_enabled: false,
+            auto_scroll_speed: default_auto_scroll_speed(),
             preview_full_width: false,
             preview_width_resizable: true,
             include_beta_updates: false,
@@ -667,6 +700,37 @@ impl Preferences {
 
     fn default_ui_zoom() -> u16 {
         Self::UI_ZOOM_DEFAULT
+    }
+
+    // Stored speeds are tenths of the original reading rate. Displayed levels
+    // run from 1 to 5, with ten evenly spaced adjustments between each pair.
+    const AUTO_SCROLL_SPEEDS: [u16; 5] = [10, 20, 50, 100, 300];
+
+    fn speed_at_level(level: u8) -> u16 {
+        let index = usize::from(level / 10 - 1);
+        let base = Self::AUTO_SCROLL_SPEEDS[index];
+        let Some(&next) = Self::AUTO_SCROLL_SPEEDS.get(index + 1) else {
+            return base;
+        };
+        base + (next - base) * u16::from(level % 10) / 10
+    }
+
+    /// Displayed level in tenths. Legacy rates snap to the nearest fine step.
+    pub fn auto_scroll_level(speed: u16) -> u8 {
+        (10..=50)
+            .min_by_key(|&level| Self::speed_at_level(level).abs_diff(speed))
+            .unwrap_or(10)
+    }
+
+    pub fn step_auto_scroll_speed(speed: u16, faster: bool, fine: bool) -> u16 {
+        let level = Self::auto_scroll_level(speed);
+        let next = match (faster, fine) {
+            (true, true) => level + 1,
+            (false, true) => level - 1,
+            (true, false) => (level / 10 + 1) * 10,
+            (false, false) => (level - 1) / 10 * 10,
+        };
+        Self::speed_at_level(next.clamp(10, 50))
     }
 
     pub fn sanitize_ui_zoom(value: u16) -> u16 {
@@ -766,6 +830,8 @@ impl Preferences {
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
         let content = fs::read_to_string(path)?;
         let mut pref: Preferences = toml::from_str(&content)?;
+        pref.auto_scroll_speed =
+            Self::speed_at_level(Self::auto_scroll_level(pref.auto_scroll_speed));
         pref.ui_zoom = Self::sanitize_ui_zoom(pref.ui_zoom);
         pref.line_height = Self::sanitize_line_height(pref.line_height);
         pref.drawer_width = Self::sanitize_drawer_width(pref.drawer_width);
@@ -1015,6 +1081,42 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auto_scroll_steps_through_five_presets_and_restores_legacy_speeds() {
+        let step = Preferences::step_auto_scroll_speed;
+        let mut speed = Preferences::default().auto_scroll_speed;
+        assert_eq!(speed, 10);
+        for expected in [20, 50, 100, 300, 300] {
+            speed = step(speed, true, false);
+            assert_eq!(speed, expected);
+        }
+        for expected in [100, 50, 20, 10, 10] {
+            speed = step(speed, false, false);
+            assert_eq!(speed, expected);
+        }
+        for (legacy, expected) in [(1, 10), (15, 15), (22, 23), (120, 120), (200, 200)] {
+            assert_eq!(
+                Preferences::speed_at_level(Preferences::auto_scroll_level(legacy)),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn auto_scroll_fine_steps_round_trip_and_normal_steps_rejoin_presets() {
+        let step = Preferences::step_auto_scroll_speed;
+        let mut speed = 10;
+        for level in 10..=50 {
+            assert_eq!(Preferences::auto_scroll_level(speed), level);
+            speed = step(speed, true, true);
+        }
+        assert_eq!(speed, 300);
+        assert_eq!(step(10, false, true), 10);
+        assert_eq!(step(300, false, true), 280);
+        assert_eq!(step(200, true, false), 300);
+        assert_eq!(step(200, false, false), 100);
     }
 
     #[test]

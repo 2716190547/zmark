@@ -317,6 +317,7 @@ impl WorkspaceView {
     }
 
     fn source_changed(&mut self, revision: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_auto_scroll(cx);
         if self.block_edit.is_some() && !self.block_caret_inside() {
             self.exit_block_edit(cx);
         }

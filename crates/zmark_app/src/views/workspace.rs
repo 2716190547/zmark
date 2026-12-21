@@ -20,6 +20,7 @@ use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
 
+mod auto_scroll;
 mod block_edit;
 mod find;
 mod source;
@@ -143,6 +144,7 @@ pub struct WorkspaceView {
     pub(crate) sidebar_selection: crate::views::sidebar_selection::SharedSelection,
     sidebar_busy: bool,
     find: find::FindState,
+    auto_scroll: Option<auto_scroll::AutoScroll>,
     pub(crate) sidebar_undo: Option<Vec<PathBuf>>,
     sidebar_undo_task: Option<Task<()>>,
     sidebar_view: Entity<crate::views::sidebar_view::SidebarView>,
@@ -375,6 +377,11 @@ impl WorkspaceView {
         update_config.include_beta = state.preferences.include_beta_updates;
         crate::theme::init_components(cx);
         crate::actions::ensure_key_bindings(&state.preferences, cx);
+        cx.on_app_quit(|this, _| {
+            this.finish_auto_scroll();
+            async {}
+        })
+        .detach();
         let mut preview_list = PreviewScrollState::new();
         preview_list.reset(state.doc().parsed.blocks.len());
         let preview_doc = state.active.clone();
@@ -416,6 +423,7 @@ impl WorkspaceView {
             sidebar_selection: Default::default(),
             sidebar_busy: false,
             find: find::FindState::default(),
+            auto_scroll: None,
             sidebar_undo: None,
             sidebar_undo_task: None,
             sidebar_view,
@@ -659,6 +667,7 @@ impl WorkspaceView {
 
     /// Swaps in a new document: the preview list drops cached heights and starts at the top.
     pub fn reset_preview_list(&mut self) {
+        self.finish_auto_scroll();
         self.discard_block_edit();
         self.pending_block_click = None;
         self.cancel_source_composition();
@@ -2188,6 +2197,7 @@ impl WorkspaceView {
         self.end_preview_scroll_drag();
         self.cancel_synced_scroll();
 
+        self.stop_auto_scroll(cx);
         let target_line = self
             .state
             .doc()
@@ -2426,6 +2436,7 @@ impl WorkspaceView {
     /// A new document starts from a preview scrolled to the top, parsing only if needed.
     /// Reclaims GPU texture memory by dropping any active HiDPI lightbox image.
     pub fn on_document_swapped(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        self.finish_auto_scroll();
         // The open block belongs to the outgoing document.
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
@@ -2586,6 +2597,7 @@ impl WorkspaceView {
         } else {
             mode
         };
+        self.stop_auto_scroll(cx);
         if mode == ViewMode::Source {
             self.exit_block_edit(cx);
         }
@@ -5154,6 +5166,12 @@ impl WorkspaceView {
                         .flex_shrink_0()
                         .items_center()
                         .gap_2()
+                        .when(
+                            self.supports_auto_scroll()
+                                && self.block_edit.is_none()
+                                && !self.find.open,
+                            |el| el.child(self.render_auto_scroll_controls(cx)),
+                        )
                         .child(
                             div()
                                 .relative()
@@ -5633,6 +5651,7 @@ impl WorkspaceView {
             }
         };
         if self.editor_scrollbar_dirty.replace(false) {
+            self.stop_auto_scroll(cx);
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
             if self.state.view_mode == ViewMode::Split
@@ -5654,6 +5673,7 @@ impl WorkspaceView {
         }
         let preview_scrollbar_moved = self.preview_list.take_scrollbar_scrolled();
         if preview_scrollbar_moved {
+            self.stop_auto_scroll(cx);
             self.cancel_pending_preview_seek();
             self.last_scroll_origin = Some((ScrollOrigin::Preview, std::time::Instant::now()));
         }
@@ -6039,7 +6059,13 @@ impl WorkspaceView {
                     .min_h(ui_rem(0.))
                     .size_full()
                     .overflow_hidden()
-                    .child(body_el),
+                    .relative()
+                    .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                        this.stop_auto_scroll(cx);
+                    }))
+                    .on_scroll(cx.listener(|this, _, _, cx| this.stop_auto_scroll(cx)))
+                    .child(body_el)
+                    .children(self.auto_scroll_hint()),
             )
             .into_any_element();
         let pinned_diagram = self.lightbox.svg_path.clone();
@@ -6877,6 +6903,7 @@ impl Render for WorkspaceView {
         if !self.preview_scroll_activation_observed {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.stop_auto_scroll(cx);
                     this.cancel_source_composition();
                     this.end_source_drag();
                     this.end_preview_scroll_drag();
@@ -7497,7 +7524,9 @@ impl Render for WorkspaceView {
                     return;
                 }
 
-                if this.source_key_down(event, window, cx) {
+                if this.auto_scroll_key_down(event, window, cx)
+                    || this.source_key_down(event, window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }

@@ -175,6 +175,11 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
     let mut primary_taken: Vec<Keystroke> = Vec::new();
 
     for action in ShortcutActionId::ALL {
+        if !preferences.auto_scroll_enabled
+            && action.group() == zmark_core::config::ShortcutGroup::AutoScroll
+        {
+            continue;
+        }
         let spec = preferences.shortcut_spec(action);
         if let Some(ks) = parse_shortcut_spec(spec, os) {
             primary_taken.push(ks);
@@ -193,7 +198,10 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
             | ShortcutActionId::FindPrevious => workspace_ctx.clone(),
             _ => None,
         };
-        if let Ok(binding) = KeyBinding::load(&spec, boxed_action(action), ctx, false, None, cx) {
+        let Some(action) = boxed_action(action) else {
+            continue;
+        };
+        if let Ok(binding) = KeyBinding::load(&spec, action, ctx, false, None, cx) {
             bindings.push(binding);
         }
     }
@@ -205,17 +213,16 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
                 let is_taken = primary_taken
                     .iter()
                     .any(|taken| same_keystroke(taken, &fallback_ks));
-                if !is_taken {
-                    if let Ok(binding) = KeyBinding::load(
-                        fallback,
-                        boxed_action(action),
-                        workspace_ctx.clone(),
-                        false,
-                        None,
-                        cx,
-                    ) {
-                        bindings.push(binding);
-                    }
+                if is_taken {
+                    continue;
+                }
+                let Some(action) = boxed_action(action) else {
+                    continue;
+                };
+                if let Ok(binding) =
+                    KeyBinding::load(fallback, action, workspace_ctx.clone(), false, None, cx)
+                {
+                    bindings.push(binding);
                 }
             }
         }
@@ -401,8 +408,14 @@ fn parse_ctx(expr: &'static str) -> Option<std::rc::Rc<KeyBindingContextPredicat
     KeyBindingContextPredicate::parse(expr).ok().map(Into::into)
 }
 
-fn boxed_action(action: ShortcutActionId) -> Box<dyn Action> {
-    match action {
+fn boxed_action(action: ShortcutActionId) -> Option<Box<dyn Action>> {
+    Some(match action {
+        // These depend on the active reader, input focus and key repeat. Dispatch
+        // them locally before editor navigation, never as application-wide keys.
+        ShortcutActionId::ToggleAutoScroll
+        | ShortcutActionId::TogglePreviewAutoScroll
+        | ShortcutActionId::AutoScrollFaster
+        | ShortcutActionId::AutoScrollSlower => return None,
         ShortcutActionId::OpenFileDialog => Box::new(OpenFileDialog),
         ShortcutActionId::NewDraft => Box::new(NewDraft),
         ShortcutActionId::SaveFile => Box::new(SaveFile),
@@ -421,7 +434,7 @@ fn boxed_action(action: ShortcutActionId) -> Box<dyn Action> {
         ShortcutActionId::FindPrevious => Box::new(FindPrevious),
         ShortcutActionId::SourceBold => Box::new(SourceBold),
         ShortcutActionId::SourceNumberedList => Box::new(SourceNumberedList),
-    }
+    })
 }
 
 fn is_managed_zmark_action(action: &dyn Action) -> bool {
@@ -511,6 +524,7 @@ pub fn same_keystroke(a: &Keystroke, b: &Keystroke) -> bool {
 /// Normalizes a recorded `Keystroke` into a persistable GPUI spec string if valid as
 /// a global shortcut (requires `Cmd`/`Ctrl`/`Alt` or a function key `F1`..`F35`),
 /// returning the matching default spec string when equivalent so defaults stay sparse.
+/// Only reader-local actions also accept their plain navigation or space keys.
 pub fn recordable_shortcut_spec(
     keystroke: &Keystroke,
     default_spec: &str,
@@ -521,7 +535,12 @@ pub fn recordable_shortcut_spec(
     }
     let has_primary_mod =
         keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt;
-    if !has_primary_mod && !is_function_key(&keystroke.key) {
+    let reading_key = !keystroke.modifiers.shift
+        && matches!(
+            (default_spec, keystroke.key.as_str()),
+            ("up" | "down", "up" | "down") | ("space", "space")
+        );
+    if !has_primary_mod && !reading_key && !is_function_key(&keystroke.key) {
         return None;
     }
     let mut normalized = keystroke.clone();

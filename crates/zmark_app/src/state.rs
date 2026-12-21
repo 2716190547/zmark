@@ -699,6 +699,11 @@ impl AppState {
         self.save_preferences();
     }
 
+    pub fn set_auto_scroll_enabled(&mut self, enabled: bool) {
+        self.preferences.auto_scroll_enabled = enabled;
+        self.save_preferences();
+    }
+
     pub fn set_reduce_motion(&mut self, enabled: bool) {
         self.preferences.reduce_motion = enabled;
         self.save_preferences();
