@@ -96,7 +96,7 @@ ZMark/
 
 **稳定版 `v0.2.22`** 支持直接查找预览正文，改进查找面板与 Mermaid 思维导图长标签换行，优化大文件编辑、撤销、后台标签恢复和目录搜索，并加强磁盘冲突处理与更新包校验。[版本更新说明](docs/releases/v0.2.22.md)
 
-**测试版 [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md)** 记住侧边栏展开状态、标签页与分屏比例，从外部或拖拽打开文件时保留侧边栏状态，并在切回 Markdown 文件后恢复偏好的视图模式。macOS 和 Windows 用户可在「设置 → 关于」开启「接收 Beta 测试版更新」。
+**测试版 [v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md)** 新增面向 Markdown 预览与 TXT 文件的可选自动滚动功能，支持 1×–5× 五个速度档位、按住 `Shift` 微调 0.1 档以及 4 项可自定义阅读快捷键，并包含 [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) 的侧边栏状态、分屏比例记忆与非 Markdown 视图恢复改进。macOS 和 Windows 用户可在「设置 → 关于」开启「接收 Beta 测试版更新」。
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
