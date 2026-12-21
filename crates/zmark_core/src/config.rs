@@ -452,10 +452,19 @@ fn default_drawer_width() -> f32 {
     DEFAULT_DRAWER_WIDTH
 }
 
+fn default_split_ratio() -> f32 {
+    DEFAULT_SPLIT_RATIO
+}
+
 /// Sidebar width bounds in logical pixels. Double-clicking the edge restores the default.
 pub const DEFAULT_DRAWER_WIDTH: f32 = 250.0;
 pub const MIN_DRAWER_WIDTH: f32 = 180.0;
 pub const MAX_DRAWER_WIDTH: f32 = 480.0;
+
+/// Split-pane ratio bounds (fraction of canvas width occupied by the source editor).
+pub const DEFAULT_SPLIT_RATIO: f32 = 0.5;
+pub const MIN_SPLIT_RATIO: f32 = 0.20;
+pub const MAX_SPLIT_RATIO: f32 = 0.80;
 
 /// Preview reading column bounds in logical pixels.
 pub const DEFAULT_COLUMN_WIDTH: f32 = 760.0;
@@ -499,6 +508,14 @@ pub enum SavedViewMode {
     Preview,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedDrawerTab {
+    #[default]
+    Files,
+    Outline,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
     /// Body and interface font family; `""` or `"system-ui"` keeps the platform default.
@@ -516,6 +533,15 @@ pub struct Preferences {
     /// Sidebar width, set by dragging its right edge.
     #[serde(default = "default_drawer_width")]
     pub drawer_width: f32,
+    /// Source-editor fraction in split mode, set by dragging the center divider.
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f32,
+    /// Whether the left sidebar starts open.
+    #[serde(default = "default_true")]
+    pub drawer_open: bool,
+    /// Active tab in the left sidebar (`files` or `outline`).
+    #[serde(default)]
+    pub drawer_tab: SavedDrawerTab,
     /// Last chosen Markdown view mode (`source`, `split`, or `preview`).
     #[serde(default)]
     pub view_mode: SavedViewMode,
@@ -598,6 +624,9 @@ impl Default for Preferences {
             line_height: 1.6,
             max_column_width: 760.0,
             drawer_width: DEFAULT_DRAWER_WIDTH,
+            split_ratio: DEFAULT_SPLIT_RATIO,
+            drawer_open: true,
+            drawer_tab: SavedDrawerTab::Files,
             view_mode: SavedViewMode::Split,
             theme: ThemeMode::Auto,
             palette: "default".to_string(),
@@ -715,6 +744,14 @@ impl Preferences {
         }
     }
 
+    pub fn sanitize_split_ratio(val: f32) -> f32 {
+        if val.is_nan() {
+            DEFAULT_SPLIT_RATIO
+        } else {
+            val.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO)
+        }
+    }
+
     /// Standard OS application support or config directory.
     pub fn default_config_dir() -> PathBuf {
         dirs::config_dir()
@@ -732,6 +769,7 @@ impl Preferences {
         pref.ui_zoom = Self::sanitize_ui_zoom(pref.ui_zoom);
         pref.line_height = Self::sanitize_line_height(pref.line_height);
         pref.drawer_width = Self::sanitize_drawer_width(pref.drawer_width);
+        pref.split_ratio = Self::sanitize_split_ratio(pref.split_ratio);
         pref.max_column_width = Self::sanitize_column_width(pref.max_column_width);
         if pref.migrate_defaults() {
             // Best-effort: a read-only config directory must not block startup.

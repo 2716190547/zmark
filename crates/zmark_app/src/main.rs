@@ -72,9 +72,9 @@ fn main() {
             } else {
                 AppState::new_with_preferences(doc, preferences)
             };
-            // Launch with the file sidebar open. Tests build AppState directly and
-            // keep the closed default so their layout assumptions stay stable.
-            state.drawer_open = !isolated;
+            // Restore the user's last sidebar visibility. Tests build AppState
+            // directly and keep the closed default so their layout assumptions stay stable.
+            state.drawer_open = !isolated && state.preferences.drawer_open;
             if show_welcome {
                 state.mark_initial_welcome();
             }

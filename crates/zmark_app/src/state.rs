@@ -61,6 +61,24 @@ pub enum DrawerTab {
     Outline,
 }
 
+impl From<zmark_core::config::SavedDrawerTab> for DrawerTab {
+    fn from(value: zmark_core::config::SavedDrawerTab) -> Self {
+        match value {
+            zmark_core::config::SavedDrawerTab::Files => Self::Files,
+            zmark_core::config::SavedDrawerTab::Outline => Self::Outline,
+        }
+    }
+}
+
+impl From<DrawerTab> for zmark_core::config::SavedDrawerTab {
+    fn from(value: DrawerTab) -> Self {
+        match value {
+            DrawerTab::Files => Self::Files,
+            DrawerTab::Outline => Self::Outline,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
@@ -598,7 +616,7 @@ impl AppState {
             editor,
             view_mode: ViewMode::from(preferences.view_mode),
             drawer_open: false,
-            drawer_tab: DrawerTab::Files,
+            drawer_tab: DrawerTab::from(preferences.drawer_tab),
             settings_tab: SettingsTab::Appearance,
             preferences,
             theme,
@@ -636,8 +654,30 @@ impl AppState {
         self.drawer_open = !self.drawer_open;
     }
 
+    /// Persists sidebar visibility without changing the in-flight animated state.
+    pub fn remember_drawer_open(&mut self, open: bool) {
+        if self.preferences.drawer_open != open {
+            self.preferences.drawer_open = open;
+            self.save_preferences();
+        }
+    }
+
+    pub fn set_preferred_drawer_open(&mut self, open: bool) {
+        self.drawer_open = open;
+        self.remember_drawer_open(open);
+    }
+
     pub fn set_drawer_tab(&mut self, tab: DrawerTab) {
         self.drawer_tab = tab;
+    }
+
+    pub fn set_preferred_drawer_tab(&mut self, tab: DrawerTab) {
+        self.drawer_tab = tab;
+        let saved = zmark_core::config::SavedDrawerTab::from(tab);
+        if self.preferences.drawer_tab != saved {
+            self.preferences.drawer_tab = saved;
+            self.save_preferences();
+        }
     }
     pub fn set_error(&mut self, err: impl Into<String>) {
         self.error_message = Some(err.into());
@@ -707,6 +747,11 @@ impl AppState {
     /// Updates the sidebar width in memory; call `save_preferences` when the drag ends.
     pub fn set_drawer_width(&mut self, val: f32) {
         self.preferences.drawer_width = Preferences::sanitize_drawer_width(val);
+    }
+
+    /// Updates the split-pane ratio in memory; call `save_preferences` when the drag ends.
+    pub fn set_split_ratio(&mut self, val: f32) {
+        self.preferences.split_ratio = Preferences::sanitize_split_ratio(val);
     }
 
     /// Updates the preview column width in memory; call `save_preferences` when the drag ends.

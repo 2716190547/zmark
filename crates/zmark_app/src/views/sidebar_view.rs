@@ -244,7 +244,7 @@ impl Render for SidebarView {
         let view_tab = workspace.clone();
         let on_select_tab = Arc::new(move |tab: DrawerTab, _window: &mut Window, cx: &mut App| {
             view_tab.update(cx, |this, cx| {
-                this.state.set_drawer_tab(tab);
+                this.state.set_preferred_drawer_tab(tab);
                 cx.notify();
             });
         });

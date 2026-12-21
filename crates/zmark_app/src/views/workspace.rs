@@ -172,6 +172,7 @@ pub struct WorkspaceView {
     last_preview_sync_offset: f32,
     pub drawer_scroll_handle: ScrollHandle,
     pub split_ratio: f32,
+    view_mode_is_temporary: bool,
     pub is_resizing_split: bool,
     pub is_resizing_drawer: bool,
     pub is_resizing_column: bool,
@@ -382,6 +383,8 @@ impl WorkspaceView {
             cx.new(|cx| crate::views::sidebar_view::SidebarView::new(workspace_entity.clone(), cx));
         let lightbox_overlay = cx.new(|cx| LightboxOverlayView::new(workspace_entity.clone(), cx));
         let canvas_view = cx.new(|cx| WorkspaceCanvasView::new(workspace_entity, cx));
+        let split_ratio =
+            zmark_core::config::Preferences::sanitize_split_ratio(state.preferences.split_ratio);
         let mut view = Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -401,7 +404,8 @@ impl WorkspaceView {
             preview_list,
             preview_snapshots: std::collections::HashMap::new(),
             drawer_scroll_handle: ScrollHandle::new(),
-            split_ratio: 0.5,
+            split_ratio,
+            view_mode_is_temporary: false,
             is_resizing_split: false,
             is_resizing_drawer: false,
             is_resizing_column: false,
@@ -2457,6 +2461,10 @@ impl WorkspaceView {
             .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
         {
             self.state.view_mode = ViewMode::Source;
+            self.view_mode_is_temporary = true;
+        } else if self.view_mode_is_temporary {
+            self.state.view_mode = ViewMode::from(self.state.preferences.view_mode);
+            self.view_mode_is_temporary = false;
         }
         self.is_renaming = false;
         self.rename_target = None;
@@ -2598,8 +2606,10 @@ impl WorkspaceView {
         self.preview_mouse_window_pos = None;
         if persist && !is_non_markdown {
             self.state.set_preferred_view_mode(mode);
+            self.view_mode_is_temporary = false;
         } else {
             self.state.set_view_mode(mode);
+            self.view_mode_is_temporary = true;
         }
         self.syntax_warm_pending = false;
         self.start_warm_coordination_task(cx);
@@ -3084,6 +3094,14 @@ impl WorkspaceView {
         }
     }
 
+    /// Ends a split divider drag and persists the final ratio once.
+    fn end_split_resize(&mut self) {
+        if std::mem::take(&mut self.is_resizing_split) {
+            self.state.set_split_ratio(self.split_ratio);
+            self.state.save_preferences();
+        }
+    }
+
     pub(crate) fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut App) {
         if self.state.preferences.reduce_motion || self.lightbox_effects.is_none() {
             self.close_lightbox(window, cx);
@@ -3100,7 +3118,7 @@ impl WorkspaceView {
         self.end_source_drag();
         self.end_preview_selection();
         self.end_preview_scroll_drag();
-        self.is_resizing_split = false;
+        self.end_split_resize();
         self.end_drawer_resize();
         self.end_column_resize();
         self.lightbox.is_open = false;
@@ -3115,7 +3133,7 @@ impl WorkspaceView {
         self.end_source_drag();
         self.end_preview_selection();
         self.end_preview_scroll_drag();
-        self.is_resizing_split = false;
+        self.end_split_resize();
         self.end_drawer_resize();
         self.end_column_resize();
         self.clear_lightbox_sharp(window, cx);
@@ -3232,20 +3250,22 @@ impl WorkspaceView {
     pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.drawer_close_task = None;
         if self.state.preferences.reduce_motion {
-            self.state.drawer_open = !self.state.drawer_open;
+            let next = !self.state.drawer_open;
+            self.state.set_preferred_drawer_open(next);
             self.drawer_closing = false;
             cx.notify();
             return;
         }
         if self.drawer_closing {
             self.drawer_closing = false;
-            self.state.drawer_open = true;
+            self.state.set_preferred_drawer_open(true);
             cx.notify();
             return;
         }
 
         if self.state.drawer_open {
             self.drawer_closing = true;
+            self.state.remember_drawer_open(false);
             cx.notify();
             self.drawer_close_task = Some(cx.spawn(async move |this, app| {
                 app.background_executor()
@@ -3260,7 +3280,7 @@ impl WorkspaceView {
                 });
             }));
         } else {
-            self.state.drawer_open = true;
+            self.state.set_preferred_drawer_open(true);
             self.drawer_closing = false;
             cx.notify();
         }
@@ -3270,12 +3290,12 @@ impl WorkspaceView {
     pub fn toggle_sidebar_tab(&mut self, cx: &mut Context<Self>) {
         self.drawer_close_task = None;
         self.drawer_closing = false;
-        self.state.drawer_open = true;
+        self.state.set_preferred_drawer_open(true);
         let next = match self.state.drawer_tab {
             crate::state::DrawerTab::Files => crate::state::DrawerTab::Outline,
             crate::state::DrawerTab::Outline => crate::state::DrawerTab::Files,
         };
-        self.state.set_drawer_tab(next);
+        self.state.set_preferred_drawer_tab(next);
         cx.notify();
     }
 
@@ -3984,11 +4004,13 @@ impl WorkspaceView {
     ) {
         let mut errors = Vec::new();
         let mut opened_file = false;
+        let mut opened_dir = false;
         for path in paths {
             let path = path.canonicalize().unwrap_or_else(|_| path.clone());
             if path.is_dir() {
-                if let Err(msg) = self.open_or_add_workspace_dir(&path, cx) {
-                    errors.push(format!("{}: {}", path.display(), msg));
+                match self.open_or_add_workspace_dir(&path, cx) {
+                    Ok(()) => opened_dir = true,
+                    Err(msg) => errors.push(format!("{}: {}", path.display(), msg)),
                 }
             } else {
                 match self.state.load_file(path.clone()) {
@@ -4003,10 +4025,13 @@ impl WorkspaceView {
         if opened_file {
             self.on_document_swapped(Some(window), cx);
         }
-        self.drawer_close_task = None;
-        self.drawer_closing = false;
-        self.state.drawer_open = true;
-        self.state.drawer_tab = crate::state::DrawerTab::Files;
+        if opened_dir {
+            self.drawer_close_task = None;
+            self.drawer_closing = false;
+            self.state.set_preferred_drawer_open(true);
+            self.state
+                .set_preferred_drawer_tab(crate::state::DrawerTab::Files);
+        }
         self.error_banner = if errors.is_empty() {
             None
         } else {
@@ -5946,7 +5971,10 @@ impl WorkspaceView {
                                 MouseButton::Left,
                                 cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                                     if event.click_count == 2 {
-                                        this.split_ratio = 0.5;
+                                        this.is_resizing_split = false;
+                                        this.split_ratio = zmark_core::config::DEFAULT_SPLIT_RATIO;
+                                        this.state.set_split_ratio(this.split_ratio);
+                                        this.state.save_preferences();
                                         cx.notify();
                                     } else {
                                         this.is_resizing_split = true;
@@ -6840,6 +6868,7 @@ impl Render for WorkspaceView {
             .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
         {
             self.state.view_mode = ViewMode::Source;
+            self.view_mode_is_temporary = true;
         }
         if self.syntax_warm_pending {
             self.syntax_warm_pending = false;
@@ -7025,9 +7054,13 @@ impl Render for WorkspaceView {
                         };
                         let avail_w = (w - left_offset).max(100.0);
                         let offset_x = (x - left_offset).max(0.0);
-                        this.split_ratio = (offset_x / avail_w).clamp(0.20, 0.80);
+                        let ratio = zmark_core::config::Preferences::sanitize_split_ratio(
+                            offset_x / avail_w,
+                        );
+                        this.split_ratio = ratio;
+                        this.state.set_split_ratio(ratio);
                     } else {
-                        this.is_resizing_split = false;
+                        this.end_split_resize();
                     }
                     cx.notify();
                 }
@@ -7060,7 +7093,7 @@ impl Render for WorkspaceView {
                 cx.listener(|this, _, _, cx| {
                     this.pending_block_click = None;
                     this.release_source_drag(MouseButton::Left);
-                    this.is_resizing_split = false;
+                    this.end_split_resize();
                     this.end_drawer_resize();
                     this.end_column_resize();
                     this.end_preview_selection();
@@ -7073,9 +7106,7 @@ impl Render for WorkspaceView {
                 }
                 this.release_source_drag(MouseButton::Left);
                 this.finish_block_click(event.position, window, cx);
-                if this.is_resizing_split {
-                    this.is_resizing_split = false;
-                }
+                this.end_split_resize();
                 this.end_drawer_resize();
                 this.end_column_resize();
                 if this.is_preview_selecting {
