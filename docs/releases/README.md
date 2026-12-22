@@ -4,7 +4,7 @@
 
 本版已包含 [v0.2.22-beta.1](v0.2.22-beta.1.md) 的功能。历史稳定版见 [v0.2.21](v0.2.21.md) 和 [v0.2.20](v0.2.20.md)。
 
-当前测试版为 **[0.2.23-beta.3](v0.2.23-beta.3.md)**，将滚动动画改为跟随显示器刷新率驱动，修复图文混排段落的选区定位，并优化大文件多行编辑、撤销与回车响应；同时包含 [v0.2.23-beta.2](v0.2.23-beta.2.md) 的可选自动滚动与 [v0.2.23-beta.1](v0.2.23-beta.1.md) 的侧边栏与分屏比例记忆。
+当前测试版为 **[0.2.23-beta.4](v0.2.23-beta.4.md)**，升级至官方 GPUI 0.3.0 / `gpui-component` 1.1.0，并通过 AccessKit 补齐 macOS 与 Windows 共用的正文文本辅助功能选区接口，支持第三方划词翻译工具读取选中文字与屏幕坐标；同时包含 [v0.2.23-beta.3](v0.2.23-beta.3.md) 的滚动与编辑优化、[v0.2.23-beta.2](v0.2.23-beta.2.md) 的可选自动滚动与 [v0.2.23-beta.1](v0.2.23-beta.1.md) 的侧边栏与分屏比例记忆。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 

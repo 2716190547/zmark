@@ -96,7 +96,7 @@ ZMark/
 
 **稳定版 `v0.2.22`** 支持直接查找预览正文，改进查找面板与 Mermaid 思维导图长标签换行，优化大文件编辑、撤销、后台标签恢复和目录搜索，并加强磁盘冲突处理与更新包校验。[版本更新说明](docs/releases/v0.2.22.md)
 
-**测试版 [v0.2.23-beta.3](docs/releases/v0.2.23-beta.3.md)** 将分屏同步滚动、大纲跳转与拖拽边缘滚动改为跟随显示器刷新率驱动（并在窗口失焦时取消预览边缘滚动），修复图文混排段落的点击与选区定位，并优化多行编辑、撤销及回车响应；同时包含 [v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md) 的可选自动滚动与 [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) 的侧边栏与分屏布局记忆。macOS 和 Windows 用户可在「设置 → 关于」开启「接收 Beta 测试版更新」。
+**测试版 [v0.2.23-beta.4](docs/releases/v0.2.23-beta.4.md)** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，并通过 AccessKit（macOS Accessibility API 与 Windows UI Automation）暴露预览、源码、分屏及块编辑模式的正文文本、选区范围与屏幕坐标，提升第三方划词翻译/词典工具兼容性；同时包含 [v0.2.23-beta.3](docs/releases/v0.2.23-beta.3.md) 的显示帧滚动与编辑性能优化、[v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md) 的可选自动滚动与 [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) 的侧边栏与分屏布局记忆。macOS 和 Windows 用户可在「设置 → 关于」开启「接收 Beta 测试版更新」。
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
