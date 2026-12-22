@@ -5359,73 +5359,35 @@ impl WorkspaceView {
             .unwrap_or_default();
         let prompt_text = strings.remove_root_confirm_prompt.replace("{}", &root_name);
 
-        div()
-            .id("remove_root_modal_backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000066))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("remove_root_modal_card")
-                    .w(ui_rem(400.))
-                    .p_6()
-                    .rounded_xl()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_2xl()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(prompt_text),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.text_muted)
-                                    .child(strings.remove_root_confirm_detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .child(render_modal_button(
-                                "btn_remove_root_cancel",
-                                format!("{} (Esc)", strings.modal_cancel),
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_cancel_remove_root(cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_remove_root_confirm",
-                                strings.remove_root_confirm.to_string(),
-                                theme,
-                                ModalButtonRole::Danger,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_confirm_remove_root(cx);
-                                }),
-                            )),
-                    ),
-            )
+        render_confirm_modal(
+            "remove_root_modal_backdrop",
+            "remove_root_modal_card",
+            prompt_text,
+            div().text_sm().child(strings.remove_root_confirm_detail),
+            theme,
+            vec![
+                render_modal_button(
+                    "btn_remove_root_cancel",
+                    format!("{} (Esc)", strings.modal_cancel),
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_cancel_remove_root(cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_remove_root_confirm",
+                    strings.remove_root_confirm.to_string(),
+                    theme,
+                    ModalButtonRole::Danger,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_confirm_remove_root(cx);
+                    }),
+                )
+                .into_any_element(),
+            ],
+        )
     }
 
     fn render_close_modal(
@@ -5451,82 +5413,45 @@ impl WorkspaceView {
         let discard_label = format!("{} ({})", strings.modal_discard, "D");
         let save_label = format!("{} ({})", strings.modal_save, "S");
 
-        div()
-            .id("dirty_close_modal_backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000066))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("dirty_close_modal_card")
-                    .w(ui_rem(400.))
-                    .p_6()
-                    .rounded_xl()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_2xl()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(prompt_text),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child(strings.modal_save_detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .child(render_modal_button(
-                                "btn_modal_cancel",
-                                cancel_label,
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_modal_cancel(cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_modal_discard",
-                                discard_label,
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.handle_modal_discard(&key_discard, window, cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_modal_save",
-                                save_label,
-                                theme,
-                                ModalButtonRole::Primary,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.handle_modal_save(&key_save, window, cx);
-                                }),
-                            )),
-                    ),
-            )
+        render_confirm_modal(
+            "dirty_close_modal_backdrop",
+            "dirty_close_modal_card",
+            prompt_text,
+            div().text_xs().child(strings.modal_save_detail),
+            theme,
+            vec![
+                render_modal_button(
+                    "btn_modal_cancel",
+                    cancel_label,
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_modal_cancel(cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_modal_discard",
+                    discard_label,
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(move |this, _, window, cx| {
+                        this.handle_modal_discard(&key_discard, window, cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_modal_save",
+                    save_label,
+                    theme,
+                    ModalButtonRole::Primary,
+                    cx.listener(move |this, _, window, cx| {
+                        this.handle_modal_save(&key_save, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            ],
+        )
     }
 }
 
@@ -8017,6 +7942,64 @@ where
             .hover(|s| s.bg(theme.hover_bg()).text_color(theme.text_primary))
             .child(icon)
     }
+}
+
+/// Shared shell of the workspace confirmation dialogs: a dimmed backdrop that
+/// blocks clicks to the window, and a card with a title, detail text, and a
+/// right-aligned button row. Keyboard handling stays with each dialog's owner.
+fn render_confirm_modal(
+    backdrop_id: &'static str,
+    card_id: &'static str,
+    title: String,
+    detail: Div,
+    theme: &crate::theme::ThemeColors,
+    buttons: Vec<AnyElement>,
+) -> impl IntoElement {
+    div()
+        .id(backdrop_id)
+        .absolute()
+        .inset_0()
+        .bg(rgba(0x00000066))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(card_id)
+                .w(ui_rem(400.))
+                .p_6()
+                .rounded_xl()
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_2xl()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(title),
+                        )
+                        .child(detail.text_color(theme.text_muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .items_center()
+                        .gap_2()
+                        .children(buttons),
+                ),
+        )
 }
 
 fn render_modal_button(
