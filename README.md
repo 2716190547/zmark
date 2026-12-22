@@ -96,7 +96,7 @@ ZMark/
 
 **Stable release `v0.2.22`** adds search in rendered preview text, smoother find panels, and wrapping for long Mermaid mind map labels. It also improves large-file editing, undo, background tab restoration, folder search, disk conflict handling, and update archive verification. [Release notes](docs/releases/v0.2.22.md)
 
-**Beta [v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md)** adds opt-in auto-scroll for Markdown preview and TXT files with five speed levels (1×–5×), Shift fine adjustment, and 4 customizable reading shortcuts, on top of [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md)'s persisted sidebar state, split-pane ratio, and non-Markdown view restoration. On macOS and Windows, enable **Settings → About → Receive Beta Updates** to try it.
+**Beta [v0.2.23-beta.3](docs/releases/v0.2.23-beta.3.md)** drives split sync scrolling, outline jumps, and drag edge autoscroll from display frames (and cancels preview edge scroll on window deactivation), fixes selection and hit-testing for mixed text/image paragraphs, and speeds up multi-line editing, undo, and Enter handling. It builds on [v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md) (opt-in auto-scroll) and [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) (persisted sidebar and split layout). On macOS and Windows, enable **Settings → About → Receive Beta Updates** to try it.
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
