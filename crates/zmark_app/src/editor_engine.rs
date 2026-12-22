@@ -870,12 +870,12 @@ fn count_chars(lines: &[String]) -> usize {
     lines.iter().map(|line| line.chars().count()).sum::<usize>() + lines.len().saturating_sub(1)
 }
 
-fn byte_offset_for_char(text: &str, offset: usize) -> Option<usize> {
-    if offset == text.chars().count() {
-        Some(text.len())
-    } else {
-        text.char_indices().nth(offset).map(|(byte, _)| byte)
-    }
+/// Byte offset of the `offset`-th char; `text.len()` at the end, `None` past it.
+pub(crate) fn byte_offset_for_char(text: &str, offset: usize) -> Option<usize> {
+    text.char_indices()
+        .map(|(byte, _)| byte)
+        .chain(std::iter::once(text.len()))
+        .nth(offset)
 }
 
 fn position_for_char_offset(lines: &[String], mut offset: usize) -> (usize, usize) {

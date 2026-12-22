@@ -230,10 +230,7 @@ pub fn editor_text_start_offset(gutter_width: f32) -> f32 {
 }
 
 pub fn char_index_to_byte_offset(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(b, _)| b)
-        .unwrap_or(s.len())
+    crate::editor_engine::byte_offset_for_char(s, char_idx).unwrap_or(s.len())
 }
 
 pub fn token_paddings(kind: &MarkdownTokenKind) -> (f32, f32) {

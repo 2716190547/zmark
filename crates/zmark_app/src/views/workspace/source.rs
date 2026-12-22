@@ -135,13 +135,7 @@ fn utf16_to_char(chars: impl Iterator<Item = char>, offset: usize) -> Option<usi
     (units == offset).then_some(count)
 }
 
-fn byte_for_char(text: &str, offset: usize) -> Option<usize> {
-    if offset == text.chars().count() {
-        Some(text.len())
-    } else {
-        text.char_indices().nth(offset).map(|(byte, _)| byte)
-    }
-}
+use crate::editor_engine::byte_offset_for_char as byte_for_char;
 
 fn position_in_lines(lines: &DisplayLines, mut offset: usize) -> (usize, usize) {
     for (index, line) in lines.iter().enumerate() {
