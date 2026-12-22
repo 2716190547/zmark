@@ -20,6 +20,7 @@ use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
 
+mod a11y;
 mod auto_scroll;
 mod block_edit;
 mod find;
@@ -6843,6 +6844,8 @@ impl Render for WorkspaceView {
         use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
         use zmark_core::config::Preferences;
         let root = div()
+            .id("zmark-workspace")
+            .role(gpui::Role::Group)
             .key_context("Workspace")
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 this.set_ui_zoom(
@@ -7553,6 +7556,7 @@ impl Render for WorkspaceView {
             .when(self.state.pending_close.is_some(), |root| {
                 root.child(self.render_close_modal(theme, cx))
             })
+            .children(self.render_a11y_text_bridge(window, cx))
             .children(linux_csd_resize_edges(window));
 
         root

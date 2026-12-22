@@ -628,6 +628,52 @@ pub fn paths_from_open_urls(urls: &[String]) -> Vec<std::path::PathBuf> {
         .collect()
 }
 
+/// Forwards `accessibilityFocusedUIElement` from GPUI's `GPUIWindow` subclass to its
+/// content view, where `accesskit_macos::SubclassingAdapter` handles focus queries.
+/// Without this, macOS returns the `AXWindow` instead of the focused `AXDocument` or
+/// `AXTextArea` when third-party selection tools query `kAXFocusedUIElementAttribute`.
+pub fn install_macos_a11y_focus_forwarder() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::{class_addMethod, Class, Imp, Object, Sel};
+        use objc::{msg_send, sel, sel_impl};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static INSTALLED: AtomicBool = AtomicBool::new(false);
+        if INSTALLED.load(Ordering::Relaxed) {
+            return;
+        }
+
+        extern "C" fn focus_forwarder(this: &Object, _cmd: Sel) -> *mut Object {
+            unsafe {
+                let view: *mut Object = msg_send![this, contentView];
+                if view.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    msg_send![view, accessibilityFocusedUIElement]
+                }
+            }
+        }
+
+        if let Some(cls) = Class::get("GPUIWindow") {
+            let imp: Imp = unsafe {
+                std::mem::transmute::<extern "C" fn(&Object, Sel) -> *mut Object, Imp>(
+                    focus_forwarder,
+                )
+            };
+            unsafe {
+                class_addMethod(
+                    cls as *const Class as *mut Class,
+                    sel!(accessibilityFocusedUIElement),
+                    imp,
+                    c"@@:".as_ptr(),
+                );
+            }
+            INSTALLED.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 #[cfg(test)]
 mod open_url_tests {
     use super::paths_from_open_urls;

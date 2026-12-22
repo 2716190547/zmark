@@ -245,7 +245,7 @@ impl WorkspaceView {
     }
 
     /// Row geometry for hit testing and IME bounds: the block editor's while it is open.
-    fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
+    pub(super) fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
         if self.block_edit.is_some() {
             &self.block_rows
         } else {
