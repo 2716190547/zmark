@@ -2122,19 +2122,17 @@ impl WorkspaceView {
         self.preview_scroll_pending_seek = None;
     }
 
-    /// Eases the preview to `target` (content px). The split-mode editor follows
-    /// each frame through `sync_preview_scroll`. Any manual scroll cancels it via
-    /// `cancel_pending_preview_seek`; "Reduce motion" jumps straight there.
-    pub fn animate_preview_scroll_to(
+    fn run_outline_scroll_loop(
         &mut self,
+        start: f32,
         target: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
+        mut apply: impl FnMut(&mut Self, f32, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let start = self.preview_list.offset();
         let ms = outline_scroll_duration_ms(target - start);
         if self.state.preferences.reduce_motion || ms == 0 {
-            self.apply_outline_scroll(target, window, cx);
+            apply(self, target, window, cx);
             return;
         }
         let mut elapsed = std::time::Duration::ZERO;
@@ -2145,13 +2143,26 @@ impl WorkspaceView {
                 elapsed += dt;
                 let t = (elapsed.as_millis() as f32 / ms as f32).min(1.0);
                 let offset = start + (target - start) * outline_scroll_ease(t);
-                this.apply_outline_scroll(offset, window, cx);
+                apply(this, offset, window, cx);
                 if t >= 1.0 {
                     this.outline_scroll_task = None;
                 }
                 t < 1.0
             },
         ));
+    }
+
+    /// Eases the preview to `target` (content px). The split-mode editor follows
+    /// each frame through `sync_preview_scroll`. Any manual scroll cancels it via
+    /// `cancel_pending_preview_seek`; "Reduce motion" jumps straight there.
+    pub fn animate_preview_scroll_to(
+        &mut self,
+        target: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let start = self.preview_list.offset();
+        self.run_outline_scroll_loop(start, target, window, cx, Self::apply_outline_scroll);
     }
 
     fn apply_outline_scroll(&mut self, offset: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -2297,26 +2308,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let (start, _, _) = self.editor_scroll_metrics();
-        let ms = outline_scroll_duration_ms(target - start);
-        if self.state.preferences.reduce_motion || ms == 0 {
-            self.apply_editor_outline_scroll(target, cx);
-            return;
-        }
-        let mut elapsed = std::time::Duration::ZERO;
-        self.outline_scroll_task = Some(Self::frame_loop(
-            window.window_handle(),
-            cx,
-            move |this, dt, _, cx| {
-                elapsed += dt;
-                let t = (elapsed.as_millis() as f32 / ms as f32).min(1.0);
-                let offset = start + (target - start) * outline_scroll_ease(t);
-                this.apply_editor_outline_scroll(offset, cx);
-                if t >= 1.0 {
-                    this.outline_scroll_task = None;
-                }
-                t < 1.0
-            },
-        ));
+        self.run_outline_scroll_loop(start, target, window, cx, |this, offset, _, cx| {
+            this.apply_editor_outline_scroll(offset, cx);
+        });
     }
 
     fn apply_editor_outline_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
@@ -2621,7 +2615,6 @@ impl WorkspaceView {
         velocity: f32,
         mouse_pos: Point<Pixels>,
         _bounds: Bounds<Pixels>,
-        text_system: &gpui::WindowTextSystem,
         _cx: &mut Context<Self>,
     ) {
         self.cancel_pending_preview_seek();
@@ -2677,7 +2670,6 @@ impl WorkspaceView {
             let reg = self.rendered_regions.lock().unwrap();
             if let Some(head) = crate::views::preview::hit_test_point_across_all_regions(
                 &reg,
-                text_system,
                 mouse_pos,
                 &self.state.doc().parsed.blocks,
             ) {
@@ -2765,7 +2757,7 @@ impl WorkspaceView {
                 self.preview_autoscroll_task = Some(Self::frame_loop(
                     window_handle,
                     cx,
-                    |this, dt, window, cx| {
+                    |this, dt, _window, cx| {
                         if !this.is_preview_selecting || this.preview_autoscroll_task.is_none() {
                             this.preview_autoscroll_task = None;
                             return false;
@@ -2794,7 +2786,6 @@ impl WorkspaceView {
                             vel * frame_loop::frame_scale(dt),
                             mouse_pos,
                             bounds,
-                            window.text_system(),
                             cx,
                         );
                         if this.preview_autoscroll_task.is_none() {
@@ -6447,13 +6438,7 @@ impl WorkspaceView {
                     if let (Some(mouse_pos), Some(bounds)) =
                         (this.preview_mouse_window_pos, this.preview_content_bounds)
                     {
-                        this.step_preview_autoscroll(
-                            velocity,
-                            mouse_pos,
-                            bounds,
-                            window.text_system(),
-                            cx,
-                        );
+                        this.step_preview_autoscroll(velocity, mouse_pos, bounds, cx);
                     }
                     this.trigger_preview_autoscroll_if_needed(cx);
                 });

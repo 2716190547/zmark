@@ -983,11 +983,9 @@ pub fn hit_test_char_offset_in_block(
     compute_offset_in_region(best, click_x, click_y, total_chars)
 }
 
-/// `_text_system` is unused now that every region carries its real layout; it stays
-/// so the workspace edge-autoscroll caller keeps compiling unchanged.
+/// Finds the character position nearest to `mouse_pos` across all registered text regions.
 pub fn hit_test_point_across_all_regions(
     regions: &[TextLayoutRegion],
-    _text_system: &gpui::WindowTextSystem,
     mouse_pos: Point<Pixels>,
     blocks: &[BlockElement],
 ) -> Option<PreviewCharPosition> {

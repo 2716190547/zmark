@@ -64,6 +64,22 @@ pub enum InlineItem {
     LineBreak,
 }
 
+impl InlineItem {
+    /// Unformatted text contributed by this item to [`InlineGroup::plain_text`].
+    pub fn plain_str(&self) -> &str {
+        match self {
+            InlineItem::Text(s)
+            | InlineItem::Bold(s)
+            | InlineItem::Italic(s)
+            | InlineItem::Strikethrough(s)
+            | InlineItem::Code(s) => s.as_str(),
+            InlineItem::Link { text, .. } => text.as_str(),
+            InlineItem::Image { alt, .. } => alt.as_str(),
+            InlineItem::LineBreak => "\n",
+        }
+    }
+}
+
 /// A collection of inline formatted pieces.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct InlineGroup(pub Vec<InlineItem>);
@@ -78,16 +94,7 @@ impl InlineGroup {
     }
 
     fn parts(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|item| match item {
-            InlineItem::Text(s)
-            | InlineItem::Bold(s)
-            | InlineItem::Italic(s)
-            | InlineItem::Strikethrough(s)
-            | InlineItem::Code(s) => s.as_str(),
-            InlineItem::Link { text, .. } => text.as_str(),
-            InlineItem::Image { alt, .. } => alt.as_str(),
-            InlineItem::LineBreak => "\n",
-        })
+        self.0.iter().map(InlineItem::plain_str)
     }
 
     pub fn plain_text(&self) -> String {

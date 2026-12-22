@@ -179,12 +179,7 @@ pub fn render_preview_pane_with_callbacks(
                 move |event: &MouseDownEvent, window, cx| {
                     let pos = {
                         let reg = regions_down.lock().unwrap();
-                        hit_test_point_across_all_regions(
-                            &reg,
-                            window.text_system(),
-                            event.position,
-                            &parsed_down.blocks,
-                        )
+                        hit_test_point_across_all_regions(&reg, event.position, &parsed_down.blocks)
                     };
                     match pos {
                         Some(pos) => {
@@ -205,12 +200,7 @@ pub fn render_preview_pane_with_callbacks(
                 let Some(sel) = selection else { return };
                 let head = {
                     let reg = regions_move.lock().unwrap();
-                    hit_test_point_across_all_regions(
-                        &reg,
-                        window.text_system(),
-                        event.position,
-                        &parsed_move.blocks,
-                    )
+                    hit_test_point_across_all_regions(&reg, event.position, &parsed_move.blocks)
                 };
                 if let Some(head) = head {
                     on_sel_move(
@@ -616,11 +606,9 @@ pub fn render_preview_pane_with_callbacks(
                     MouseButton::Left,
                     move |event: &MouseDownEvent, window, cx| {
                         if let Some(ref sel_cb) = on_sel_down {
-                            let text_system = window.text_system();
                             let reg = regions_down.lock().unwrap();
                             if let Some(pos) = hit_test_point_across_all_regions(
                                 &reg,
-                                text_system,
                                 event.position,
                                 &parsed_down.blocks,
                             ) {
@@ -637,11 +625,9 @@ pub fn render_preview_pane_with_callbacks(
                                 return;
                             }
                             if let Some(sel) = selection {
-                                let text_system = window.text_system();
                                 let reg = regions_move.lock().unwrap();
                                 if let Some(head) = hit_test_point_across_all_regions(
                                     &reg,
-                                    text_system,
                                     event.position,
                                     &parsed_move.blocks,
                                 ) {
@@ -1442,7 +1428,7 @@ fn render_styled_inlines(
             }
             run.push(item.clone());
         }
-        offset += InlineGroup(vec![item.clone()]).plain_char_count();
+        offset += item.plain_str().chars().count();
     }
     flush(&mut run, run_start, &mut segments);
     let total_len = offset;
