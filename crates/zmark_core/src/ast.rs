@@ -28,6 +28,18 @@ pub struct ParsedCodeBlock {
     pub is_valid: bool,
 }
 
+impl ParsedCodeBlock {
+    /// Last source line of the block: the closing fence, or for an unclosed
+    /// block its last code line (the opening fence when it has none).
+    pub fn last_line(&self) -> usize {
+        self.fence_close_line.unwrap_or_else(|| {
+            self.lines
+                .last()
+                .map_or(self.fence_open_line, |line| line.source_line_idx)
+        })
+    }
+}
+
 /// An inline formatted piece of text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InlineItem {

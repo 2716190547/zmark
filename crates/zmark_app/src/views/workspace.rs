@@ -364,6 +364,14 @@ pub struct SyntaxBatchRequest {
     pub reading_pane: Option<PaneKind>,
 }
 
+/// Result of `WorkspaceView::visible_editor_lines`.
+struct VisibleEditorLines {
+    start_phys: usize,
+    end_phys: usize,
+    row_h: f32,
+    center_y: f32,
+}
+
 impl WorkspaceView {
     pub fn new(state: AppState, cx: &mut Context<Self>) -> Self {
         Self::new_with_update_config(state, UpdateConfig::disabled(), cx)
@@ -1147,16 +1155,13 @@ impl WorkspaceView {
             })
     }
 
-    pub fn collect_visible_editor_failures(&self) -> Vec<VisibleSyntaxFailure> {
-        let mut failures = Vec::new();
-        if !matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
-            return failures;
-        }
-        let Some(editor_bounds) = self.editor_content_bounds else {
-            return failures;
-        };
-        if f32::from(editor_bounds.size.height) <= 0.0 {
-            return failures;
+    /// Physical source lines covered by the editor viewport (one visual row of
+    /// slack below), plus the row height and viewport center in content px.
+    /// `None` until the editor pane has a non-zero measured height.
+    fn visible_editor_lines(&self, editor_bounds: Bounds<Pixels>) -> Option<VisibleEditorLines> {
+        let visible_h = f32::from(editor_bounds.size.height);
+        if visible_h <= 0.0 {
+            return None;
         }
         let offset_y =
             (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y)).max(0.0);
@@ -1167,10 +1172,8 @@ impl WorkspaceView {
             ),
         );
         let start_vis = (offset_y / row_h).floor().max(0.0) as usize;
-        let visible_h = f32::from(editor_bounds.size.height);
         let visible_line_count = (visible_h / row_h).ceil().max(1.0) as usize;
         let end_vis = start_vis + visible_line_count + 1;
-
         let start_phys = self
             .cached_visual_lines
             .get(start_vis)
@@ -1181,12 +1184,30 @@ impl WorkspaceView {
             .get(end_vis.min(self.cached_visual_lines.len().saturating_sub(1)))
             .map(|vl| vl.physical_line_idx)
             .unwrap_or(usize::MAX);
+        Some(VisibleEditorLines {
+            start_phys,
+            end_phys,
+            row_h,
+            center_y: offset_y + visible_h * 0.5,
+        })
+    }
+
+    pub fn collect_visible_editor_failures(&self) -> Vec<VisibleSyntaxFailure> {
+        let mut failures = Vec::new();
+        if !matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
+            return failures;
+        }
+        let Some(editor_bounds) = self.editor_content_bounds else {
+            return failures;
+        };
+        let Some(visible) = self.visible_editor_lines(editor_bounds) else {
+            return failures;
+        };
+        let (start_phys, end_phys) = (visible.start_phys, visible.end_phys);
 
         for b in self.source_code_blocks.iter() {
             let b_start = b.fence_open_line;
-            let b_end = b
-                .fence_close_line
-                .unwrap_or_else(|| b.lines.last().map(|l| l.source_line_idx).unwrap_or(b_start));
+            let b_end = b.last_line();
             if b_start <= end_phys && b_end >= start_phys && !b.key.payload.is_empty() {
                 if let Some(failure) =
                     self.failure_for_occurrence(&b.key, b.fence_open_line, b.is_valid)
@@ -1307,13 +1328,7 @@ impl WorkspaceView {
         let mut mask = vec![false; line_count];
         for block in self.source_code_blocks.iter() {
             let start = block.fence_open_line;
-            let end = block.fence_close_line.unwrap_or_else(|| {
-                block
-                    .lines
-                    .last()
-                    .map(|l| l.source_line_idx)
-                    .unwrap_or(start)
-            });
+            let end = block.last_line();
             for i in start..=end.min(line_count.saturating_sub(1)) {
                 mask[i] = true;
             }
@@ -1438,38 +1453,17 @@ impl WorkspaceView {
         // 2. Editor candidates from measured bounds
         if matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
             if let Some(editor_bounds) = self.editor_content_bounds {
-                if f32::from(editor_bounds.size.height) > 0.0 {
-                    let offset_y =
-                        (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y))
-                            .max(0.0);
-                    let row_h = crate::views::editor::calculate_line_row_height(
-                        self.editor_font_size(),
-                        zmark_core::config::Preferences::sanitize_line_height(
-                            self.state.preferences.line_height,
-                        ),
-                    );
-                    let visible_h = f32::from(editor_bounds.size.height);
-                    let viewport_center_y = offset_y + visible_h * 0.5;
-                    let start_vis = (offset_y / row_h).floor().max(0.0) as usize;
-                    let visible_line_count = (visible_h / row_h).ceil().max(1.0) as usize;
-                    let end_vis = start_vis + visible_line_count + 1;
-
-                    let start_phys = self
-                        .cached_visual_lines
-                        .get(start_vis)
-                        .map(|vl| vl.physical_line_idx)
-                        .unwrap_or(0);
-                    let end_phys = self
-                        .cached_visual_lines
-                        .get(end_vis.min(self.cached_visual_lines.len().saturating_sub(1)))
-                        .map(|vl| vl.physical_line_idx)
-                        .unwrap_or(usize::MAX);
+                if let Some(visible) = self.visible_editor_lines(editor_bounds) {
+                    let VisibleEditorLines {
+                        start_phys,
+                        end_phys,
+                        row_h,
+                        center_y: viewport_center_y,
+                    } = visible;
 
                     for b in self.source_code_blocks.iter() {
                         let b_start = b.fence_open_line;
-                        let b_end = b.fence_close_line.unwrap_or_else(|| {
-                            b.lines.last().map(|l| l.source_line_idx).unwrap_or(b_start)
-                        });
+                        let b_end = b.last_line();
                         if b_start <= end_phys && b_end >= start_phys && !b.key.payload.is_empty() {
                             if self
                                 .syntax_invalid_positions
