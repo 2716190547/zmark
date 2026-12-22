@@ -274,6 +274,9 @@ pub struct EditorEngine {
     /// rescan every line on every frame.
     pub char_count: usize,
     pub byte_count: usize,
+    /// Lines ending with `\r`, kept so Enter can pick CRLF without scanning
+    /// every line.
+    crlf_lines: usize,
     pub cursor_line: usize,
     pub cursor_col: usize,
     selection_anchor: Option<(usize, usize)>,
@@ -293,6 +296,7 @@ impl EditorEngine {
         Self {
             char_count: count_chars(&lines),
             byte_count: initial_text.len(),
+            crlf_lines: count_crlf(&lines),
             lines: Arc::new(lines),
             cursor_line: last_line_idx,
             cursor_col: last_col,
@@ -343,6 +347,7 @@ impl EditorEngine {
     pub fn reset_text(&mut self, text: &str) {
         self.lines = Arc::new(split_lines(text));
         self.byte_count = text.len();
+        self.crlf_lines = count_crlf(&self.lines);
         self.clear_selection();
         self.char_count = count_chars(&self.lines);
         self.cursor_line = self.cursor_line.min(self.lines.len() - 1);
@@ -489,7 +494,21 @@ impl EditorEngine {
                 .changes
                 .push(self.edit_line(line, change.range.clone(), &change.text));
         } else {
-            let source = self.lines[line..].join("\n");
+            // Join only the lines the changes touch. Ranges are byte offsets
+            // relative to the start of `line` in the current text.
+            let reach = snapshot
+                .changes
+                .iter()
+                .map(|change| change.range.end)
+                .max()
+                .unwrap_or(0);
+            let mut last = line;
+            let mut covered = self.lines[line].len();
+            while covered < reach && last + 1 < self.lines.len() {
+                last += 1;
+                covered += 1 + self.lines[last].len();
+            }
+            let source = self.lines[line..=last].join("\n");
             let mut output = String::with_capacity(source.len());
             let mut previous = 0;
             for change in snapshot.changes {
@@ -503,9 +522,7 @@ impl EditorEngine {
                 });
             }
             output.push_str(&source[previous..]);
-            self.byte_count = self.byte_count - source.len() + output.len();
-            self.char_count = self.char_count - source.chars().count() + output.chars().count();
-            Arc::make_mut(&mut self.lines).splice(line.., split_lines(&output));
+            self.splice_lines(line..=last, &source, &output);
             self.revision += 1;
         }
         (self.cursor_line, self.cursor_col) = snapshot.cursor;
@@ -515,11 +532,26 @@ impl EditorEngine {
         inverse
     }
 
+    /// Replaces `lines[range]`, whose joined text is `old`, with the lines of
+    /// `new`, keeping the cached counts in step.
+    fn splice_lines(&mut self, range: std::ops::RangeInclusive<usize>, old: &str, new: &str) {
+        let replacement = split_lines(new);
+        let lines = Arc::make_mut(&mut self.lines);
+        self.crlf_lines =
+            self.crlf_lines - count_crlf(&lines[range.clone()]) + count_crlf(&replacement);
+        lines.splice(range, replacement);
+        self.byte_count = self.byte_count - old.len() + new.len();
+        self.char_count = self.char_count - old.chars().count() + new.chars().count();
+    }
+
     fn edit_line(&mut self, line: usize, range: std::ops::Range<usize>, text: &str) -> Change {
         let target = &mut Arc::make_mut(&mut self.lines)[line];
+        let was_crlf = target.ends_with('\r');
         let old = target[range.clone()].to_owned();
         let start = range.start;
         target.replace_range(range, text);
+        self.crlf_lines =
+            self.crlf_lines - usize::from(was_crlf) + usize::from(target.ends_with('\r'));
         self.char_count = self.char_count - old.chars().count() + text.chars().count();
         self.byte_count = self.byte_count - old.len() + text.len();
         self.revision += 1;
@@ -618,27 +650,26 @@ impl EditorEngine {
     }
 
     pub fn insert_newline(&mut self) {
+        self.insert_newline_with_code_blocks(None);
+    }
+
+    /// Enter key. `code_blocks` is the AST of the current text when it is fresh;
+    /// otherwise only the lines up to the cursor are parsed.
+    pub fn insert_newline_with_code_blocks(
+        &mut self,
+        code_blocks: Option<&[zmark_core::ast::ParsedCodeBlock]>,
+    ) {
         let line = &self.lines[self.cursor_line];
         let prefix: String = line
             .chars()
             .take_while(|ch| *ch == ' ' || *ch == '\t')
             .collect();
         let trimmed = line.trim_start().trim_end_matches('\r');
-        let eol = if self.lines.iter().any(|line| line.ends_with('\r')) {
-            "\r\n"
-        } else {
-            "\n"
-        };
+        debug_assert_eq!(self.crlf_lines, count_crlf(&self.lines));
+        let eol = if self.crlf_lines > 0 { "\r\n" } else { "\n" };
         if let Some((number, length)) = editing::ordered_marker(trimmed).filter(|_| {
             self.cursor_col >= prefix.chars().count()
-                && !zmark_core::ast::parse_markdown(&self.to_text())
-                    .code_blocks
-                    .iter()
-                    .any(|block| {
-                        self.cursor_line >= block.fence_open_line
-                            && self.cursor_line
-                                <= block.fence_close_line.unwrap_or(self.lines.len() - 1)
-                    })
+                && !self.in_code_block(self.cursor_line, code_blocks)
         }) {
             if !self.is_column_selection()
                 && self.selection().is_none()
@@ -749,6 +780,7 @@ impl EditorEngine {
         let lines = Arc::make_mut(&mut self.lines);
         let next = lines.remove(line + 1);
         let target = &mut lines[line];
+        self.crlf_lines -= usize::from(target.ends_with('\r')) + usize::from(next.ends_with('\r'));
         let eol = if target.ends_with('\r') {
             target.pop();
             "\r\n"
@@ -758,6 +790,7 @@ impl EditorEngine {
         let col = target.chars().count();
         let start = target.len();
         target.push_str(&next);
+        self.crlf_lines += usize::from(target.ends_with('\r'));
         self.record(
             line,
             vec![Change {
@@ -876,6 +909,10 @@ pub(crate) fn byte_offset_for_char(text: &str, offset: usize) -> Option<usize> {
         .map(|(byte, _)| byte)
         .chain(std::iter::once(text.len()))
         .nth(offset)
+}
+
+fn count_crlf(lines: &[String]) -> usize {
+    lines.iter().filter(|line| line.ends_with('\r')).count()
 }
 
 fn position_for_char_offset(lines: &[String], mut offset: usize) -> (usize, usize) {
