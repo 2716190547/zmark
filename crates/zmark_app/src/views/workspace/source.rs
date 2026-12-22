@@ -1,7 +1,7 @@
 use super::WorkspaceView;
 use crate::{actions::*, editor_engine::VisualLine, state::ViewMode, views::editor::MarkdownToken};
 use gpui::*;
-use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 #[derive(Clone)]
 pub struct SourceRow {
@@ -938,37 +938,24 @@ impl WorkspaceView {
         let Some(handle) = self.window_handle else {
             return;
         };
-        let view = cx.entity().downgrade();
-        self.source_autoscroll_task = Some(cx.spawn(async move |_, app| loop {
-            app.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let keep = handle
-                .update(app, |_, window, cx| {
-                    view.update(cx, |this, cx| {
-                        if !this.source_accepts_input(window, cx) || this.source_drag.is_none() {
-                            this.end_source_drag();
-                            return false;
-                        }
-                        let velocity = this.source_scroll_velocity();
-                        let scroll = this.editor_scroll_handle.0.borrow().base_handle.clone();
-                        let old = scroll.offset();
-                        let max = scroll.max_offset().y;
-                        let next = point(old.x, (old.y - px(velocity)).clamp(-max, px(0.)));
-                        if velocity == 0.0 || old == next {
-                            this.source_autoscroll_task = None;
-                            return false;
-                        }
-                        scroll.set_offset(next);
-                        cx.notify();
-                        true
-                    })
-                })
-                .and_then(|result| result)
-                .unwrap_or(false);
-            if !keep {
-                break;
+        self.source_autoscroll_task = Some(Self::frame_loop(handle, cx, |this, dt, window, cx| {
+            if !this.source_accepts_input(window, cx) || this.source_drag.is_none() {
+                this.end_source_drag();
+                return false;
             }
+            // The edge velocity is in px per 16ms reference frame.
+            let velocity = this.source_scroll_velocity() * super::frame_loop::frame_scale(dt);
+            let scroll = this.editor_scroll_handle.0.borrow().base_handle.clone();
+            let old = scroll.offset();
+            let max = scroll.max_offset().y;
+            let next = point(old.x, (old.y - px(velocity)).clamp(-max, px(0.)));
+            if velocity == 0.0 || old == next {
+                this.source_autoscroll_task = None;
+                return false;
+            }
+            scroll.set_offset(next);
+            cx.notify();
+            true
         }));
     }
 

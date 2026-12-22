@@ -23,6 +23,7 @@ use crate::views::{ui_px, ui_rem};
 mod auto_scroll;
 mod block_edit;
 mod find;
+mod frame_loop;
 mod source;
 mod tabs;
 pub use block_edit::{BlockEdit, BlockEditorSlot};
@@ -157,7 +158,7 @@ pub struct WorkspaceView {
     editor_scrollbar_dragging: Rc<Cell<bool>>,
     split_scrollbar_content_height: Rc<Cell<Option<f32>>>,
     sync_scroll_target: Option<(ScrollOrigin, f32)>,
-    sync_scroll_task: Option<Task<()>>,
+    sync_scroll_task: Option<frame_loop::FrameLoop>,
     pub preview_list: PreviewScrollState,
     /// Document whose layout `preview_list` currently holds.
     preview_doc: Option<crate::state::DocKey>,
@@ -239,9 +240,9 @@ pub struct WorkspaceView {
     )>,
     pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
-    pub preview_autoscroll_task: Option<gpui::Task<()>>,
+    pub preview_autoscroll_task: Option<frame_loop::FrameLoop>,
     /// Eased scroll started by an outline click; dropped on any manual scroll.
-    outline_scroll_task: Option<gpui::Task<()>>,
+    outline_scroll_task: Option<frame_loop::FrameLoop>,
     preview_autoscroll_accum: f32,
     pub preview_mouse_window_pos: Option<Point<Pixels>>,
     pub preview_content_bounds: Option<Bounds<Pixels>>,
@@ -263,7 +264,7 @@ pub struct WorkspaceView {
     block_motions: Vec<block_edit::BlockMotionState>,
     /// Shaped block-editor rows, reused while the buffer and width are unchanged.
     block_layout: Option<(block_edit::BlockLayoutKey, block_edit::BlockRows)>,
-    pub source_autoscroll_task: Option<Task<()>>,
+    pub source_autoscroll_task: Option<frame_loop::FrameLoop>,
     source_focus_subscription: Option<Subscription>,
     pub document_layout_cache: crate::views::editor::DocumentLayoutCache,
     pub cached_visual_rev: usize,
@@ -2065,27 +2066,16 @@ impl WorkspaceView {
             && self.sync_scroll_task.is_some();
         self.sync_scroll_target = Some((target_pane, target));
         if !keep_task {
-            let view = cx.entity().downgrade();
-            let handle = window.window_handle();
-            self.sync_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-                app.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-                let keep_going = handle
-                    .update(app, |_, _window, app| {
-                        view.update(app, |this, cx| this.step_synced_scroll(cx))
-                            .unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }));
+            self.sync_scroll_task = Some(Self::frame_loop(
+                window.window_handle(),
+                cx,
+                |this, dt, _, cx| this.step_synced_scroll(dt, cx),
+            ));
         }
         cx.notify();
     }
 
-    fn step_synced_scroll(&mut self, cx: &mut Context<Self>) -> bool {
+    fn step_synced_scroll(&mut self, dt: std::time::Duration, cx: &mut Context<Self>) -> bool {
         let Some((target_pane, raw_target)) = self.sync_scroll_target else {
             self.sync_scroll_task = None;
             return false;
@@ -2108,7 +2098,8 @@ impl WorkspaceView {
             cx.notify();
             return false;
         }
-        let next = current + (target - current) * 0.28;
+        // 28% per 16ms reference frame, scaled to the real frame time.
+        let next = current + (target - current) * frame_loop::frame_ease(0.28, dt);
         self.apply_synced_target(target_pane, next);
         cx.notify();
         true
@@ -2146,30 +2137,21 @@ impl WorkspaceView {
             self.apply_outline_scroll(target, window, cx);
             return;
         }
-        let began = std::time::Instant::now();
-        let view = cx.entity().downgrade();
-        let handle = window.window_handle();
-        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
-            let offset = start + (target - start) * outline_scroll_ease(t);
-            let alive = handle
-                .update(app, |_, window, app| {
-                    view.update(app, |this, cx| {
-                        this.apply_outline_scroll(offset, window, cx);
-                        if t >= 1.0 {
-                            this.outline_scroll_task = None;
-                        }
-                    })
-                    .is_ok()
-                })
-                .unwrap_or(false);
-            if !alive || t >= 1.0 {
-                break;
-            }
-        }));
+        let mut elapsed = std::time::Duration::ZERO;
+        self.outline_scroll_task = Some(Self::frame_loop(
+            window.window_handle(),
+            cx,
+            move |this, dt, window, cx| {
+                elapsed += dt;
+                let t = (elapsed.as_millis() as f32 / ms as f32).min(1.0);
+                let offset = start + (target - start) * outline_scroll_ease(t);
+                this.apply_outline_scroll(offset, window, cx);
+                if t >= 1.0 {
+                    this.outline_scroll_task = None;
+                }
+                t < 1.0
+            },
+        ));
     }
 
     fn apply_outline_scroll(&mut self, offset: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -2320,30 +2302,21 @@ impl WorkspaceView {
             self.apply_editor_outline_scroll(target, cx);
             return;
         }
-        let began = std::time::Instant::now();
-        let view = cx.entity().downgrade();
-        let handle = window.window_handle();
-        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
-            let offset = start + (target - start) * outline_scroll_ease(t);
-            let alive = handle
-                .update(app, |_, _window, app| {
-                    view.update(app, |this, cx| {
-                        this.apply_editor_outline_scroll(offset, cx);
-                        if t >= 1.0 {
-                            this.outline_scroll_task = None;
-                        }
-                    })
-                    .is_ok()
-                })
-                .unwrap_or(false);
-            if !alive || t >= 1.0 {
-                break;
-            }
-        }));
+        let mut elapsed = std::time::Duration::ZERO;
+        self.outline_scroll_task = Some(Self::frame_loop(
+            window.window_handle(),
+            cx,
+            move |this, dt, _, cx| {
+                elapsed += dt;
+                let t = (elapsed.as_millis() as f32 / ms as f32).min(1.0);
+                let offset = start + (target - start) * outline_scroll_ease(t);
+                this.apply_editor_outline_scroll(offset, cx);
+                if t >= 1.0 {
+                    this.outline_scroll_task = None;
+                }
+                t < 1.0
+            },
+        ));
     }
 
     fn apply_editor_outline_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
@@ -2789,59 +2762,48 @@ impl WorkspaceView {
                 let Some(window_handle) = self.window_handle else {
                     return;
                 };
-                let view = cx.entity().downgrade();
-                self.preview_autoscroll_task = Some(cx.spawn(async move |_this, app| loop {
-                    app.background_executor()
-                        .timer(std::time::Duration::from_millis(16))
-                        .await;
-                    let keep_going = window_handle
-                        .update(app, |_, window, cx| {
-                            view.update(cx, |this, cx| {
-                                if !this.is_preview_selecting
-                                    || this.preview_autoscroll_task.is_none()
-                                {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                }
-                                let Some(mouse_pos) = this.preview_mouse_window_pos else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                let Some(bounds) = this.preview_content_bounds else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                let mouse_y = f32::from(mouse_pos.y);
-                                let bounds_top = f32::from(bounds.top());
-                                let bounds_height = f32::from(bounds.size.height);
-                                let Some(vel) = crate::views::preview::detect_edge_autoscroll(
-                                    mouse_y,
-                                    bounds_top,
-                                    bounds_height,
-                                ) else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                this.step_preview_autoscroll(
-                                    vel,
-                                    mouse_pos,
-                                    bounds,
-                                    window.text_system(),
-                                    cx,
-                                );
-                                if this.preview_autoscroll_task.is_none() {
-                                    return false;
-                                }
-                                cx.notify();
-                                true
-                            })
-                        })
-                        .and_then(|result| result)
-                        .unwrap_or(false);
-                    if !keep_going {
-                        break;
-                    }
-                }));
+                self.preview_autoscroll_task = Some(Self::frame_loop(
+                    window_handle,
+                    cx,
+                    |this, dt, window, cx| {
+                        if !this.is_preview_selecting || this.preview_autoscroll_task.is_none() {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        }
+                        let Some(mouse_pos) = this.preview_mouse_window_pos else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        let Some(bounds) = this.preview_content_bounds else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        let mouse_y = f32::from(mouse_pos.y);
+                        let bounds_top = f32::from(bounds.top());
+                        let bounds_height = f32::from(bounds.size.height);
+                        let Some(vel) = crate::views::preview::detect_edge_autoscroll(
+                            mouse_y,
+                            bounds_top,
+                            bounds_height,
+                        ) else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        // The edge velocity is in px per 16ms reference frame.
+                        this.step_preview_autoscroll(
+                            vel * frame_loop::frame_scale(dt),
+                            mouse_pos,
+                            bounds,
+                            window.text_system(),
+                            cx,
+                        );
+                        if this.preview_autoscroll_task.is_none() {
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    },
+                ));
             }
         }
     }
@@ -6827,6 +6789,7 @@ impl Render for WorkspaceView {
                     this.end_source_drag();
                     this.end_preview_scroll_drag();
                     this.cancel_synced_scroll();
+                    this.preview_autoscroll_task = None;
                     this.editor_scrollbar_dragging.set(false);
                 }
                 this.state.theme.native_selection = None;

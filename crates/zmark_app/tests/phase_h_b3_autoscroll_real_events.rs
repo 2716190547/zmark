@@ -4,7 +4,8 @@
 //! `WorkspaceView::preview_content_bounds`, and "the block under the pointer" is
 //! measured by the production hit test itself (press at that point, read the
 //! anchor). Time advances via `TestAppContext::executor().advance_clock`, i.e.
-//! the pointer never moves while the product timer keeps ticking.
+//! the pointer never moves while the product frame loop keeps ticking (each
+//! tick delivers one simulated display frame).
 //!
 //! Baseline e939a32: `red_edge_autoscroll_head_must_follow_pointer` FAILS,
 //! `green_autoscroll_stops_on_mouse_up` PASSES, the focus-loss and
@@ -66,6 +67,8 @@ impl Harness {
     fn tick(&self, cx: &mut VisualTestContext, ms: u64) {
         cx.executor().advance_clock(Duration::from_millis(ms));
         cx.run_until_parked();
+        // Edge autoscroll steps on display frames; deliver the frame the platform would.
+        let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
         let _ = cx.update(|window, cx| window.draw(cx));
         cx.run_until_parked();
     }
