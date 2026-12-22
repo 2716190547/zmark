@@ -135,12 +135,22 @@ fn utf16_to_char(chars: impl Iterator<Item = char>, offset: usize) -> Option<usi
     (units == offset).then_some(count)
 }
 
-fn byte_for_char(text: &str, offset: usize) -> Option<usize> {
-    if offset == text.chars().count() {
-        Some(text.len())
-    } else {
-        text.char_indices().nth(offset).map(|(byte, _)| byte)
-    }
+use crate::editor_engine::byte_offset_for_char as byte_for_char;
+
+/// Code blocks of the active Markdown document when its AST matches the editor
+/// text. Non-Markdown files carry synthetic blocks, so they keep the editor's
+/// own Markdown check.
+fn fresh_code_blocks(
+    state: &crate::state::AppState,
+) -> Option<Arc<Vec<zmark_core::ast::ParsedCodeBlock>>> {
+    let doc = state.doc();
+    (state.active.is_some()
+        && !state.parse_is_stale()
+        && doc
+            .path
+            .as_deref()
+            .is_none_or(zmark_core::file_ops::is_markdown))
+    .then(|| doc.parsed.code_blocks.clone())
 }
 
 fn position_in_lines(lines: &DisplayLines, mut offset: usize) -> (usize, usize) {
@@ -401,7 +411,12 @@ impl WorkspaceView {
                 }
             }
             SourceCommand::Bold => self.state.editor.toggle_bold(),
-            SourceCommand::NumberedList => self.state.editor.toggle_numbered_list(),
+            SourceCommand::NumberedList => {
+                let blocks = fresh_code_blocks(&self.state);
+                self.state
+                    .editor
+                    .toggle_numbered_list_with_code_blocks(blocks.as_deref().map(Vec::as_slice))
+            }
             SourceCommand::Indent => self
                 .state
                 .editor
@@ -586,7 +601,12 @@ impl WorkspaceView {
                     self.error_banner = Some(error.into());
                 }
             }
-            "enter" => self.state.editor.insert_newline(),
+            "enter" => {
+                let blocks = fresh_code_blocks(&self.state);
+                self.state
+                    .editor
+                    .insert_newline_with_code_blocks(blocks.as_deref().map(Vec::as_slice))
+            }
             "escape" => self.state.editor.clear_selection(),
             _ => return false,
         }

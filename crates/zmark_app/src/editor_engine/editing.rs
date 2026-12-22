@@ -1,5 +1,6 @@
 use super::*;
 use std::ops::Range;
+use zmark_core::ast::ParsedCodeBlock;
 
 impl EditorEngine {
     pub fn clear_selection(&mut self) {
@@ -104,7 +105,10 @@ impl EditorEngine {
                 return Ok(());
             }
         }
-        let source = self.to_text();
+        // Rebuild only the lines from the first range's start to the last
+        // range's end; everything outside them is left untouched.
+        let (first, base, last) = self.line_span(ranges[0].start, ranges[ranges.len() - 1].end);
+        let source = self.lines[first..=last].join("\n");
         let mut updated = String::with_capacity(source.len().saturating_add(inserted_bytes));
         let mut previous_byte = 0;
         let mut removed_bytes = 0;
@@ -121,7 +125,8 @@ impl EditorEngine {
             .chain(std::iter::once(source.len()))
             .enumerate()
             .peekable();
-        for (range, replacement) in ranges.iter().zip(replacements) {
+        for (absolute, replacement) in ranges.iter().zip(replacements) {
+            let range = absolute.start - base..absolute.end - base;
             while boundaries
                 .peek()
                 .is_some_and(|(index, _)| *index < range.start)
@@ -156,7 +161,7 @@ impl EditorEngine {
                     text: source[start..end].to_owned(),
                 });
             }
-            carets.push((range.start as isize + delta) as usize + inserted);
+            carets.push((absolute.start as isize + delta) as usize + inserted);
             delta += inserted as isize - range.len() as isize;
             previous_byte = end;
         }
@@ -165,10 +170,8 @@ impl EditorEngine {
         let column = self.is_column_selection();
         if changed {
             inverse.shrink_to_fit();
-            self.record(0, inverse);
-            self.byte_count = updated.len();
-            self.lines = Arc::new(split_lines(&updated));
-            self.char_count = count_chars(&self.lines);
+            self.record(first, inverse);
+            self.splice_lines(first..=last, &source, &updated);
         }
         self.clear_selection();
         if let Some(&last) = carets.last() {
@@ -181,6 +184,67 @@ impl EditorEngine {
             self.revision += 1;
         }
         Ok(())
+    }
+
+    /// Lines holding char offsets `start..end` (`start <= end`): first line,
+    /// its starting char offset, and last line. Offsets at a line end belong to
+    /// that line, matching [`Self::position_for_offset`].
+    fn line_span(&self, start: usize, end: usize) -> (usize, usize, usize) {
+        let mut line_start = 0;
+        let mut first = None;
+        for (index, line) in self.lines.iter().enumerate() {
+            let line_end = line_start + line.chars().count();
+            if first.is_none() && start <= line_end {
+                first = Some((index, line_start));
+            }
+            if let Some((first, base)) = first {
+                if end <= line_end {
+                    return (first, base, index);
+                }
+            }
+            line_start = line_end + 1;
+        }
+        // Unreachable for validated offsets; spanning the whole text stays correct.
+        (0, 0, self.lines.len() - 1)
+    }
+
+    /// Whether `line` sits inside a code block. `code_blocks` must come from
+    /// parsing the current text; without it only lines `..=line` are parsed.
+    /// That is enough: whether a line opens, continues or closes a fenced or
+    /// indented code block depends only on it and the lines above it, and an
+    /// unclosed fence counts as running to the end of the document either way.
+    pub(super) fn in_code_block(
+        &self,
+        line: usize,
+        code_blocks: Option<&[ParsedCodeBlock]>,
+    ) -> bool {
+        self.with_code_blocks(line, code_blocks, |blocks| {
+            self.line_in_blocks(blocks, line)
+        })
+    }
+
+    fn with_code_blocks<R>(
+        &self,
+        last: usize,
+        code_blocks: Option<&[ParsedCodeBlock]>,
+        f: impl FnOnce(&[ParsedCodeBlock]) -> R,
+    ) -> R {
+        match code_blocks {
+            Some(blocks) => f(blocks),
+            None => {
+                let prefix = self.lines[..=last].join("\n");
+                f(&zmark_core::ast::parse_markdown(&prefix).code_blocks)
+            }
+        }
+    }
+
+    // An unclosed fence (or an indented block, which has no close line) runs
+    // to the end of the document, as before.
+    fn line_in_blocks(&self, blocks: &[ParsedCodeBlock], index: usize) -> bool {
+        blocks.iter().any(|block| {
+            index >= block.fence_open_line
+                && index <= block.fence_close_line.unwrap_or(self.lines.len() - 1)
+        })
     }
 
     pub fn paste_text(&mut self, text: &str) -> Result<(), &'static str> {
@@ -396,22 +460,28 @@ impl EditorEngine {
     }
 
     pub fn toggle_numbered_list(&mut self) {
+        self.toggle_numbered_list_with_code_blocks(None);
+    }
+
+    /// `code_blocks` follows the contract of [`Self::insert_newline_with_code_blocks`].
+    pub fn toggle_numbered_list_with_code_blocks(
+        &mut self,
+        code_blocks: Option<&[ParsedCodeBlock]>,
+    ) {
         if self.is_column_selection() {
             return;
         }
         let starts = self.line_starts(self.lines.len() - 1);
         let lines = self.selected_physical_lines(&starts);
-        let parsed = zmark_core::ast::parse_markdown(&self.to_text());
-        let eligible: Vec<_> = lines
-            .into_iter()
-            .filter(|&index| {
-                !self.lines[index].trim().is_empty()
-                    && !parsed.code_blocks.iter().any(|block| {
-                        index >= block.fence_open_line
-                            && index <= block.fence_close_line.unwrap_or(self.lines.len() - 1)
-                    })
-            })
-            .collect();
+        let last_line = lines.iter().copied().max().unwrap_or(self.cursor_line);
+        let eligible: Vec<_> = self.with_code_blocks(last_line, code_blocks, |blocks| {
+            lines
+                .into_iter()
+                .filter(|&index| {
+                    !self.lines[index].trim().is_empty() && !self.line_in_blocks(blocks, index)
+                })
+                .collect()
+        });
         if eligible.is_empty() {
             return;
         }
