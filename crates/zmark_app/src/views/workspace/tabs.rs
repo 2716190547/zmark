@@ -96,7 +96,7 @@ impl WorkspaceView {
             };
             let title = open.doc.display_name_with_fallback(strings.untitled_file);
             let tooltip = match &open.doc.path {
-                Some(path) => path.to_string_lossy().into_owned(),
+                Some(path) => crate::platform::display_path(path),
                 None => strings.draft_unsaved_hint.to_string(),
             };
             let group: SharedString = format!("doc_tab_{ix}").into();

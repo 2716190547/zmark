@@ -256,18 +256,27 @@ impl std::fmt::Display for RootAddError {
             RootAddError::NotADirectory => write!(f, "Path is not a directory"),
             RootAddError::AlreadyExists => write!(f, "Workspace root already exists"),
             RootAddError::CanonicalizeFailed(p, msg) => {
-                write!(f, "Failed to canonicalize path {}: {}", p.display(), msg)
+                write!(
+                    f,
+                    "Failed to canonicalize path {}: {}",
+                    crate::platform::display_path(p),
+                    msg
+                )
             }
             RootAddError::SaveFailed(msg) => write!(f, "Failed to save preferences: {}", msg),
             RootAddError::NestedInExisting(p) => {
                 write!(
                     f,
                     "Directory is nested within existing root: {}",
-                    p.display()
+                    crate::platform::display_path(p)
                 )
             }
             RootAddError::ContainsExisting(p) => {
-                write!(f, "Directory contains existing root: {}", p.display())
+                write!(
+                    f,
+                    "Directory contains existing root: {}",
+                    crate::platform::display_path(p)
+                )
             }
         }
     }
@@ -396,7 +405,7 @@ pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
     let target = &roots[idx];
     let folder_name = match target.path.file_name().and_then(|n| n.to_str()) {
         Some(name) => name.to_string(),
-        None => target.path.to_string_lossy().to_string(),
+        None => crate::platform::display_path(&target.path),
     };
 
     let has_duplicate = if target.is_missing {
@@ -444,7 +453,7 @@ pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
         }
     }
 
-    target.path.to_string_lossy().to_string()
+    crate::platform::display_path(&target.path)
 }
 
 pub struct AppState {
@@ -2295,7 +2304,7 @@ impl AppState {
                     warning = Some(
                         self.strings
                             .rename_config_save_rollback_failed
-                            .replace("{path}", &new.display().to_string())
+                            .replace("{path}", &crate::platform::display_path(&new))
                             .replace("{error}", &error.to_string())
                             .replace("{rollback}", &rollback.to_string()),
                     );

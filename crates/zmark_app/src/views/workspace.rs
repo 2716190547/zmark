@@ -3976,7 +3976,9 @@ impl WorkspaceView {
             if path.is_dir() {
                 match self.open_or_add_workspace_dir(&path, cx) {
                     Ok(()) => opened_dir = true,
-                    Err(msg) => errors.push(format!("{}: {}", path.display(), msg)),
+                    Err(msg) => {
+                        errors.push(format!("{}: {}", crate::platform::display_path(&path), msg))
+                    }
                 }
             } else {
                 match self.state.load_file(path.clone()) {
@@ -3984,7 +3986,11 @@ impl WorkspaceView {
                         self.restore_sidebar_path(&path, cx);
                         opened_file = true;
                     }
-                    Err(error) => errors.push(format!("{}: {}", path.display(), error)),
+                    Err(error) => errors.push(format!(
+                        "{}: {}",
+                        crate::platform::display_path(&path),
+                        error
+                    )),
                 }
             }
         }
@@ -4166,7 +4172,7 @@ impl WorkspaceView {
             strings.trash_file_detail,
             targets
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| crate::platform::display_path(p))
                 .collect::<Vec<_>>()
                 .join("\n"),
             modified
@@ -4263,9 +4269,9 @@ impl WorkspaceView {
                 let failures: Vec<_> = results
                     .into_iter()
                     .filter_map(|(path, result)| {
-                        result
-                            .err()
-                            .map(|error| format!("{}: {}", path.display(), error))
+                        result.err().map(|error| {
+                            format!("{}: {}", crate::platform::display_path(&path), error)
+                        })
                     })
                     .collect();
                 this.error_banner = (!failures.is_empty()).then(|| failures.join("\n"));
@@ -4726,7 +4732,7 @@ impl WorkspaceView {
                                         .0
                                         .file_name()
                                         .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| check.0.display().to_string());
+                                        .unwrap_or_else(|| crate::platform::display_path(&check.0));
                                     this.error_banner =
                                         Some(format!("检查磁盘文件失败（{name}）：{error}"));
                                     cx.notify();
@@ -4891,7 +4897,7 @@ impl WorkspaceView {
                 .doc()
                 .display_name_with_fallback(strings.untitled_file);
             let tooltip = if let Some(path) = &self.state.doc().path {
-                path.to_string_lossy().to_string()
+                crate::platform::display_path(path)
             } else {
                 strings.draft_unsaved_hint.to_string()
             };
@@ -8274,10 +8280,18 @@ fn format_root_add_error(
         crate::state::RootAddError::NotADirectory => strings.error_root_not_dir.to_string(),
         crate::state::RootAddError::AlreadyExists => strings.error_root_already_exists.to_string(),
         crate::state::RootAddError::NestedInExisting(p) => {
-            format!("{}: {}", strings.error_root_nested, p.display())
+            format!(
+                "{}: {}",
+                strings.error_root_nested,
+                crate::platform::display_path(&p)
+            )
         }
         crate::state::RootAddError::ContainsExisting(p) => {
-            format!("{}: {}", strings.error_root_parent, p.display())
+            format!(
+                "{}: {}",
+                strings.error_root_parent,
+                crate::platform::display_path(&p)
+            )
         }
         crate::state::RootAddError::SaveFailed(err) => {
             format!("{}: {}", strings.error_save_failed, err)
@@ -8286,7 +8300,7 @@ fn format_root_add_error(
             format!(
                 "{}: {}: {}",
                 strings.error_canonicalize_failed,
-                p.display(),
+                crate::platform::display_path(&p),
                 err
             )
         }

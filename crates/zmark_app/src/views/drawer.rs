@@ -641,7 +641,7 @@ pub fn render_drawer_with_search(
                                 FolderRowSpec {
                                     path: &root.path,
                                     name: root_name,
-                                    tooltip_title: root.path.to_string_lossy().to_string(),
+                                    tooltip_title: crate::platform::display_path(&root.path),
                                     mtime: root.mtime.as_deref(),
                                     is_expanded,
                                     sample,
@@ -861,7 +861,7 @@ pub fn render_drawer_with_search(
                                 .and_then(|n| n.to_str())
                                 .unwrap_or(strings.untitled_file)
                                 .to_string();
-                            let tooltip_path = p.to_string_lossy().to_string();
+                            let tooltip_path = crate::platform::display_path(p);
                             let on_select = on_select_doc.clone();
                             let on_close = on_close_doc.clone();
                             let sel_key = target_key.clone();
