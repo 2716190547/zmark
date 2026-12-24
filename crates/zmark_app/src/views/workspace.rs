@@ -3914,10 +3914,16 @@ impl WorkspaceView {
                     // Re-clicking the open file must not reset the preview.
                     self.state.expand_to_file(path);
                 } else {
-                    if let Err(error) = self.state.load_file(path.clone()) {
-                        self.error_banner = Some(error.to_string());
+                    match self.state.load_file(path.clone()) {
+                        Ok(()) => {
+                            self.on_document_swapped(Some(window), cx);
+                            self.check_active_disk_file(cx);
+                        }
+                        Err(error) => {
+                            self.error_banner = Some(error.to_string());
+                            self.on_document_swapped(Some(window), cx);
+                        }
                     }
-                    self.on_document_swapped(Some(window), cx);
                 }
             }
             crate::state::DocKey::Scratch(_) => {
@@ -4670,6 +4676,72 @@ impl WorkspaceView {
         allow
     }
 
+    pub(super) fn check_active_disk_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(check) = self.state.active_disk_check() {
+            self.spawn_disk_checks(vec![check], cx);
+        }
+    }
+
+    fn spawn_disk_checks(&mut self, checks: Vec<(PathBuf, u64, u64)>, cx: &mut Context<Self>) {
+        if checks.is_empty() {
+            return;
+        }
+        self.disk_check_task = Some(cx.spawn(async move |this, app| {
+            for check in checks {
+                let path = check.0.clone();
+                let text = app
+                    .background_executor()
+                    .spawn(async move { zmark_core::document::Document::read_text_file(&path) })
+                    .await;
+                if this
+                    .update(app, |this, cx| {
+                        let is_active = this.state.doc().path.as_ref() == Some(&check.0);
+                        if is_active
+                            && (this.source_composition.is_some() || this.block_edit.is_some())
+                        {
+                            return;
+                        }
+                        let had_conflict = this.state.has_conflict();
+                        match this.state.finish_disk_check(check.clone(), text) {
+                            Ok(true) => {
+                                this.preview_doc = None;
+                                this.on_document_swapped(None, cx);
+                                cx.notify();
+                            }
+                            Ok(false) => {
+                                if this.state.has_conflict() != had_conflict {
+                                    cx.notify();
+                                }
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "zmark disk check failed for {}: {error}",
+                                    check.0.display()
+                                );
+                                // Only surface disk-check failures for the active document so a
+                                // deleted or moved background tab does not spam the error banner
+                                // on every window activation.
+                                if is_active {
+                                    let name = check
+                                        .0
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| check.0.display().to_string());
+                                    this.error_banner =
+                                        Some(format!("检查磁盘文件失败（{name}）：{error}"));
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
     /// Re-fronts the main window when macOS activates the app (Dock click).
     ///
     /// GPUI's macOS reopen callback only runs when no window is visible, so an
@@ -4692,42 +4764,7 @@ impl WorkspaceView {
             if active && !this.window_was_active {
                 this.cancel_source_composition();
                 let checks = this.state.disk_checks();
-                this.disk_check_task = Some(cx.spawn(async move |this, app| {
-                    for check in checks {
-                        let path = check.0.clone();
-                        let text =
-                            app.background_executor()
-                                .spawn(async move {
-                                    zmark_core::document::Document::read_text_file(&path)
-                                })
-                                .await;
-                        if this
-                            .update(app, |this, cx| {
-                                if this.state.doc().path.as_ref() == Some(&check.0)
-                                    && (this.source_composition.is_some()
-                                        || this.block_edit.is_some())
-                                {
-                                    return;
-                                }
-                                match this.state.finish_disk_check(check, text) {
-                                    Ok(true) => {
-                                        this.preview_doc = None;
-                                        this.on_document_swapped(None, cx);
-                                    }
-                                    Ok(false) => {}
-                                    Err(error) => {
-                                        this.error_banner =
-                                            Some(format!("检查磁盘文件失败：{error}"))
-                                    }
-                                }
-                                cx.notify();
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }));
+                this.spawn_disk_checks(checks, cx);
                 cx.notify();
             }
             if cfg!(target_os = "macos")
@@ -6004,16 +6041,21 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .child(
                                 svg()
                                     .path("icons/info.svg")
                                     .size(ui_rem(14.))
+                                    .flex_shrink_0()
                                     .text_color(rgb(0xef4444)),
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(0xef4444))
@@ -6023,6 +6065,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("btn_close_error_banner")
+                            .flex_shrink_0()
                             .px_2()
                             .py_0p5()
                             .rounded_sm()

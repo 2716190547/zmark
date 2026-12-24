@@ -70,6 +70,7 @@ impl WorkspaceView {
         }
         self.state.switch_document(&key);
         self.on_document_swapped(Some(window), cx);
+        self.check_active_disk_file(cx);
         cx.notify();
     }
 

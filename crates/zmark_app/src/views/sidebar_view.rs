@@ -224,6 +224,7 @@ impl Render for SidebarView {
                     } else if this.state.active.as_ref() != Some(key) {
                         this.state.switch_document(key);
                         this.on_document_swapped(Some(window), cx);
+                        this.check_active_disk_file(cx);
                     }
                     cx.notify();
                 });

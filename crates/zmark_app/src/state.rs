@@ -934,6 +934,11 @@ impl AppState {
         Ok(())
     }
 
+    pub(crate) fn active_disk_check(&self) -> Option<(PathBuf, u64, u64)> {
+        let doc = self.doc();
+        Some((doc.path.clone()?, doc.parse_revision(), doc.disk_revision()))
+    }
+
     pub(crate) fn disk_checks(&self) -> Vec<(PathBuf, u64, u64)> {
         let mut checks = self
             .open_docs
