@@ -67,7 +67,7 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
 | **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
@@ -94,9 +94,9 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.22`** adds search in rendered preview text, smoother find panels, and wrapping for long Mermaid mind map labels. It also improves large-file editing, undo, background tab restoration, folder search, disk conflict handling, and update archive verification. [Release notes](docs/releases/v0.2.22.md)
+**Stable release `v0.2.23`** upgrades to official GPUI 0.3.0 / `gpui-component` 1.1.0 and adds persisted sidebar and split layout, opt-in auto-scroll, display-frame scroll animations, AccessKit text selection for third-party dictionary/translation tools (macOS Accessibility API & Windows UI Automation), local SVG modern CSS normalization (`var()`, `color-mix()`, `:is()`/`:where()`/`:root`, `currentcolor`), quieter background disk checks, and cleaner Windows path display. It includes everything from `v0.2.23-beta.1`–`beta.4`. [Release notes](docs/releases/v0.2.23.md)
 
-**Beta [v0.2.23-beta.4](docs/releases/v0.2.23-beta.4.md)** upgrades to official GPUI 0.3.0 / `gpui-component` 1.1.0 and exposes rendered and editable text selection through AccessKit (macOS Accessibility API & Windows UI Automation) so third-party dictionary and translation tools can read selected text and screen bounds across preview, source, split, and inline block edit modes. It builds on [v0.2.23-beta.3](docs/releases/v0.2.23-beta.3.md) (display-frame scroll animations and editing speedups), [v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md) (opt-in auto-scroll), and [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) (persisted sidebar and split layout). On macOS and Windows, enable **Settings → About → Receive Beta Updates** to try it.
+On macOS and Windows, you can check for updates from **Settings → About**, and opt in to future prereleases with **Receive Beta Updates**.
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 

@@ -11,7 +11,7 @@ description: 在 ZMark 中打开文件、切换视图、渲染 Mermaid 图表和
 
 ## 源码、分栏、预览
 
-按 `Cmd+1` / `Cmd+2` / `Cmd+3` 切换（Windows 和 Linux 用 `Ctrl`）。分栏模式下编辑器和预览按块对齐，同步滚动。重启后会自动恢复上次的视图模式与侧边栏文件夹展开状态。
+按 `Cmd+1` / `Cmd+2` / `Cmd+3` 切换（Windows 和 Linux 用 `Ctrl`）。分栏模式下编辑器和预览按块对齐，同步滚动。重启后会自动恢复上次的视图模式、侧边栏展开状态与标签页、文件夹展开状态和分屏比例。
 
 预览原生支持 GFM 表格与常见 HTML `<table>`（含 `<thead>`、`<tbody>`、`<tfoot>`、`colspan` 和 `rowspan`）。
 

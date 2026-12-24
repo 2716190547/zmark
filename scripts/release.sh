@@ -1,20 +1,56 @@
 #!/bin/bash
-# Publishes the artifacts from one successful desktop build. The private key
-# stays outside the repository.
+# Publishes the artifacts from one successful desktop build (or replaces only
+# the macOS bundle with a verified local arm64 build via --local-macos). The
+# private key stays outside the repository.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR"
-VERSION="${1:-}"
-RUN_ID="${2:-}"
+LOCAL_MACOS=false
+POSITIONAL=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --local-macos)
+            LOCAL_MACOS=true
+            shift
+            ;;
+        --)
+            shift
+            POSITIONAL+=("$@")
+            break
+            ;;
+        -*)
+            echo "usage: scripts/release.sh [--local-macos] <version> <build-desktop-run-id>" >&2
+            exit 1
+            ;;
+        *)
+            POSITIONAL+=("$1")
+            shift
+            ;;
+    esac
+done
+if [ "${#POSITIONAL[@]}" -ne 2 ]; then
+    echo "usage: scripts/release.sh [--local-macos] <version> <build-desktop-run-id>" >&2
+    exit 1
+fi
+VERSION="${POSITIONAL[0]}"
+RUN_ID="${POSITIONAL[1]}"
 SOURCE_REPO="2716190547/zmark"
 RELEASES_REPO="${ZMARK_RELEASES_REPO:-$SOURCE_REPO}"
 RELEASE_KEY="${ZMARK_RELEASE_KEY:-$HOME/.config/zmark/release.key}"
 RELEASE_NOTES="${ZMARK_RELEASE_NOTES:-$DIR/docs/releases/v$VERSION.md}"
 
-if [ "$#" -ne 2 ] || [ -z "$VERSION" ] || [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
-    echo "usage: scripts/release.sh <version> <build-desktop-run-id>" >&2
+if [ -z "$VERSION" ] || [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+    echo "usage: scripts/release.sh [--local-macos] <version> <build-desktop-run-id>" >&2
     exit 1
+fi
+if $LOCAL_MACOS; then
+    HOST_OS="$(uname -s)"
+    HOST_ARCH="$(uname -m)"
+    if [ "$HOST_OS" != "Darwin" ] || [ "$HOST_ARCH" != "arm64" ]; then
+        echo "error: --local-macos requires macOS arm64 (got $HOST_OS $HOST_ARCH)" >&2
+        exit 1
+    fi
 fi
 
 CARGO_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$DIR/crates/zmark_app/Cargo.toml" | head -n1)"
@@ -54,13 +90,38 @@ if [ "$VISIBILITY" != "PUBLIC" ]; then
 fi
 
 SOURCE_COMMIT="$(git rev-parse HEAD)"
-CI_COMMIT="$(gh api "repos/$SOURCE_REPO/actions/runs/$RUN_ID" --jq '
-    select(.path == ".github/workflows/build-desktop.yml" and .status == "completed"
-        and .conclusion == "success" and .head_repository.full_name == .repository.full_name) | .head_sha
-')"
-if [ "$CI_COMMIT" != "$SOURCE_COMMIT" ]; then
-    echo "error: build-desktop run $RUN_ID must have succeeded for commit $SOURCE_COMMIT" >&2
-    exit 1
+if $LOCAL_MACOS; then
+    CI_COMMIT="$(gh api "repos/$SOURCE_REPO/actions/runs/$RUN_ID" --jq '
+        select(.path == ".github/workflows/build-desktop.yml"
+            and .head_repository.full_name == .repository.full_name
+            and (.status != "completed" or .conclusion == "success")) | .head_sha
+    ')"
+    if [ "$CI_COMMIT" != "$SOURCE_COMMIT" ]; then
+        echo "error: build-desktop run $RUN_ID must have succeeded for commit $SOURCE_COMMIT" >&2
+        exit 1
+    fi
+    JOBS_OK="$(gh api "repos/$SOURCE_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '
+        def passed(n): any(.jobs[]; .name == n and .status == "completed" and .conclusion == "success");
+        (passed("licenses")
+            and passed("Linux x86_64 (package)")
+            and passed("Linux x86_64 (native-checks)")
+            and passed("Windows x86_64 (package)")
+            and passed("Windows x86_64 (native-checks)")
+            and all(.jobs[]; .status != "completed" or .conclusion == "success"))
+    ')"
+    if [ "$JOBS_OK" != "true" ]; then
+        echo "error: build-desktop run $RUN_ID must pass licenses, Linux, and Windows jobs (with no failed jobs) for --local-macos" >&2
+        exit 1
+    fi
+else
+    CI_COMMIT="$(gh api "repos/$SOURCE_REPO/actions/runs/$RUN_ID" --jq '
+        select(.path == ".github/workflows/build-desktop.yml" and .status == "completed"
+            and .conclusion == "success" and .head_repository.full_name == .repository.full_name) | .head_sha
+    ')"
+    if [ "$CI_COMMIT" != "$SOURCE_COMMIT" ]; then
+        echo "error: build-desktop run $RUN_ID must have succeeded for commit $SOURCE_COMMIT" >&2
+        exit 1
+    fi
 fi
 if ! git diff --quiet HEAD --; then
     echo "error: commit tracked changes before publishing $SOURCE_COMMIT" >&2
@@ -81,23 +142,64 @@ fi
 
 VERIFY_DIR="$(mktemp -d)"
 trap 'rm -rf "$VERIFY_DIR"' EXIT
-echo "==> Downloading desktop artifacts from run $RUN_ID ($SOURCE_COMMIT)..."
-gh run download "$RUN_ID" --repo "$SOURCE_REPO" --dir "$VERIFY_DIR" \
-    --name ZMark-macos --name ZMark-linux-x86_64 --name ZMark-windows-x86_64
-
 MACOS_DIR="$VERIFY_DIR/ZMark-macos"
 LINUX_DIR="$VERIFY_DIR/ZMark-linux-x86_64"
+LICENSES_DIR="$VERIFY_DIR/ZMark-licenses"
 WINDOWS_ASSET="$VERIFY_DIR/ZMark-windows-x86_64/ZMark-$VERSION-setup.exe"
 MACOS_ZIP="$MACOS_DIR/ZMark-$VERSION-macos.zip"
 DMG="$MACOS_DIR/ZMark-$VERSION.dmg"
 LINUX_DEB="$LINUX_DIR/ZMark-$VERSION-linux-x86_64.deb"
 LINUX_TAR="$LINUX_DIR/ZMark-$VERSION-linux-x86_64.tar.gz"
-for ASSET in "$MACOS_ZIP" "$WINDOWS_ASSET" "$LINUX_DEB"; do
-    if [ ! -s "$ASSET" ]; then
-        echo "error: run $RUN_ID is missing $(basename "$ASSET")" >&2
+if $LOCAL_MACOS; then
+    echo "==> Downloading licenses, Linux, and Windows artifacts from run $RUN_ID ($SOURCE_COMMIT)..."
+    gh run download "$RUN_ID" --repo "$SOURCE_REPO" --dir "$VERIFY_DIR" \
+        --name ZMark-licenses --name ZMark-linux-x86_64 --name ZMark-windows-x86_64
+    for LICENSE in LICENSE-MIT LICENSE-APACHE LICENSE-LUCIDE THIRD-PARTY-NOTICES.html; do
+        if [ ! -s "$LICENSES_DIR/$LICENSE" ]; then
+            echo "error: run $RUN_ID is missing license file $LICENSE" >&2
+            exit 1
+        fi
+    done
+    for ASSET in "$WINDOWS_ASSET" "$LINUX_DEB"; do
+        if [ ! -s "$ASSET" ]; then
+            echo "error: run $RUN_ID is missing $(basename "$ASSET")" >&2
+            exit 1
+        fi
+    done
+else
+    echo "==> Downloading desktop artifacts from run $RUN_ID ($SOURCE_COMMIT)..."
+    gh run download "$RUN_ID" --repo "$SOURCE_REPO" --dir "$VERIFY_DIR" \
+        --name ZMark-macos --name ZMark-linux-x86_64 --name ZMark-windows-x86_64
+    for ASSET in "$MACOS_ZIP" "$WINDOWS_ASSET" "$LINUX_DEB"; do
+        if [ ! -s "$ASSET" ]; then
+            echo "error: run $RUN_ID is missing $(basename "$ASSET")" >&2
+            exit 1
+        fi
+    done
+fi
+
+GATE_RECORD="$(git rev-parse --git-path zmark-full-gate)"
+if [ -f "$GATE_RECORD" ] && [ "$(cat "$GATE_RECORD")" = "$SOURCE_COMMIT" ]; then
+    echo "==> Reusing delivery gates for commit $SOURCE_COMMIT"
+else
+    ./scripts/full_gate.sh
+    if [ ! -f "$GATE_RECORD" ] || [ "$(cat "$GATE_RECORD")" != "$SOURCE_COMMIT" ]; then
+        echo "error: delivery gates did not record a pass for $SOURCE_COMMIT" >&2
         exit 1
     fi
-done
+fi
+
+if $LOCAL_MACOS; then
+    echo "==> Building macOS bundle locally with CI licenses from run $RUN_ID..."
+    ZMARK_PACKAGED_LICENSES="$LICENSES_DIR" "$DIR/scripts/bundle_macos.sh"
+    if [ ! -d "$DIR/target/bundle/ZMark.app" ]; then
+        echo "error: local build did not produce target/bundle/ZMark.app" >&2
+        exit 1
+    fi
+    mkdir -p "$MACOS_DIR"
+    ditto -c -k --sequesterRsrc --keepParent "$DIR/target/bundle/ZMark.app" "$MACOS_ZIP"
+fi
+
 ZIP="$VERIFY_DIR/ZMark-$VERSION.zip"
 mv "$MACOS_ZIP" "$ZIP"
 ditto -x -k "$ZIP" "$VERIFY_DIR"
@@ -135,17 +237,6 @@ for ASSET in "$ZIP" "$WINDOWS_ASSET" "$DMG" "$DMG.sha256" "$LINUX_DEB" "$LINUX_T
         exit 1
     fi
 done
-
-GATE_RECORD="$(git rev-parse --git-path zmark-full-gate)"
-if [ -f "$GATE_RECORD" ] && [ "$(cat "$GATE_RECORD")" = "$SOURCE_COMMIT" ]; then
-    echo "==> Reusing delivery gates for commit $SOURCE_COMMIT"
-else
-    ./scripts/full_gate.sh
-    if [ ! -f "$GATE_RECORD" ] || [ "$(cat "$GATE_RECORD")" != "$SOURCE_COMMIT" ]; then
-        echo "error: delivery gates did not record a pass for $SOURCE_COMMIT" >&2
-        exit 1
-    fi
-fi
 if [ "$(git rev-parse HEAD)" != "$SOURCE_COMMIT" ] || ! git diff --quiet HEAD --; then
     echo "error: the working tree changed during release preparation" >&2
     exit 1

@@ -67,7 +67,7 @@ flowchart LR
 | 层级 | 核心组件 | 在 ZMark 中的职责 |
 | --- | --- | --- |
 | **语言与工具链** | **Rust `1.100.0`** | 统一产出 macOS、Windows 与 Linux 原生二进制（版本由 `rust-toolchain.toml` 锁定）。 |
-| **桌面 UI 引擎** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
+| **桌面 UI 引擎** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
 | **Markdown 与同步锚点** | **`pulldown-cmark 0.13`** (SIMD) | 高性能 CommonMark / GFM 解析并生成源码行锚点，驱动分屏平滑对齐滚动。 |
 | **代码语法高亮** | **`syntect 5.3`** + **`two-face 0.5.2`** | 覆盖主流编程语言与标记语言高亮（macOS 启用 `onig`，Windows/Linux 启用 `fancy-regex`）。 |
 | **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
@@ -94,9 +94,9 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.22`** 支持直接查找预览正文，改进查找面板与 Mermaid 思维导图长标签换行，优化大文件编辑、撤销、后台标签恢复和目录搜索，并加强磁盘冲突处理与更新包校验。[版本更新说明](docs/releases/v0.2.22.md)
+**稳定版 `v0.2.23`** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，新增侧边栏与分屏比例记忆、可选自动滚动、显示帧驱动滚动动画、AccessKit 跨平台正文辅助功能与第三方划词取词支持、本地 SVG 现代 CSS 归一化（`var()`、`color-mix()`、`:is()`/`:where()`/`:root`、`currentcolor`），并优化图文混排选区、编辑器局部更新、后台磁盘检查提示降噪与 Windows 路径显示，包含 `v0.2.23-beta.1`–`beta.4` 的全部功能。[版本更新说明](docs/releases/v0.2.23.md)
 
-**测试版 [v0.2.23-beta.4](docs/releases/v0.2.23-beta.4.md)** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，并通过 AccessKit（macOS Accessibility API 与 Windows UI Automation）暴露预览、源码、分屏及块编辑模式的正文文本、选区范围与屏幕坐标，提升第三方划词翻译/词典工具兼容性；同时包含 [v0.2.23-beta.3](docs/releases/v0.2.23-beta.3.md) 的显示帧滚动与编辑性能优化、[v0.2.23-beta.2](docs/releases/v0.2.23-beta.2.md) 的可选自动滚动与 [v0.2.23-beta.1](docs/releases/v0.2.23-beta.1.md) 的侧边栏与分屏布局记忆。macOS 和 Windows 用户可在「设置 → 关于」开启「接收 Beta 测试版更新」。
+macOS 和 Windows 用户可在「设置 → 关于」检查更新，并可通过「接收 Beta 测试版更新」订阅后续测试版。
 
 可从 [GitHub Releases](https://github.com/2716190547/zmark/releases) 下载对应系统安装包。国内网络也可通过 [Gitee 发行镜像](https://gitee.com/zeng_sc/zmark-releases/releases) 获取 macOS ZIP、Windows 安装包与签名更新清单。DMG 与 Linux 安装包请前往 GitHub 下载。
 
