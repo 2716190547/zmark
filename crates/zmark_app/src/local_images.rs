@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 
 #[cfg(target_os = "macos")]
 mod native;
+mod svg_css;
 
 pub const MAX_INPUT_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_DECODED_BYTES: u64 = 64_000_000;
@@ -151,11 +152,11 @@ fn load_svg_bytes(bytes: &[u8], source_path: PathBuf) -> Result<Arc<LocalImage>,
             None
         }),
     };
-    let tree = usvg::Tree::from_str(
-        std::str::from_utf8(bytes).map_err(|_| "不支持此图片格式，SVG 须为 UTF-8")?,
-        &options,
-    )
-    .map_err(|e| format!("图片损坏或格式不支持：{e}"))?;
+    let raw_svg = std::str::from_utf8(bytes).map_err(|_| "不支持此图片格式，SVG 须为 UTF-8")?;
+    let normalized = svg_css::normalize_svg_css(raw_svg);
+    let svg_str = normalized.as_ref();
+    let tree = usvg::Tree::from_str(svg_str, &options)
+        .map_err(|e| format!("图片损坏或格式不支持：{e}"))?;
     if forbidden.load(Ordering::Relaxed) {
         return Err("不支持 SVG 内嵌位图或外部图像".into());
     }
@@ -170,7 +171,7 @@ fn load_svg_bytes(bytes: &[u8], source_path: PathBuf) -> Result<Arc<LocalImage>,
         .tempfile()
         .map_err(|e| format!("图片快照写入失败：{e}"))?;
     snapshot
-        .write_all(bytes)
+        .write_all(svg_str.as_bytes())
         .map_err(|e| format!("图片快照写入失败：{e}"))?;
     Ok(Arc::new(LocalImage {
         snapshot: Some(snapshot),

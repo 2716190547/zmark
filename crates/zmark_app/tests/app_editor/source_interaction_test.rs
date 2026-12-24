@@ -692,6 +692,8 @@ fn native_source_parked_pointer_autoscroll_uses_repainted_rows(cx: &mut gpui::Te
     for _ in 0..20 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(17));
+        // Edge autoscroll steps on display frames; deliver the frame the platform would.
+        cx.update(|window, cx| window.simulate_next_frame(cx));
         draw(cx);
     }
     let (cursor, expected, offset, active) = cx.update(|window, cx| {

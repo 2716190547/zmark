@@ -61,6 +61,24 @@ pub enum DrawerTab {
     Outline,
 }
 
+impl From<zmark_core::config::SavedDrawerTab> for DrawerTab {
+    fn from(value: zmark_core::config::SavedDrawerTab) -> Self {
+        match value {
+            zmark_core::config::SavedDrawerTab::Files => Self::Files,
+            zmark_core::config::SavedDrawerTab::Outline => Self::Outline,
+        }
+    }
+}
+
+impl From<DrawerTab> for zmark_core::config::SavedDrawerTab {
+    fn from(value: DrawerTab) -> Self {
+        match value {
+            DrawerTab::Files => Self::Files,
+            DrawerTab::Outline => Self::Outline,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsTab {
     #[default]
@@ -238,18 +256,27 @@ impl std::fmt::Display for RootAddError {
             RootAddError::NotADirectory => write!(f, "Path is not a directory"),
             RootAddError::AlreadyExists => write!(f, "Workspace root already exists"),
             RootAddError::CanonicalizeFailed(p, msg) => {
-                write!(f, "Failed to canonicalize path {}: {}", p.display(), msg)
+                write!(
+                    f,
+                    "Failed to canonicalize path {}: {}",
+                    crate::platform::display_path(p),
+                    msg
+                )
             }
             RootAddError::SaveFailed(msg) => write!(f, "Failed to save preferences: {}", msg),
             RootAddError::NestedInExisting(p) => {
                 write!(
                     f,
                     "Directory is nested within existing root: {}",
-                    p.display()
+                    crate::platform::display_path(p)
                 )
             }
             RootAddError::ContainsExisting(p) => {
-                write!(f, "Directory contains existing root: {}", p.display())
+                write!(
+                    f,
+                    "Directory contains existing root: {}",
+                    crate::platform::display_path(p)
+                )
             }
         }
     }
@@ -378,7 +405,7 @@ pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
     let target = &roots[idx];
     let folder_name = match target.path.file_name().and_then(|n| n.to_str()) {
         Some(name) => name.to_string(),
-        None => target.path.to_string_lossy().to_string(),
+        None => crate::platform::display_path(&target.path),
     };
 
     let has_duplicate = if target.is_missing {
@@ -426,7 +453,7 @@ pub fn root_label(roots: &[WorkspaceRoot], idx: usize) -> String {
         }
     }
 
-    target.path.to_string_lossy().to_string()
+    crate::platform::display_path(&target.path)
 }
 
 pub struct AppState {
@@ -598,7 +625,7 @@ impl AppState {
             editor,
             view_mode: ViewMode::from(preferences.view_mode),
             drawer_open: false,
-            drawer_tab: DrawerTab::Files,
+            drawer_tab: DrawerTab::from(preferences.drawer_tab),
             settings_tab: SettingsTab::Appearance,
             preferences,
             theme,
@@ -636,8 +663,30 @@ impl AppState {
         self.drawer_open = !self.drawer_open;
     }
 
+    /// Persists sidebar visibility without changing the in-flight animated state.
+    pub fn remember_drawer_open(&mut self, open: bool) {
+        if self.preferences.drawer_open != open {
+            self.preferences.drawer_open = open;
+            self.save_preferences();
+        }
+    }
+
+    pub fn set_preferred_drawer_open(&mut self, open: bool) {
+        self.drawer_open = open;
+        self.remember_drawer_open(open);
+    }
+
     pub fn set_drawer_tab(&mut self, tab: DrawerTab) {
         self.drawer_tab = tab;
+    }
+
+    pub fn set_preferred_drawer_tab(&mut self, tab: DrawerTab) {
+        self.drawer_tab = tab;
+        let saved = zmark_core::config::SavedDrawerTab::from(tab);
+        if self.preferences.drawer_tab != saved {
+            self.preferences.drawer_tab = saved;
+            self.save_preferences();
+        }
     }
     pub fn set_error(&mut self, err: impl Into<String>) {
         self.error_message = Some(err.into());
@@ -656,6 +705,11 @@ impl AppState {
 
     pub fn set_auto_save_on_blur(&mut self, enabled: bool) {
         self.preferences.auto_save_on_blur = enabled;
+        self.save_preferences();
+    }
+
+    pub fn set_auto_scroll_enabled(&mut self, enabled: bool) {
+        self.preferences.auto_scroll_enabled = enabled;
         self.save_preferences();
     }
 
@@ -707,6 +761,11 @@ impl AppState {
     /// Updates the sidebar width in memory; call `save_preferences` when the drag ends.
     pub fn set_drawer_width(&mut self, val: f32) {
         self.preferences.drawer_width = Preferences::sanitize_drawer_width(val);
+    }
+
+    /// Updates the split-pane ratio in memory; call `save_preferences` when the drag ends.
+    pub fn set_split_ratio(&mut self, val: f32) {
+        self.preferences.split_ratio = Preferences::sanitize_split_ratio(val);
     }
 
     /// Updates the preview column width in memory; call `save_preferences` when the drag ends.
@@ -882,6 +941,11 @@ impl AppState {
         self.doc_mut().resolve_conflict_reload_disk(text);
         self.load_active_into_editor();
         Ok(())
+    }
+
+    pub(crate) fn active_disk_check(&self) -> Option<(PathBuf, u64, u64)> {
+        let doc = self.doc();
+        Some((doc.path.clone()?, doc.parse_revision(), doc.disk_revision()))
     }
 
     pub(crate) fn disk_checks(&self) -> Vec<(PathBuf, u64, u64)> {
@@ -2240,7 +2304,7 @@ impl AppState {
                     warning = Some(
                         self.strings
                             .rename_config_save_rollback_failed
-                            .replace("{path}", &new.display().to_string())
+                            .replace("{path}", &crate::platform::display_path(&new))
                             .replace("{error}", &error.to_string())
                             .replace("{rollback}", &rollback.to_string()),
                     );

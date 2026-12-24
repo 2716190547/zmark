@@ -11,7 +11,7 @@ description: Open files, switch views, render Mermaid diagrams, and change theme
 
 ## Source, Split, Preview
 
-Switch with `Cmd+1` / `Cmd+2` / `Cmd+3` (`Ctrl` on Windows and Linux). In Split mode the editor and the preview scroll together, aligned by block. Both the active view mode and sidebar folder expansion states are restored across restarts.
+Switch with `Cmd+1` / `Cmd+2` / `Cmd+3` (`Ctrl` on Windows and Linux). In Split mode the editor and the preview scroll together, aligned by block. The active view mode, sidebar state and tab, folder expansion states, and split ratio are restored across restarts.
 
 GFM and standard HTML `<table>` blocks (including `<thead>`, `<tbody>`, `<tfoot>`, `colspan`, and `rowspan`) render natively in the preview.
 

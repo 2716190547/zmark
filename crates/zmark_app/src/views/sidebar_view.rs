@@ -224,6 +224,7 @@ impl Render for SidebarView {
                     } else if this.state.active.as_ref() != Some(key) {
                         this.state.switch_document(key);
                         this.on_document_swapped(Some(window), cx);
+                        this.check_active_disk_file(cx);
                     }
                     cx.notify();
                 });
@@ -244,7 +245,7 @@ impl Render for SidebarView {
         let view_tab = workspace.clone();
         let on_select_tab = Arc::new(move |tab: DrawerTab, _window: &mut Window, cx: &mut App| {
             view_tab.update(cx, |this, cx| {
-                this.state.set_drawer_tab(tab);
+                this.state.set_preferred_drawer_tab(tab);
                 cx.notify();
             });
         });

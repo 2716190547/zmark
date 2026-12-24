@@ -40,7 +40,7 @@
 | **Mermaid & Local Media** | Native local `rusty-mermaid` SVG rendering with UTF-8/CJK labels and automatic wrapping for long flowchart node labels; local PNG/JPEG/GIF/WebP/SVG previews (relative to document, absolute path, or built-in `zmark-asset://` vector illustrations); click any diagram or image to zoom and pan in the HiDPI Lightbox. |
 | **Workspace & Navigation** | Multi-root folder tree, loose external files, and scratch drafts; fast filename filtering (`Files`) and one-click toggle to document heading tree (`Outline`); Shift / Cmd / Ctrl multi-select, batch hide with 5-second undo, Move to Trash, inline double-click rename, pinning files and folders to the top of their folder, a drag-resizable sidebar edge, and in-document highlighted Find (`Cmd+F` / `Ctrl+F`). |
 | **Themes & Typography** | Light, Dark, and System appearance modes; **8 curated palettes** (*Default*, *Claude Warm*, *macOS Native*, *Tokyo Night*, *Nord*, *GitHub Light*, *Solarized*, *One Dark*) plus a **Custom Theme Editor** with separate light/dark color pickers for UI and syntax tokens, and a toggle between **System** and **Theme** text selection highlights; separate body and code fonts picked from installed families, font size, reading modes, a reading column width you can drag from its edges in Preview, line height, Tab size, line numbers, and Reduced Motion. |
-| **Rebindable Shortcuts & Welcome** | **18 customizable shortcuts** with live keystroke recording, `Backspace` unbinding, and conflict detection/replacement in **Settings → Shortcuts**; a named welcome showcase document (`Welcome to ZMark.md`) with interactive `[toc]` navigation and vector SVG illustrations, shown until you close it and restorable from **Settings → About**. |
+| **Rebindable Shortcuts & Welcome** | **22 customizable shortcuts** with live keystroke recording, `Backspace` unbinding, and conflict detection/replacement in **Settings → Shortcuts**; a named welcome showcase document (`Welcome to ZMark.md`) with interactive `[toc]` navigation and vector SVG illustrations, shown until you close it and restorable from **Settings → About**. |
 | **i18n & Export** | **10 UI languages** (`Auto`, English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español, Русский, Português) and standalone HTML export (`Cmd+Shift+E` / `Ctrl+Shift+E`). |
 
 ---
@@ -67,7 +67,7 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui-pre =0.3.16`, `gpui-component =0.13.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
 | **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
@@ -94,9 +94,9 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.22`** adds search in rendered preview text, smoother find panels, and wrapping for long Mermaid mind map labels. It also improves large-file editing, undo, background tab restoration, folder search, disk conflict handling, and update archive verification. [Release notes](docs/releases/v0.2.22.md)
+**Stable release `v0.2.23`** upgrades to official GPUI 0.3.0 / `gpui-component` 1.1.0 and adds persisted sidebar and split layout, opt-in auto-scroll, display-frame scroll animations, AccessKit text selection for third-party dictionary/translation tools (macOS Accessibility API & Windows UI Automation), local SVG modern CSS normalization (`var()`, `color-mix()`, `:is()`/`:where()`/`:root`, `currentcolor`), quieter background disk checks, and cleaner Windows path display. It includes everything from `v0.2.23-beta.1`–`beta.4`. [Release notes](docs/releases/v0.2.23.md)
 
-On macOS and Windows, check for updates in **Settings → About**, or enable **Receive Beta Updates** to try future previews.
+On macOS and Windows, you can check for updates from **Settings → About**, and opt in to future prereleases with **Receive Beta Updates**.
 
 Download installers directly from [GitHub Releases](https://github.com/2716190547/zmark/releases). Users in mainland China can also download the macOS ZIP, Windows installer, and update feeds via the [Gitee Mirror](https://gitee.com/zeng_sc/zmark-releases/releases) (DMG and Linux packages are hosted on GitHub).
 
@@ -132,7 +132,12 @@ Every shortcut below can be inspected and rebound interactively in **Settings �
 | Next / Previous match | `Cmd+G` / `Cmd+Shift+G` (or `F3` / `Shift+F3`) | `Ctrl+G` / `Ctrl+Shift+G` (or `F3` / `Shift+F3`) |
 | Bold (Markdown) | `Cmd+B` | `Ctrl+B` |
 | Numbered list (Markdown) | `Cmd+Shift+7` | `Ctrl+Shift+7` |
+| Start / pause auto-scroll | `Cmd+Shift+R` | `Ctrl+Shift+R` |
+| Start / pause auto-scroll (preview only) | `Space` | `Space` |
+| Speed up / slow down (while scrolling) | `↑` / `↓` | `↑` / `↓` |
 | Exit multiselect / close Find / close Modal | `Esc` | `Esc` |
+
+Enable **Settings → Display & Fonts → Auto-scroll** (off by default), then start from the toolbar in Markdown preview or a TXT file. The toolbar shows five speed levels (1×–5×), with larger increases at higher levels. Use the speed shortcuts or plus and minus buttons to move between whole levels. Hold `Shift` with the default arrow keys or buttons to adjust by 0.1 level. ZMark remembers the last level. Pressing `Esc`, scrolling manually, clicking the text, opening Find or switching windows pauses scrolling until you resume.
 
 To zoom the workspace and Settings together, press `Cmd` on macOS or `Ctrl` on Windows/Linux with `+`, `−`, or `0` to zoom in, zoom out, or reset. **Settings → Display & Fonts → Interface zoom** shows the saved percentage and lets you adjust it between 80% and 150%.
 

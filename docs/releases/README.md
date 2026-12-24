@@ -1,8 +1,10 @@
 # 版本与发布
 
-当前稳定版为 **0.2.22**，新增预览正文查找，改进查找面板与 Mermaid 思维导图长标签换行，优化大文件编辑、撤销、目录搜索和后台标签恢复，并加强磁盘冲突处理与更新包校验。详见 [v0.2.22 发布说明](v0.2.22.md)。
+当前稳定版为 **0.2.23**，升级至官方 GPUI 0.3.0 / `gpui-component` 1.1.0，新增侧边栏与分屏比例记忆、可选自动滚动、显示帧驱动的滚动动画、跨平台正文辅助功能与第三方划词取词支持、本地 SVG 现代 CSS 归一化，并优化图文混排选区、编辑器局部更新、后台磁盘检查提示与 Windows 路径显示。详见 [v0.2.23 发布说明](v0.2.23.md)。
 
-本版已包含 [v0.2.22-beta.1](v0.2.22-beta.1.md) 的功能。历史稳定版见 [v0.2.21](v0.2.21.md) 和 [v0.2.20](v0.2.20.md)。
+本版已包含 [v0.2.23-beta.4](v0.2.23-beta.4.md)、[v0.2.23-beta.3](v0.2.23-beta.3.md)、[v0.2.23-beta.2](v0.2.23-beta.2.md) 与 [v0.2.23-beta.1](v0.2.23-beta.1.md) 的功能。历史稳定版见 [v0.2.22](v0.2.22.md) 和 [v0.2.21](v0.2.21.md)。
+
+当前无高于 0.2.23 的测试版；已开启「接收 Beta 测试版更新」的客户端会自动选择较新的稳定版。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 
@@ -29,10 +31,14 @@
 在该提交的工作区运行发布命令，传入成功的 `build-desktop` run ID。
 
 ```sh
+# 三平台均取自 CI run
 ./scripts/release.sh <version> <build-desktop-run-id>
+
+# macOS 由本机 arm64 直接构建（复用 CI 的 ZMark-licenses），Linux 与 Windows 取自 CI run
+./scripts/release.sh --local-macos <version> <build-desktop-run-id>
 ```
 
-脚本核对 CI 提交和本地 `HEAD`，自动下载三平台单一构建产物（`macos.zip`、`setup.exe`、`linux-x86_64.deb`）并复用该提交的门禁记录。缺少有效记录时，脚本会运行完整门禁。macOS ZIP 的签名和版本在本机核验后，由本机从已验签的 `ZMark.app` 打包并校验 DMG（若复用旧 CI run 中已存在的 DMG 则直接沿用）；Linux `.tar.gz` 与 `SHA256SUMS-linux` 在本机由 `scripts/deb_to_tarball.py` 从 `.deb` 无损拆包生成（旧 CI run 已存在时直接复用）。脚本在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
+脚本核对 CI 提交和本地 `HEAD`，复用该提交的门禁记录（缺少有效记录时自动运行完整门禁）。默认模式下载三平台单一构建产物（`macos.zip`、`setup.exe`、`linux-x86_64.deb`）；`--local-macos` 模式要求本机为 macOS `arm64`，在确认 CI 的 `licenses`、Linux 与 Windows 任务全部通过且没有任何任务失败后（无需等待仍在排队或运行中的 macOS CI 任务），下载 `ZMark-licenses`、`setup.exe` 与 `linux-x86_64.deb`，再用 `ZMARK_PACKAGED_LICENSES` 调用 `scripts/bundle_macos.sh` 生成 `target/bundle/ZMark.app` 并打包 `macos.zip`，保证三平台内置完全一致的第三方许可证声明。`build-desktop.yml` 默认仍保留三平台 CI 构建，确保日常推送 `dev` 继续覆盖 macOS 校验。macOS ZIP 的签名和版本在本机核验后，由本机从已验签的 `ZMark.app` 打包并校验 DMG（若复用旧 CI run 中已存在的 DMG 则直接沿用）；Linux `.tar.gz` 与 `SHA256SUMS-linux` 在本机由 `scripts/deb_to_tarball.py` 从 `.deb` 无损拆包生成（旧 CI run 已存在时直接复用）。脚本在本机计算 macOS ZIP 和 Windows 安装包的 SHA-256 并签名两份更新清单。创建 GitHub Release 后，用 API 按名称确认全部九个资产已经上传。
 
 默认发布到 `2716190547/zmark`。发布说明默认读取 `docs/releases/v<version>.md`，可用 `ZMARK_RELEASE_NOTES` 指定文件。签名密钥保留在仓库外，禁止输出或提交。
 

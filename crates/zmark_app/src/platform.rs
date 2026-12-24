@@ -477,8 +477,7 @@ pub fn reveal_in_folder(path: &std::path::Path, cx: &gpui::App) {
 #[cfg(target_os = "windows")]
 fn spawn_explorer_select(path: &std::path::Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
-    let raw = path.to_string_lossy();
-    let plain = windows_display_path(&raw);
+    let plain = display_path(path);
     // explorer.exe parses its own command line; the path must be quoted after `/select,`.
     std::process::Command::new("explorer.exe")
         .raw_arg(format!("/select,\"{plain}\""))
@@ -486,16 +485,46 @@ fn spawn_explorer_select(path: &std::path::Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Strips the `\\?\` verbatim prefix that `canonicalize` adds on Windows; Explorer rejects it.
+/// Formats a filesystem path for display in UI and external tools.
+///
+/// On Windows, `std::fs::canonicalize` returns verbatim paths such as `\\?\C:\...`
+/// or `\\?\UNC\server\share\...`. Strip that prefix only for display/shell handoff,
+/// keeping internal `PathBuf` values untouched for identity checks and long-path I/O.
+pub fn display_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(target_os = "windows")]
+    {
+        windows_display_path(&raw)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        raw.into_owned()
+    }
+}
+
+/// Strips the `\\?\` verbatim prefix that `canonicalize` adds on Windows for
+/// drive and UNC paths; Explorer rejects it and users see it as noise in tooltips.
+/// Non-drive device prefixes such as `\\?\Volume{...}\` are left untouched.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn windows_display_path(raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        raw.to_string()
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest
+            .get(..4)
+            .filter(|prefix| prefix.eq_ignore_ascii_case(r"UNC\"))
+            .map(|_| &rest[4..])
+        {
+            return format!(r"\\{unc}");
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes.len() == 2 || bytes[2] == b'\\')
+        {
+            return rest.to_string();
+        }
     }
+    raw.to_string()
 }
 
 #[cfg(test)]
@@ -506,9 +535,24 @@ mod reveal_tests {
     fn strips_verbatim_prefixes() {
         assert_eq!(windows_display_path(r"\\?\C:\a b\x.md"), r"C:\a b\x.md");
         assert_eq!(
+            windows_display_path(r"\\?\e:\工作区\x.md"),
+            r"e:\工作区\x.md"
+        );
+        assert_eq!(windows_display_path(r"\\?\E:\"), r"E:\");
+        assert_eq!(windows_display_path(r"\\?\E:"), r"E:");
+        assert_eq!(
             windows_display_path(r"\\?\UNC\srv\share\x.md"),
             r"\\srv\share\x.md"
         );
+        assert_eq!(
+            windows_display_path(r"\\?\unc\srv\share\中文\x.md"),
+            r"\\srv\share\中文\x.md"
+        );
+        assert_eq!(
+            windows_display_path(r"\\?\Volume{1234}\x.md"),
+            r"\\?\Volume{1234}\x.md"
+        );
+        assert_eq!(windows_display_path(r"\\?\C:rel.md"), r"\\?\C:rel.md");
         assert_eq!(windows_display_path(r"C:\x.md"), r"C:\x.md");
     }
 }
@@ -626,6 +670,52 @@ pub fn paths_from_open_urls(urls: &[String]) -> Vec<std::path::PathBuf> {
         })
         .map(|path| std::path::PathBuf::from(path.into_owned()))
         .collect()
+}
+
+/// Forwards `accessibilityFocusedUIElement` from GPUI's `GPUIWindow` subclass to its
+/// content view, where `accesskit_macos::SubclassingAdapter` handles focus queries.
+/// Without this, macOS returns the `AXWindow` instead of the focused `AXDocument` or
+/// `AXTextArea` when third-party selection tools query `kAXFocusedUIElementAttribute`.
+pub fn install_macos_a11y_focus_forwarder() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc::runtime::{class_addMethod, Class, Imp, Object, Sel};
+        use objc::{msg_send, sel, sel_impl};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static INSTALLED: AtomicBool = AtomicBool::new(false);
+        if INSTALLED.load(Ordering::Relaxed) {
+            return;
+        }
+
+        extern "C" fn focus_forwarder(this: &Object, _cmd: Sel) -> *mut Object {
+            unsafe {
+                let view: *mut Object = msg_send![this, contentView];
+                if view.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    msg_send![view, accessibilityFocusedUIElement]
+                }
+            }
+        }
+
+        if let Some(cls) = Class::get("GPUIWindow") {
+            let imp: Imp = unsafe {
+                std::mem::transmute::<extern "C" fn(&Object, Sel) -> *mut Object, Imp>(
+                    focus_forwarder,
+                )
+            };
+            unsafe {
+                class_addMethod(
+                    cls as *const Class as *mut Class,
+                    sel!(accessibilityFocusedUIElement),
+                    imp,
+                    c"@@:".as_ptr(),
+                );
+            }
+            INSTALLED.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[cfg(test)]

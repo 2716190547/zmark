@@ -1,7 +1,7 @@
 use super::WorkspaceView;
 use crate::{actions::*, editor_engine::VisualLine, state::ViewMode, views::editor::MarkdownToken};
 use gpui::*;
-use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 #[derive(Clone)]
 pub struct SourceRow {
@@ -135,12 +135,22 @@ fn utf16_to_char(chars: impl Iterator<Item = char>, offset: usize) -> Option<usi
     (units == offset).then_some(count)
 }
 
-fn byte_for_char(text: &str, offset: usize) -> Option<usize> {
-    if offset == text.chars().count() {
-        Some(text.len())
-    } else {
-        text.char_indices().nth(offset).map(|(byte, _)| byte)
-    }
+use crate::editor_engine::byte_offset_for_char as byte_for_char;
+
+/// Code blocks of the active Markdown document when its AST matches the editor
+/// text. Non-Markdown files carry synthetic blocks, so they keep the editor's
+/// own Markdown check.
+fn fresh_code_blocks(
+    state: &crate::state::AppState,
+) -> Option<Arc<Vec<zmark_core::ast::ParsedCodeBlock>>> {
+    let doc = state.doc();
+    (state.active.is_some()
+        && !state.parse_is_stale()
+        && doc
+            .path
+            .as_deref()
+            .is_none_or(zmark_core::file_ops::is_markdown))
+    .then(|| doc.parsed.code_blocks.clone())
 }
 
 fn position_in_lines(lines: &DisplayLines, mut offset: usize) -> (usize, usize) {
@@ -235,7 +245,7 @@ impl WorkspaceView {
     }
 
     /// Row geometry for hit testing and IME bounds: the block editor's while it is open.
-    fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
+    pub(super) fn active_source_rows(&self) -> &Arc<std::sync::Mutex<Vec<SourceRow>>> {
         if self.block_edit.is_some() {
             &self.block_rows
         } else {
@@ -317,6 +327,7 @@ impl WorkspaceView {
     }
 
     fn source_changed(&mut self, revision: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_auto_scroll(cx);
         if self.block_edit.is_some() && !self.block_caret_inside() {
             self.exit_block_edit(cx);
         }
@@ -400,7 +411,12 @@ impl WorkspaceView {
                 }
             }
             SourceCommand::Bold => self.state.editor.toggle_bold(),
-            SourceCommand::NumberedList => self.state.editor.toggle_numbered_list(),
+            SourceCommand::NumberedList => {
+                let blocks = fresh_code_blocks(&self.state);
+                self.state
+                    .editor
+                    .toggle_numbered_list_with_code_blocks(blocks.as_deref().map(Vec::as_slice))
+            }
             SourceCommand::Indent => self
                 .state
                 .editor
@@ -585,7 +601,12 @@ impl WorkspaceView {
                     self.error_banner = Some(error.into());
                 }
             }
-            "enter" => self.state.editor.insert_newline(),
+            "enter" => {
+                let blocks = fresh_code_blocks(&self.state);
+                self.state
+                    .editor
+                    .insert_newline_with_code_blocks(blocks.as_deref().map(Vec::as_slice))
+            }
             "escape" => self.state.editor.clear_selection(),
             _ => return false,
         }
@@ -937,37 +958,24 @@ impl WorkspaceView {
         let Some(handle) = self.window_handle else {
             return;
         };
-        let view = cx.entity().downgrade();
-        self.source_autoscroll_task = Some(cx.spawn(async move |_, app| loop {
-            app.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let keep = handle
-                .update(app, |_, window, cx| {
-                    view.update(cx, |this, cx| {
-                        if !this.source_accepts_input(window, cx) || this.source_drag.is_none() {
-                            this.end_source_drag();
-                            return false;
-                        }
-                        let velocity = this.source_scroll_velocity();
-                        let scroll = this.editor_scroll_handle.0.borrow().base_handle.clone();
-                        let old = scroll.offset();
-                        let max = scroll.max_offset().y;
-                        let next = point(old.x, (old.y - px(velocity)).clamp(-max, px(0.)));
-                        if velocity == 0.0 || old == next {
-                            this.source_autoscroll_task = None;
-                            return false;
-                        }
-                        scroll.set_offset(next);
-                        cx.notify();
-                        true
-                    })
-                })
-                .and_then(|result| result)
-                .unwrap_or(false);
-            if !keep {
-                break;
+        self.source_autoscroll_task = Some(Self::frame_loop(handle, cx, |this, dt, window, cx| {
+            if !this.source_accepts_input(window, cx) || this.source_drag.is_none() {
+                this.end_source_drag();
+                return false;
             }
+            // The edge velocity is in px per 16ms reference frame.
+            let velocity = this.source_scroll_velocity() * super::frame_loop::frame_scale(dt);
+            let scroll = this.editor_scroll_handle.0.borrow().base_handle.clone();
+            let old = scroll.offset();
+            let max = scroll.max_offset().y;
+            let next = point(old.x, (old.y - px(velocity)).clamp(-max, px(0.)));
+            if velocity == 0.0 || old == next {
+                this.source_autoscroll_task = None;
+                return false;
+            }
+            scroll.set_offset(next);
+            cx.notify();
+            true
         }));
     }
 

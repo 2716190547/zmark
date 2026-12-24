@@ -698,6 +698,8 @@ async fn outline_jump_eases_and_manual_wheel_cancels_it(cx: &mut TestAppContext)
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
+    // The eased jump steps on display frames; deliver the frame the platform would.
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     let mid = offset(cx);
     assert!(mid > 0.0, "scroll must have started moving");
 
@@ -713,6 +715,7 @@ async fn outline_jump_eases_and_manual_wheel_cancels_it(cx: &mut TestAppContext)
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(600));
     cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     assert!(
         (offset(cx) - after_wheel).abs() < 1.0,
         "animation must stop after manual scroll"

@@ -63,7 +63,7 @@ GPUI 0.2 的窗口装饰、拖拽与灯箱变换限制已记录在 `docs/adr/002
 
 - 稳定版发布时，由发布机优先同步 Gitee，Actions 补传缺失资产。以 Gitee 最新版 API 确认两个安装包和两份签名更新清单齐全为同步完成。按 [发布指南](docs/releases/README.md#gitee-镜像发布规范) 交接上传任务并记录耗时。
 
-- 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
+- 执行版本发布时，`scripts/release.sh <version> <build-desktop-run-id>` 自动下载同一 CI run 的三平台产物；传入 `--local-macos` 时改为由本机 `arm64` 构建并打包 macOS 产物（复用同一 CI run 的 `ZMark-licenses` 与 Linux/Windows 产物，并要求 CI 无任何失败任务）。公开提供的 DMG、Linux 校验文件随产物直接上传。稳定版使用 `latest.json` / `latest-windows.json`，Beta 使用 `beta.json` / `beta-windows.json`。在本地计算自动更新产物的 SHA-256 并签名，上传后通过 API 确认资产清单完整即可。详见 `docs/releases/README.md`。
 - 正式版发布前须检查 `website/` 文案并本地运行 `cd website && npm run build` 验证构建与自动读取的版本号；GitHub 正式版与 Gitee 镜像核验完成后，将 `dev` 合入 `master` 并推送，以触发 `.github/workflows/website.yml` 自动部署官网并确认工作流成功。
 - 构建失败不要报告完成。
 - 报告改动文件、实际执行的检查和结果。已提交时附 commit hash，已运行 `cargo test --workspace` 时列出 passed/failed 数量。

@@ -255,6 +255,7 @@ impl WorkspaceView {
         {
             return;
         }
+        self.stop_auto_scroll(cx);
         self.cancel_source_composition();
         self.find.preview_target = self.state.view_mode == ViewMode::Preview
             || (self.state.view_mode == ViewMode::Split && self.preview_focused);

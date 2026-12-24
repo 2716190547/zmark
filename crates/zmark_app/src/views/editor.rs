@@ -126,16 +126,10 @@ pub fn physical_line_tokens(
         Arc<[zmark_core::syntax::SyntaxSpan]>,
     >,
 ) -> Vec<MarkdownToken> {
-    let Some(block) = blocks.iter().find(|block| {
-        index >= block.fence_open_line
-            && index
-                <= block.fence_close_line.unwrap_or_else(|| {
-                    block
-                        .lines
-                        .last()
-                        .map_or(block.fence_open_line, |line| line.source_line_idx)
-                })
-    }) else {
+    let Some(block) = blocks
+        .iter()
+        .find(|block| index >= block.fence_open_line && index <= block.last_line())
+    else {
         return tokenize_markdown_line(text);
     };
     let plain = |kind| {
@@ -230,10 +224,7 @@ pub fn editor_text_start_offset(gutter_width: f32) -> f32 {
 }
 
 pub fn char_index_to_byte_offset(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(b, _)| b)
-        .unwrap_or(s.len())
+    crate::editor_engine::byte_offset_for_char(s, char_idx).unwrap_or(s.len())
 }
 
 pub fn token_paddings(kind: &MarkdownTokenKind) -> (f32, f32) {
@@ -1117,9 +1108,7 @@ pub fn render_editor_pane(
                     let mut cache = syntax_cache.lock().unwrap();
                     for b in code_blocks.iter() {
                         let b_start = b.fence_open_line;
-                        let b_end = b.fence_close_line.unwrap_or_else(|| {
-                            b.lines.last().map(|l| l.source_line_idx).unwrap_or(b_start)
-                        });
+                        let b_end = b.last_line();
                         if b_start <= end_p && b_end >= start_p {
                             if let Some(spans) = cache.get(&b.key) {
                                 block_spans.insert(b.key.clone(), spans);

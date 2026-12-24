@@ -28,6 +28,18 @@ pub struct ParsedCodeBlock {
     pub is_valid: bool,
 }
 
+impl ParsedCodeBlock {
+    /// Last source line of the block: the closing fence, or for an unclosed
+    /// block its last code line (the opening fence when it has none).
+    pub fn last_line(&self) -> usize {
+        self.fence_close_line.unwrap_or_else(|| {
+            self.lines
+                .last()
+                .map_or(self.fence_open_line, |line| line.source_line_idx)
+        })
+    }
+}
+
 /// An inline formatted piece of text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InlineItem {
@@ -52,6 +64,22 @@ pub enum InlineItem {
     LineBreak,
 }
 
+impl InlineItem {
+    /// Unformatted text contributed by this item to [`InlineGroup::plain_text`].
+    pub fn plain_str(&self) -> &str {
+        match self {
+            InlineItem::Text(s)
+            | InlineItem::Bold(s)
+            | InlineItem::Italic(s)
+            | InlineItem::Strikethrough(s)
+            | InlineItem::Code(s) => s.as_str(),
+            InlineItem::Link { text, .. } => text.as_str(),
+            InlineItem::Image { alt, .. } => alt.as_str(),
+            InlineItem::LineBreak => "\n",
+        }
+    }
+}
+
 /// A collection of inline formatted pieces.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct InlineGroup(pub Vec<InlineItem>);
@@ -66,16 +94,7 @@ impl InlineGroup {
     }
 
     fn parts(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|item| match item {
-            InlineItem::Text(s)
-            | InlineItem::Bold(s)
-            | InlineItem::Italic(s)
-            | InlineItem::Strikethrough(s)
-            | InlineItem::Code(s) => s.as_str(),
-            InlineItem::Link { text, .. } => text.as_str(),
-            InlineItem::Image { alt, .. } => alt.as_str(),
-            InlineItem::LineBreak => "\n",
-        })
+        self.0.iter().map(InlineItem::plain_str)
     }
 
     pub fn plain_text(&self) -> String {

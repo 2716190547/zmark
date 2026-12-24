@@ -20,8 +20,11 @@ use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
 
+mod a11y;
+mod auto_scroll;
 mod block_edit;
 mod find;
+mod frame_loop;
 mod source;
 mod tabs;
 pub use block_edit::{BlockEdit, BlockEditorSlot};
@@ -143,6 +146,7 @@ pub struct WorkspaceView {
     pub(crate) sidebar_selection: crate::views::sidebar_selection::SharedSelection,
     sidebar_busy: bool,
     find: find::FindState,
+    auto_scroll: Option<auto_scroll::AutoScroll>,
     pub(crate) sidebar_undo: Option<Vec<PathBuf>>,
     sidebar_undo_task: Option<Task<()>>,
     sidebar_view: Entity<crate::views::sidebar_view::SidebarView>,
@@ -155,7 +159,7 @@ pub struct WorkspaceView {
     editor_scrollbar_dragging: Rc<Cell<bool>>,
     split_scrollbar_content_height: Rc<Cell<Option<f32>>>,
     sync_scroll_target: Option<(ScrollOrigin, f32)>,
-    sync_scroll_task: Option<Task<()>>,
+    sync_scroll_task: Option<frame_loop::FrameLoop>,
     pub preview_list: PreviewScrollState,
     /// Document whose layout `preview_list` currently holds.
     preview_doc: Option<crate::state::DocKey>,
@@ -172,6 +176,7 @@ pub struct WorkspaceView {
     last_preview_sync_offset: f32,
     pub drawer_scroll_handle: ScrollHandle,
     pub split_ratio: f32,
+    view_mode_is_temporary: bool,
     pub is_resizing_split: bool,
     pub is_resizing_drawer: bool,
     pub is_resizing_column: bool,
@@ -236,9 +241,9 @@ pub struct WorkspaceView {
     )>,
     pub pending_preview_link: Option<String>,
     pub is_preview_selecting: bool,
-    pub preview_autoscroll_task: Option<gpui::Task<()>>,
+    pub preview_autoscroll_task: Option<frame_loop::FrameLoop>,
     /// Eased scroll started by an outline click; dropped on any manual scroll.
-    outline_scroll_task: Option<gpui::Task<()>>,
+    outline_scroll_task: Option<frame_loop::FrameLoop>,
     preview_autoscroll_accum: f32,
     pub preview_mouse_window_pos: Option<Point<Pixels>>,
     pub preview_content_bounds: Option<Bounds<Pixels>>,
@@ -260,7 +265,7 @@ pub struct WorkspaceView {
     block_motions: Vec<block_edit::BlockMotionState>,
     /// Shaped block-editor rows, reused while the buffer and width are unchanged.
     block_layout: Option<(block_edit::BlockLayoutKey, block_edit::BlockRows)>,
-    pub source_autoscroll_task: Option<Task<()>>,
+    pub source_autoscroll_task: Option<frame_loop::FrameLoop>,
     source_focus_subscription: Option<Subscription>,
     pub document_layout_cache: crate::views::editor::DocumentLayoutCache,
     pub cached_visual_rev: usize,
@@ -361,6 +366,14 @@ pub struct SyntaxBatchRequest {
     pub reading_pane: Option<PaneKind>,
 }
 
+/// Result of `WorkspaceView::visible_editor_lines`.
+struct VisibleEditorLines {
+    start_phys: usize,
+    end_phys: usize,
+    row_h: f32,
+    center_y: f32,
+}
+
 impl WorkspaceView {
     pub fn new(state: AppState, cx: &mut Context<Self>) -> Self {
         Self::new_with_update_config(state, UpdateConfig::disabled(), cx)
@@ -374,6 +387,11 @@ impl WorkspaceView {
         update_config.include_beta = state.preferences.include_beta_updates;
         crate::theme::init_components(cx);
         crate::actions::ensure_key_bindings(&state.preferences, cx);
+        cx.on_app_quit(|this, _| {
+            this.finish_auto_scroll();
+            async {}
+        })
+        .detach();
         let mut preview_list = PreviewScrollState::new();
         preview_list.reset(state.doc().parsed.blocks.len());
         let preview_doc = state.active.clone();
@@ -382,6 +400,8 @@ impl WorkspaceView {
             cx.new(|cx| crate::views::sidebar_view::SidebarView::new(workspace_entity.clone(), cx));
         let lightbox_overlay = cx.new(|cx| LightboxOverlayView::new(workspace_entity.clone(), cx));
         let canvas_view = cx.new(|cx| WorkspaceCanvasView::new(workspace_entity, cx));
+        let split_ratio =
+            zmark_core::config::Preferences::sanitize_split_ratio(state.preferences.split_ratio);
         let mut view = Self {
             state,
             focus_handle: cx.focus_handle(),
@@ -401,7 +421,8 @@ impl WorkspaceView {
             preview_list,
             preview_snapshots: std::collections::HashMap::new(),
             drawer_scroll_handle: ScrollHandle::new(),
-            split_ratio: 0.5,
+            split_ratio,
+            view_mode_is_temporary: false,
             is_resizing_split: false,
             is_resizing_drawer: false,
             is_resizing_column: false,
@@ -412,6 +433,7 @@ impl WorkspaceView {
             sidebar_selection: Default::default(),
             sidebar_busy: false,
             find: find::FindState::default(),
+            auto_scroll: None,
             sidebar_undo: None,
             sidebar_undo_task: None,
             sidebar_view,
@@ -655,6 +677,7 @@ impl WorkspaceView {
 
     /// Swaps in a new document: the preview list drops cached heights and starts at the top.
     pub fn reset_preview_list(&mut self) {
+        self.finish_auto_scroll();
         self.discard_block_edit();
         self.pending_block_click = None;
         self.cancel_source_composition();
@@ -1134,16 +1157,13 @@ impl WorkspaceView {
             })
     }
 
-    pub fn collect_visible_editor_failures(&self) -> Vec<VisibleSyntaxFailure> {
-        let mut failures = Vec::new();
-        if !matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
-            return failures;
-        }
-        let Some(editor_bounds) = self.editor_content_bounds else {
-            return failures;
-        };
-        if f32::from(editor_bounds.size.height) <= 0.0 {
-            return failures;
+    /// Physical source lines covered by the editor viewport (one visual row of
+    /// slack below), plus the row height and viewport center in content px.
+    /// `None` until the editor pane has a non-zero measured height.
+    fn visible_editor_lines(&self, editor_bounds: Bounds<Pixels>) -> Option<VisibleEditorLines> {
+        let visible_h = f32::from(editor_bounds.size.height);
+        if visible_h <= 0.0 {
+            return None;
         }
         let offset_y =
             (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y)).max(0.0);
@@ -1154,10 +1174,8 @@ impl WorkspaceView {
             ),
         );
         let start_vis = (offset_y / row_h).floor().max(0.0) as usize;
-        let visible_h = f32::from(editor_bounds.size.height);
         let visible_line_count = (visible_h / row_h).ceil().max(1.0) as usize;
         let end_vis = start_vis + visible_line_count + 1;
-
         let start_phys = self
             .cached_visual_lines
             .get(start_vis)
@@ -1168,12 +1186,30 @@ impl WorkspaceView {
             .get(end_vis.min(self.cached_visual_lines.len().saturating_sub(1)))
             .map(|vl| vl.physical_line_idx)
             .unwrap_or(usize::MAX);
+        Some(VisibleEditorLines {
+            start_phys,
+            end_phys,
+            row_h,
+            center_y: offset_y + visible_h * 0.5,
+        })
+    }
+
+    pub fn collect_visible_editor_failures(&self) -> Vec<VisibleSyntaxFailure> {
+        let mut failures = Vec::new();
+        if !matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
+            return failures;
+        }
+        let Some(editor_bounds) = self.editor_content_bounds else {
+            return failures;
+        };
+        let Some(visible) = self.visible_editor_lines(editor_bounds) else {
+            return failures;
+        };
+        let (start_phys, end_phys) = (visible.start_phys, visible.end_phys);
 
         for b in self.source_code_blocks.iter() {
             let b_start = b.fence_open_line;
-            let b_end = b
-                .fence_close_line
-                .unwrap_or_else(|| b.lines.last().map(|l| l.source_line_idx).unwrap_or(b_start));
+            let b_end = b.last_line();
             if b_start <= end_phys && b_end >= start_phys && !b.key.payload.is_empty() {
                 if let Some(failure) =
                     self.failure_for_occurrence(&b.key, b.fence_open_line, b.is_valid)
@@ -1294,13 +1330,7 @@ impl WorkspaceView {
         let mut mask = vec![false; line_count];
         for block in self.source_code_blocks.iter() {
             let start = block.fence_open_line;
-            let end = block.fence_close_line.unwrap_or_else(|| {
-                block
-                    .lines
-                    .last()
-                    .map(|l| l.source_line_idx)
-                    .unwrap_or(start)
-            });
+            let end = block.last_line();
             for i in start..=end.min(line_count.saturating_sub(1)) {
                 mask[i] = true;
             }
@@ -1425,38 +1455,17 @@ impl WorkspaceView {
         // 2. Editor candidates from measured bounds
         if matches!(self.state.view_mode, ViewMode::Source | ViewMode::Split) {
             if let Some(editor_bounds) = self.editor_content_bounds {
-                if f32::from(editor_bounds.size.height) > 0.0 {
-                    let offset_y =
-                        (-f32::from(self.editor_scroll_handle.0.borrow().base_handle.offset().y))
-                            .max(0.0);
-                    let row_h = crate::views::editor::calculate_line_row_height(
-                        self.editor_font_size(),
-                        zmark_core::config::Preferences::sanitize_line_height(
-                            self.state.preferences.line_height,
-                        ),
-                    );
-                    let visible_h = f32::from(editor_bounds.size.height);
-                    let viewport_center_y = offset_y + visible_h * 0.5;
-                    let start_vis = (offset_y / row_h).floor().max(0.0) as usize;
-                    let visible_line_count = (visible_h / row_h).ceil().max(1.0) as usize;
-                    let end_vis = start_vis + visible_line_count + 1;
-
-                    let start_phys = self
-                        .cached_visual_lines
-                        .get(start_vis)
-                        .map(|vl| vl.physical_line_idx)
-                        .unwrap_or(0);
-                    let end_phys = self
-                        .cached_visual_lines
-                        .get(end_vis.min(self.cached_visual_lines.len().saturating_sub(1)))
-                        .map(|vl| vl.physical_line_idx)
-                        .unwrap_or(usize::MAX);
+                if let Some(visible) = self.visible_editor_lines(editor_bounds) {
+                    let VisibleEditorLines {
+                        start_phys,
+                        end_phys,
+                        row_h,
+                        center_y: viewport_center_y,
+                    } = visible;
 
                     for b in self.source_code_blocks.iter() {
                         let b_start = b.fence_open_line;
-                        let b_end = b.fence_close_line.unwrap_or_else(|| {
-                            b.lines.last().map(|l| l.source_line_idx).unwrap_or(b_start)
-                        });
+                        let b_end = b.last_line();
                         if b_start <= end_phys && b_end >= start_phys && !b.key.payload.is_empty() {
                             if self
                                 .syntax_invalid_positions
@@ -2058,27 +2067,16 @@ impl WorkspaceView {
             && self.sync_scroll_task.is_some();
         self.sync_scroll_target = Some((target_pane, target));
         if !keep_task {
-            let view = cx.entity().downgrade();
-            let handle = window.window_handle();
-            self.sync_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-                app.background_executor()
-                    .timer(std::time::Duration::from_millis(16))
-                    .await;
-                let keep_going = handle
-                    .update(app, |_, _window, app| {
-                        view.update(app, |this, cx| this.step_synced_scroll(cx))
-                            .unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
-                }
-            }));
+            self.sync_scroll_task = Some(Self::frame_loop(
+                window.window_handle(),
+                cx,
+                |this, dt, _, cx| this.step_synced_scroll(dt, cx),
+            ));
         }
         cx.notify();
     }
 
-    fn step_synced_scroll(&mut self, cx: &mut Context<Self>) -> bool {
+    fn step_synced_scroll(&mut self, dt: std::time::Duration, cx: &mut Context<Self>) -> bool {
         let Some((target_pane, raw_target)) = self.sync_scroll_target else {
             self.sync_scroll_task = None;
             return false;
@@ -2101,7 +2099,8 @@ impl WorkspaceView {
             cx.notify();
             return false;
         }
-        let next = current + (target - current) * 0.28;
+        // 28% per 16ms reference frame, scaled to the real frame time.
+        let next = current + (target - current) * frame_loop::frame_ease(0.28, dt);
         self.apply_synced_target(target_pane, next);
         cx.notify();
         true
@@ -2124,6 +2123,36 @@ impl WorkspaceView {
         self.preview_scroll_pending_seek = None;
     }
 
+    fn run_outline_scroll_loop(
+        &mut self,
+        start: f32,
+        target: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mut apply: impl FnMut(&mut Self, f32, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let ms = outline_scroll_duration_ms(target - start);
+        if self.state.preferences.reduce_motion || ms == 0 {
+            apply(self, target, window, cx);
+            return;
+        }
+        let mut elapsed = std::time::Duration::ZERO;
+        self.outline_scroll_task = Some(Self::frame_loop(
+            window.window_handle(),
+            cx,
+            move |this, dt, window, cx| {
+                elapsed += dt;
+                let t = (elapsed.as_millis() as f32 / ms as f32).min(1.0);
+                let offset = start + (target - start) * outline_scroll_ease(t);
+                apply(this, offset, window, cx);
+                if t >= 1.0 {
+                    this.outline_scroll_task = None;
+                }
+                t < 1.0
+            },
+        ));
+    }
+
     /// Eases the preview to `target` (content px). The split-mode editor follows
     /// each frame through `sync_preview_scroll`. Any manual scroll cancels it via
     /// `cancel_pending_preview_seek`; "Reduce motion" jumps straight there.
@@ -2134,35 +2163,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let start = self.preview_list.offset();
-        let ms = outline_scroll_duration_ms(target - start);
-        if self.state.preferences.reduce_motion || ms == 0 {
-            self.apply_outline_scroll(target, window, cx);
-            return;
-        }
-        let began = std::time::Instant::now();
-        let view = cx.entity().downgrade();
-        let handle = window.window_handle();
-        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
-            let offset = start + (target - start) * outline_scroll_ease(t);
-            let alive = handle
-                .update(app, |_, window, app| {
-                    view.update(app, |this, cx| {
-                        this.apply_outline_scroll(offset, window, cx);
-                        if t >= 1.0 {
-                            this.outline_scroll_task = None;
-                        }
-                    })
-                    .is_ok()
-                })
-                .unwrap_or(false);
-            if !alive || t >= 1.0 {
-                break;
-            }
-        }));
+        self.run_outline_scroll_loop(start, target, window, cx, Self::apply_outline_scroll);
     }
 
     fn apply_outline_scroll(&mut self, offset: f32, window: &mut Window, cx: &mut Context<Self>) {
@@ -2184,6 +2185,7 @@ impl WorkspaceView {
         self.end_preview_scroll_drag();
         self.cancel_synced_scroll();
 
+        self.stop_auto_scroll(cx);
         let target_line = self
             .state
             .doc()
@@ -2307,35 +2309,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let (start, _, _) = self.editor_scroll_metrics();
-        let ms = outline_scroll_duration_ms(target - start);
-        if self.state.preferences.reduce_motion || ms == 0 {
-            self.apply_editor_outline_scroll(target, cx);
-            return;
-        }
-        let began = std::time::Instant::now();
-        let view = cx.entity().downgrade();
-        let handle = window.window_handle();
-        self.outline_scroll_task = Some(cx.spawn(async move |_this, app| loop {
-            app.background_executor()
-                .timer(std::time::Duration::from_millis(16))
-                .await;
-            let t = (began.elapsed().as_millis() as f32 / ms as f32).min(1.0);
-            let offset = start + (target - start) * outline_scroll_ease(t);
-            let alive = handle
-                .update(app, |_, _window, app| {
-                    view.update(app, |this, cx| {
-                        this.apply_editor_outline_scroll(offset, cx);
-                        if t >= 1.0 {
-                            this.outline_scroll_task = None;
-                        }
-                    })
-                    .is_ok()
-                })
-                .unwrap_or(false);
-            if !alive || t >= 1.0 {
-                break;
-            }
-        }));
+        self.run_outline_scroll_loop(start, target, window, cx, |this, offset, _, cx| {
+            this.apply_editor_outline_scroll(offset, cx);
+        });
     }
 
     fn apply_editor_outline_scroll(&mut self, offset: f32, cx: &mut Context<Self>) {
@@ -2422,6 +2398,7 @@ impl WorkspaceView {
     /// A new document starts from a preview scrolled to the top, parsing only if needed.
     /// Reclaims GPU texture memory by dropping any active HiDPI lightbox image.
     pub fn on_document_swapped(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        self.finish_auto_scroll();
         // The open block belongs to the outgoing document.
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
@@ -2457,6 +2434,10 @@ impl WorkspaceView {
             .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
         {
             self.state.view_mode = ViewMode::Source;
+            self.view_mode_is_temporary = true;
+        } else if self.view_mode_is_temporary {
+            self.state.view_mode = ViewMode::from(self.state.preferences.view_mode);
+            self.view_mode_is_temporary = false;
         }
         self.is_renaming = false;
         self.rename_target = None;
@@ -2578,6 +2559,7 @@ impl WorkspaceView {
         } else {
             mode
         };
+        self.stop_auto_scroll(cx);
         if mode == ViewMode::Source {
             self.exit_block_edit(cx);
         }
@@ -2598,8 +2580,10 @@ impl WorkspaceView {
         self.preview_mouse_window_pos = None;
         if persist && !is_non_markdown {
             self.state.set_preferred_view_mode(mode);
+            self.view_mode_is_temporary = false;
         } else {
             self.state.set_view_mode(mode);
+            self.view_mode_is_temporary = true;
         }
         self.syntax_warm_pending = false;
         self.start_warm_coordination_task(cx);
@@ -2632,7 +2616,6 @@ impl WorkspaceView {
         velocity: f32,
         mouse_pos: Point<Pixels>,
         _bounds: Bounds<Pixels>,
-        text_system: &gpui::WindowTextSystem,
         _cx: &mut Context<Self>,
     ) {
         self.cancel_pending_preview_seek();
@@ -2688,7 +2671,6 @@ impl WorkspaceView {
             let reg = self.rendered_regions.lock().unwrap();
             if let Some(head) = crate::views::preview::hit_test_point_across_all_regions(
                 &reg,
-                text_system,
                 mouse_pos,
                 &self.state.doc().parsed.blocks,
             ) {
@@ -2773,59 +2755,47 @@ impl WorkspaceView {
                 let Some(window_handle) = self.window_handle else {
                     return;
                 };
-                let view = cx.entity().downgrade();
-                self.preview_autoscroll_task = Some(cx.spawn(async move |_this, app| loop {
-                    app.background_executor()
-                        .timer(std::time::Duration::from_millis(16))
-                        .await;
-                    let keep_going = window_handle
-                        .update(app, |_, window, cx| {
-                            view.update(cx, |this, cx| {
-                                if !this.is_preview_selecting
-                                    || this.preview_autoscroll_task.is_none()
-                                {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                }
-                                let Some(mouse_pos) = this.preview_mouse_window_pos else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                let Some(bounds) = this.preview_content_bounds else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                let mouse_y = f32::from(mouse_pos.y);
-                                let bounds_top = f32::from(bounds.top());
-                                let bounds_height = f32::from(bounds.size.height);
-                                let Some(vel) = crate::views::preview::detect_edge_autoscroll(
-                                    mouse_y,
-                                    bounds_top,
-                                    bounds_height,
-                                ) else {
-                                    this.preview_autoscroll_task = None;
-                                    return false;
-                                };
-                                this.step_preview_autoscroll(
-                                    vel,
-                                    mouse_pos,
-                                    bounds,
-                                    window.text_system(),
-                                    cx,
-                                );
-                                if this.preview_autoscroll_task.is_none() {
-                                    return false;
-                                }
-                                cx.notify();
-                                true
-                            })
-                        })
-                        .and_then(|result| result)
-                        .unwrap_or(false);
-                    if !keep_going {
-                        break;
-                    }
-                }));
+                self.preview_autoscroll_task = Some(Self::frame_loop(
+                    window_handle,
+                    cx,
+                    |this, dt, _window, cx| {
+                        if !this.is_preview_selecting || this.preview_autoscroll_task.is_none() {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        }
+                        let Some(mouse_pos) = this.preview_mouse_window_pos else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        let Some(bounds) = this.preview_content_bounds else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        let mouse_y = f32::from(mouse_pos.y);
+                        let bounds_top = f32::from(bounds.top());
+                        let bounds_height = f32::from(bounds.size.height);
+                        let Some(vel) = crate::views::preview::detect_edge_autoscroll(
+                            mouse_y,
+                            bounds_top,
+                            bounds_height,
+                        ) else {
+                            this.preview_autoscroll_task = None;
+                            return false;
+                        };
+                        // The edge velocity is in px per 16ms reference frame.
+                        this.step_preview_autoscroll(
+                            vel * frame_loop::frame_scale(dt),
+                            mouse_pos,
+                            bounds,
+                            cx,
+                        );
+                        if this.preview_autoscroll_task.is_none() {
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    },
+                ));
             }
         }
     }
@@ -3084,6 +3054,14 @@ impl WorkspaceView {
         }
     }
 
+    /// Ends a split divider drag and persists the final ratio once.
+    fn end_split_resize(&mut self) {
+        if std::mem::take(&mut self.is_resizing_split) {
+            self.state.set_split_ratio(self.split_ratio);
+            self.state.save_preferences();
+        }
+    }
+
     pub(crate) fn dismiss_lightbox(&mut self, window: &mut Window, cx: &mut App) {
         if self.state.preferences.reduce_motion || self.lightbox_effects.is_none() {
             self.close_lightbox(window, cx);
@@ -3100,7 +3078,7 @@ impl WorkspaceView {
         self.end_source_drag();
         self.end_preview_selection();
         self.end_preview_scroll_drag();
-        self.is_resizing_split = false;
+        self.end_split_resize();
         self.end_drawer_resize();
         self.end_column_resize();
         self.lightbox.is_open = false;
@@ -3115,7 +3093,7 @@ impl WorkspaceView {
         self.end_source_drag();
         self.end_preview_selection();
         self.end_preview_scroll_drag();
-        self.is_resizing_split = false;
+        self.end_split_resize();
         self.end_drawer_resize();
         self.end_column_resize();
         self.clear_lightbox_sharp(window, cx);
@@ -3232,20 +3210,22 @@ impl WorkspaceView {
     pub fn toggle_drawer(&mut self, cx: &mut Context<Self>) {
         self.drawer_close_task = None;
         if self.state.preferences.reduce_motion {
-            self.state.drawer_open = !self.state.drawer_open;
+            let next = !self.state.drawer_open;
+            self.state.set_preferred_drawer_open(next);
             self.drawer_closing = false;
             cx.notify();
             return;
         }
         if self.drawer_closing {
             self.drawer_closing = false;
-            self.state.drawer_open = true;
+            self.state.set_preferred_drawer_open(true);
             cx.notify();
             return;
         }
 
         if self.state.drawer_open {
             self.drawer_closing = true;
+            self.state.remember_drawer_open(false);
             cx.notify();
             self.drawer_close_task = Some(cx.spawn(async move |this, app| {
                 app.background_executor()
@@ -3260,7 +3240,7 @@ impl WorkspaceView {
                 });
             }));
         } else {
-            self.state.drawer_open = true;
+            self.state.set_preferred_drawer_open(true);
             self.drawer_closing = false;
             cx.notify();
         }
@@ -3270,12 +3250,12 @@ impl WorkspaceView {
     pub fn toggle_sidebar_tab(&mut self, cx: &mut Context<Self>) {
         self.drawer_close_task = None;
         self.drawer_closing = false;
-        self.state.drawer_open = true;
+        self.state.set_preferred_drawer_open(true);
         let next = match self.state.drawer_tab {
             crate::state::DrawerTab::Files => crate::state::DrawerTab::Outline,
             crate::state::DrawerTab::Outline => crate::state::DrawerTab::Files,
         };
-        self.state.set_drawer_tab(next);
+        self.state.set_preferred_drawer_tab(next);
         cx.notify();
     }
 
@@ -3934,10 +3914,16 @@ impl WorkspaceView {
                     // Re-clicking the open file must not reset the preview.
                     self.state.expand_to_file(path);
                 } else {
-                    if let Err(error) = self.state.load_file(path.clone()) {
-                        self.error_banner = Some(error.to_string());
+                    match self.state.load_file(path.clone()) {
+                        Ok(()) => {
+                            self.on_document_swapped(Some(window), cx);
+                            self.check_active_disk_file(cx);
+                        }
+                        Err(error) => {
+                            self.error_banner = Some(error.to_string());
+                            self.on_document_swapped(Some(window), cx);
+                        }
                     }
-                    self.on_document_swapped(Some(window), cx);
                 }
             }
             crate::state::DocKey::Scratch(_) => {
@@ -3984,11 +3970,15 @@ impl WorkspaceView {
     ) {
         let mut errors = Vec::new();
         let mut opened_file = false;
+        let mut opened_dir = false;
         for path in paths {
             let path = path.canonicalize().unwrap_or_else(|_| path.clone());
             if path.is_dir() {
-                if let Err(msg) = self.open_or_add_workspace_dir(&path, cx) {
-                    errors.push(format!("{}: {}", path.display(), msg));
+                match self.open_or_add_workspace_dir(&path, cx) {
+                    Ok(()) => opened_dir = true,
+                    Err(msg) => {
+                        errors.push(format!("{}: {}", crate::platform::display_path(&path), msg))
+                    }
                 }
             } else {
                 match self.state.load_file(path.clone()) {
@@ -3996,17 +3986,24 @@ impl WorkspaceView {
                         self.restore_sidebar_path(&path, cx);
                         opened_file = true;
                     }
-                    Err(error) => errors.push(format!("{}: {}", path.display(), error)),
+                    Err(error) => errors.push(format!(
+                        "{}: {}",
+                        crate::platform::display_path(&path),
+                        error
+                    )),
                 }
             }
         }
         if opened_file {
             self.on_document_swapped(Some(window), cx);
         }
-        self.drawer_close_task = None;
-        self.drawer_closing = false;
-        self.state.drawer_open = true;
-        self.state.drawer_tab = crate::state::DrawerTab::Files;
+        if opened_dir {
+            self.drawer_close_task = None;
+            self.drawer_closing = false;
+            self.state.set_preferred_drawer_open(true);
+            self.state
+                .set_preferred_drawer_tab(crate::state::DrawerTab::Files);
+        }
         self.error_banner = if errors.is_empty() {
             None
         } else {
@@ -4175,7 +4172,7 @@ impl WorkspaceView {
             strings.trash_file_detail,
             targets
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| crate::platform::display_path(p))
                 .collect::<Vec<_>>()
                 .join("\n"),
             modified
@@ -4272,9 +4269,9 @@ impl WorkspaceView {
                 let failures: Vec<_> = results
                     .into_iter()
                     .filter_map(|(path, result)| {
-                        result
-                            .err()
-                            .map(|error| format!("{}: {}", path.display(), error))
+                        result.err().map(|error| {
+                            format!("{}: {}", crate::platform::display_path(&path), error)
+                        })
                     })
                     .collect();
                 this.error_banner = (!failures.is_empty()).then(|| failures.join("\n"));
@@ -4685,6 +4682,72 @@ impl WorkspaceView {
         allow
     }
 
+    pub(super) fn check_active_disk_file(&mut self, cx: &mut Context<Self>) {
+        if let Some(check) = self.state.active_disk_check() {
+            self.spawn_disk_checks(vec![check], cx);
+        }
+    }
+
+    fn spawn_disk_checks(&mut self, checks: Vec<(PathBuf, u64, u64)>, cx: &mut Context<Self>) {
+        if checks.is_empty() {
+            return;
+        }
+        self.disk_check_task = Some(cx.spawn(async move |this, app| {
+            for check in checks {
+                let path = check.0.clone();
+                let text = app
+                    .background_executor()
+                    .spawn(async move { zmark_core::document::Document::read_text_file(&path) })
+                    .await;
+                if this
+                    .update(app, |this, cx| {
+                        let is_active = this.state.doc().path.as_ref() == Some(&check.0);
+                        if is_active
+                            && (this.source_composition.is_some() || this.block_edit.is_some())
+                        {
+                            return;
+                        }
+                        let had_conflict = this.state.has_conflict();
+                        match this.state.finish_disk_check(check.clone(), text) {
+                            Ok(true) => {
+                                this.preview_doc = None;
+                                this.on_document_swapped(None, cx);
+                                cx.notify();
+                            }
+                            Ok(false) => {
+                                if this.state.has_conflict() != had_conflict {
+                                    cx.notify();
+                                }
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "zmark disk check failed for {}: {error}",
+                                    check.0.display()
+                                );
+                                // Only surface disk-check failures for the active document so a
+                                // deleted or moved background tab does not spam the error banner
+                                // on every window activation.
+                                if is_active {
+                                    let name = check
+                                        .0
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| crate::platform::display_path(&check.0));
+                                    this.error_banner =
+                                        Some(format!("检查磁盘文件失败（{name}）：{error}"));
+                                    cx.notify();
+                                }
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+    }
+
     /// Re-fronts the main window when macOS activates the app (Dock click).
     ///
     /// GPUI's macOS reopen callback only runs when no window is visible, so an
@@ -4707,42 +4770,7 @@ impl WorkspaceView {
             if active && !this.window_was_active {
                 this.cancel_source_composition();
                 let checks = this.state.disk_checks();
-                this.disk_check_task = Some(cx.spawn(async move |this, app| {
-                    for check in checks {
-                        let path = check.0.clone();
-                        let text =
-                            app.background_executor()
-                                .spawn(async move {
-                                    zmark_core::document::Document::read_text_file(&path)
-                                })
-                                .await;
-                        if this
-                            .update(app, |this, cx| {
-                                if this.state.doc().path.as_ref() == Some(&check.0)
-                                    && (this.source_composition.is_some()
-                                        || this.block_edit.is_some())
-                                {
-                                    return;
-                                }
-                                match this.state.finish_disk_check(check, text) {
-                                    Ok(true) => {
-                                        this.preview_doc = None;
-                                        this.on_document_swapped(None, cx);
-                                    }
-                                    Ok(false) => {}
-                                    Err(error) => {
-                                        this.error_banner =
-                                            Some(format!("检查磁盘文件失败：{error}"))
-                                    }
-                                }
-                                cx.notify();
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                }));
+                this.spawn_disk_checks(checks, cx);
                 cx.notify();
             }
             if cfg!(target_os = "macos")
@@ -4869,7 +4897,7 @@ impl WorkspaceView {
                 .doc()
                 .display_name_with_fallback(strings.untitled_file);
             let tooltip = if let Some(path) = &self.state.doc().path {
-                path.to_string_lossy().to_string()
+                crate::platform::display_path(path)
             } else {
                 strings.draft_unsaved_hint.to_string()
             };
@@ -5129,6 +5157,12 @@ impl WorkspaceView {
                         .flex_shrink_0()
                         .items_center()
                         .gap_2()
+                        .when(
+                            self.supports_auto_scroll()
+                                && self.block_edit.is_none()
+                                && !self.find.open,
+                            |el| el.child(self.render_auto_scroll_controls(cx)),
+                        )
                         .child(
                             div()
                                 .relative()
@@ -5322,73 +5356,35 @@ impl WorkspaceView {
             .unwrap_or_default();
         let prompt_text = strings.remove_root_confirm_prompt.replace("{}", &root_name);
 
-        div()
-            .id("remove_root_modal_backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000066))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("remove_root_modal_card")
-                    .w(ui_rem(400.))
-                    .p_6()
-                    .rounded_xl()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_2xl()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(prompt_text),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.text_muted)
-                                    .child(strings.remove_root_confirm_detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .child(render_modal_button(
-                                "btn_remove_root_cancel",
-                                format!("{} (Esc)", strings.modal_cancel),
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_cancel_remove_root(cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_remove_root_confirm",
-                                strings.remove_root_confirm.to_string(),
-                                theme,
-                                ModalButtonRole::Danger,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_confirm_remove_root(cx);
-                                }),
-                            )),
-                    ),
-            )
+        render_confirm_modal(
+            "remove_root_modal_backdrop",
+            "remove_root_modal_card",
+            prompt_text,
+            div().text_sm().child(strings.remove_root_confirm_detail),
+            theme,
+            vec![
+                render_modal_button(
+                    "btn_remove_root_cancel",
+                    format!("{} (Esc)", strings.modal_cancel),
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_cancel_remove_root(cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_remove_root_confirm",
+                    strings.remove_root_confirm.to_string(),
+                    theme,
+                    ModalButtonRole::Danger,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_confirm_remove_root(cx);
+                    }),
+                )
+                .into_any_element(),
+            ],
+        )
     }
 
     fn render_close_modal(
@@ -5414,82 +5410,45 @@ impl WorkspaceView {
         let discard_label = format!("{} ({})", strings.modal_discard, "D");
         let save_label = format!("{} ({})", strings.modal_save, "S");
 
-        div()
-            .id("dirty_close_modal_backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(0x00000066))
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("dirty_close_modal_card")
-                    .w(ui_rem(400.))
-                    .p_6()
-                    .rounded_xl()
-                    .bg(theme.surface)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow_2xl()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(prompt_text),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child(strings.modal_save_detail),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .items_center()
-                            .gap_2()
-                            .child(render_modal_button(
-                                "btn_modal_cancel",
-                                cancel_label,
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.handle_modal_cancel(cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_modal_discard",
-                                discard_label,
-                                theme,
-                                ModalButtonRole::Secondary,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.handle_modal_discard(&key_discard, window, cx);
-                                }),
-                            ))
-                            .child(render_modal_button(
-                                "btn_modal_save",
-                                save_label,
-                                theme,
-                                ModalButtonRole::Primary,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.handle_modal_save(&key_save, window, cx);
-                                }),
-                            )),
-                    ),
-            )
+        render_confirm_modal(
+            "dirty_close_modal_backdrop",
+            "dirty_close_modal_card",
+            prompt_text,
+            div().text_xs().child(strings.modal_save_detail),
+            theme,
+            vec![
+                render_modal_button(
+                    "btn_modal_cancel",
+                    cancel_label,
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(|this, _, _window, cx| {
+                        this.handle_modal_cancel(cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_modal_discard",
+                    discard_label,
+                    theme,
+                    ModalButtonRole::Secondary,
+                    cx.listener(move |this, _, window, cx| {
+                        this.handle_modal_discard(&key_discard, window, cx);
+                    }),
+                )
+                .into_any_element(),
+                render_modal_button(
+                    "btn_modal_save",
+                    save_label,
+                    theme,
+                    ModalButtonRole::Primary,
+                    cx.listener(move |this, _, window, cx| {
+                        this.handle_modal_save(&key_save, window, cx);
+                    }),
+                )
+                .into_any_element(),
+            ],
+        )
     }
 }
 
@@ -5608,6 +5567,7 @@ impl WorkspaceView {
             }
         };
         if self.editor_scrollbar_dirty.replace(false) {
+            self.stop_auto_scroll(cx);
             self.cancel_pending_preview_seek();
             self.preview_list.cancel_scrollbar_drag();
             if self.state.view_mode == ViewMode::Split
@@ -5629,6 +5589,7 @@ impl WorkspaceView {
         }
         let preview_scrollbar_moved = self.preview_list.take_scrollbar_scrolled();
         if preview_scrollbar_moved {
+            self.stop_auto_scroll(cx);
             self.cancel_pending_preview_seek();
             self.last_scroll_origin = Some((ScrollOrigin::Preview, std::time::Instant::now()));
         }
@@ -5946,7 +5907,10 @@ impl WorkspaceView {
                                 MouseButton::Left,
                                 cx.listener(|this, event: &MouseDownEvent, _window, cx| {
                                     if event.click_count == 2 {
-                                        this.split_ratio = 0.5;
+                                        this.is_resizing_split = false;
+                                        this.split_ratio = zmark_core::config::DEFAULT_SPLIT_RATIO;
+                                        this.state.set_split_ratio(this.split_ratio);
+                                        this.state.save_preferences();
                                         cx.notify();
                                     } else {
                                         this.is_resizing_split = true;
@@ -6011,7 +5975,13 @@ impl WorkspaceView {
                     .min_h(ui_rem(0.))
                     .size_full()
                     .overflow_hidden()
-                    .child(body_el),
+                    .relative()
+                    .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                        this.stop_auto_scroll(cx);
+                    }))
+                    .on_scroll(cx.listener(|this, _, _, cx| this.stop_auto_scroll(cx)))
+                    .child(body_el)
+                    .children(self.auto_scroll_hint()),
             )
             .into_any_element();
         let pinned_diagram = self.lightbox.svg_path.clone();
@@ -6077,16 +6047,21 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .child(
                                 svg()
                                     .path("icons/info.svg")
                                     .size(ui_rem(14.))
+                                    .flex_shrink_0()
                                     .text_color(rgb(0xef4444)),
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(0xef4444))
@@ -6096,6 +6071,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("btn_close_error_banner")
+                            .flex_shrink_0()
                             .px_2()
                             .py_0p5()
                             .rounded_sm()
@@ -6512,13 +6488,7 @@ impl WorkspaceView {
                     if let (Some(mouse_pos), Some(bounds)) =
                         (this.preview_mouse_window_pos, this.preview_content_bounds)
                     {
-                        this.step_preview_autoscroll(
-                            velocity,
-                            mouse_pos,
-                            bounds,
-                            window.text_system(),
-                            cx,
-                        );
+                        this.step_preview_autoscroll(velocity, mouse_pos, bounds, cx);
                     }
                     this.trigger_preview_autoscroll_if_needed(cx);
                 });
@@ -6840,6 +6810,7 @@ impl Render for WorkspaceView {
             .is_some_and(|p| !zmark_core::file_ops::is_markdown(p))
         {
             self.state.view_mode = ViewMode::Source;
+            self.view_mode_is_temporary = true;
         }
         if self.syntax_warm_pending {
             self.syntax_warm_pending = false;
@@ -6848,10 +6819,12 @@ impl Render for WorkspaceView {
         if !self.preview_scroll_activation_observed {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.stop_auto_scroll(cx);
                     this.cancel_source_composition();
                     this.end_source_drag();
                     this.end_preview_scroll_drag();
                     this.cancel_synced_scroll();
+                    this.preview_autoscroll_task = None;
                     this.editor_scrollbar_dragging.set(false);
                 }
                 this.state.theme.native_selection = None;
@@ -6920,6 +6893,8 @@ impl Render for WorkspaceView {
         use crate::actions::{ResetZoom, ZoomIn, ZoomOut};
         use zmark_core::config::Preferences;
         let root = div()
+            .id("zmark-workspace")
+            .role(gpui::Role::Group)
             .key_context("Workspace")
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 this.set_ui_zoom(
@@ -7025,9 +7000,13 @@ impl Render for WorkspaceView {
                         };
                         let avail_w = (w - left_offset).max(100.0);
                         let offset_x = (x - left_offset).max(0.0);
-                        this.split_ratio = (offset_x / avail_w).clamp(0.20, 0.80);
+                        let ratio = zmark_core::config::Preferences::sanitize_split_ratio(
+                            offset_x / avail_w,
+                        );
+                        this.split_ratio = ratio;
+                        this.state.set_split_ratio(ratio);
                     } else {
-                        this.is_resizing_split = false;
+                        this.end_split_resize();
                     }
                     cx.notify();
                 }
@@ -7060,7 +7039,7 @@ impl Render for WorkspaceView {
                 cx.listener(|this, _, _, cx| {
                     this.pending_block_click = None;
                     this.release_source_drag(MouseButton::Left);
-                    this.is_resizing_split = false;
+                    this.end_split_resize();
                     this.end_drawer_resize();
                     this.end_column_resize();
                     this.end_preview_selection();
@@ -7073,9 +7052,7 @@ impl Render for WorkspaceView {
                 }
                 this.release_source_drag(MouseButton::Left);
                 this.finish_block_click(event.position, window, cx);
-                if this.is_resizing_split {
-                    this.is_resizing_split = false;
-                }
+                this.end_split_resize();
                 this.end_drawer_resize();
                 this.end_column_resize();
                 if this.is_preview_selecting {
@@ -7466,7 +7443,9 @@ impl Render for WorkspaceView {
                     return;
                 }
 
-                if this.source_key_down(event, window, cx) {
+                if this.auto_scroll_key_down(event, window, cx)
+                    || this.source_key_down(event, window, cx)
+                {
                     cx.stop_propagation();
                     return;
                 }
@@ -7626,6 +7605,7 @@ impl Render for WorkspaceView {
             .when(self.state.pending_close.is_some(), |root| {
                 root.child(self.render_close_modal(theme, cx))
             })
+            .children(self.render_a11y_text_bridge(window, cx))
             .children(linux_csd_resize_edges(window));
 
         root
@@ -7965,6 +7945,64 @@ where
     }
 }
 
+/// Shared shell of the workspace confirmation dialogs: a dimmed backdrop that
+/// blocks clicks to the window, and a card with a title, detail text, and a
+/// right-aligned button row. Keyboard handling stays with each dialog's owner.
+fn render_confirm_modal(
+    backdrop_id: &'static str,
+    card_id: &'static str,
+    title: String,
+    detail: Div,
+    theme: &crate::theme::ThemeColors,
+    buttons: Vec<AnyElement>,
+) -> impl IntoElement {
+    div()
+        .id(backdrop_id)
+        .absolute()
+        .inset_0()
+        .bg(rgba(0x00000066))
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(card_id)
+                .w(ui_rem(400.))
+                .p_6()
+                .rounded_xl()
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_2xl()
+                .flex()
+                .flex_col()
+                .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(title),
+                        )
+                        .child(detail.text_color(theme.text_muted)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .items_center()
+                        .gap_2()
+                        .children(buttons),
+                ),
+        )
+}
+
 fn render_modal_button(
     id: &'static str,
     label: String,
@@ -8242,10 +8280,18 @@ fn format_root_add_error(
         crate::state::RootAddError::NotADirectory => strings.error_root_not_dir.to_string(),
         crate::state::RootAddError::AlreadyExists => strings.error_root_already_exists.to_string(),
         crate::state::RootAddError::NestedInExisting(p) => {
-            format!("{}: {}", strings.error_root_nested, p.display())
+            format!(
+                "{}: {}",
+                strings.error_root_nested,
+                crate::platform::display_path(&p)
+            )
         }
         crate::state::RootAddError::ContainsExisting(p) => {
-            format!("{}: {}", strings.error_root_parent, p.display())
+            format!(
+                "{}: {}",
+                strings.error_root_parent,
+                crate::platform::display_path(&p)
+            )
         }
         crate::state::RootAddError::SaveFailed(err) => {
             format!("{}: {}", strings.error_save_failed, err)
@@ -8254,7 +8300,7 @@ fn format_root_add_error(
             format!(
                 "{}: {}: {}",
                 strings.error_canonicalize_failed,
-                p.display(),
+                crate::platform::display_path(&p),
                 err
             )
         }

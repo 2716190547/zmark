@@ -148,7 +148,7 @@ pub fn render_preview_pane_with_callbacks(
             move |event: &MouseDownEvent, window, cx| {
                 let url = {
                     let reg = regions_right.lock().unwrap();
-                    link_at_point(&reg, window.text_system(), event.position)
+                    link_at_point(&reg, event.position)
                 };
                 on_right_pane(None, 0, event.position, url, window, cx);
             },
@@ -179,12 +179,7 @@ pub fn render_preview_pane_with_callbacks(
                 move |event: &MouseDownEvent, window, cx| {
                     let pos = {
                         let reg = regions_down.lock().unwrap();
-                        hit_test_point_across_all_regions(
-                            &reg,
-                            window.text_system(),
-                            event.position,
-                            &parsed_down.blocks,
-                        )
+                        hit_test_point_across_all_regions(&reg, event.position, &parsed_down.blocks)
                     };
                     match pos {
                         Some(pos) => {
@@ -205,12 +200,7 @@ pub fn render_preview_pane_with_callbacks(
                 let Some(sel) = selection else { return };
                 let head = {
                     let reg = regions_move.lock().unwrap();
-                    hit_test_point_across_all_regions(
-                        &reg,
-                        window.text_system(),
-                        event.position,
-                        &parsed_move.blocks,
-                    )
+                    hit_test_point_across_all_regions(&reg, event.position, &parsed_move.blocks)
                 };
                 if let Some(head) = head {
                     on_sel_move(
@@ -318,7 +308,7 @@ pub fn render_preview_pane_with_callbacks(
                             font_size,
                             bounds_cell_right.get(),
                         );
-                        let url = link_at_point(&reg, text_system, event.position);
+                        let url = link_at_point(&reg, event.position);
                         (offset, url)
                     };
                     cx.stop_propagation();
@@ -355,7 +345,7 @@ pub fn render_preview_pane_with_callbacks(
                         if cmd_held {
                             let url = {
                                 let reg = regions_down.lock().unwrap();
-                                link_at_point(&reg, text_system, event.position)
+                                link_at_point(&reg, event.position)
                             };
                             if let Some(url) = url {
                                 cx.stop_propagation();
@@ -616,11 +606,9 @@ pub fn render_preview_pane_with_callbacks(
                     MouseButton::Left,
                     move |event: &MouseDownEvent, window, cx| {
                         if let Some(ref sel_cb) = on_sel_down {
-                            let text_system = window.text_system();
                             let reg = regions_down.lock().unwrap();
                             if let Some(pos) = hit_test_point_across_all_regions(
                                 &reg,
-                                text_system,
                                 event.position,
                                 &parsed_down.blocks,
                             ) {
@@ -637,11 +625,9 @@ pub fn render_preview_pane_with_callbacks(
                                 return;
                             }
                             if let Some(sel) = selection {
-                                let text_system = window.text_system();
                                 let reg = regions_move.lock().unwrap();
                                 if let Some(head) = hit_test_point_across_all_regions(
                                     &reg,
-                                    text_system,
                                     event.position,
                                     &parsed_move.blocks,
                                 ) {
@@ -964,42 +950,43 @@ fn render_block_element(
                         .as_ref()
                         .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(
+            let heading_info = TextRegionInfo {
+                block_ix,
+                text: content.plain_text().into(),
+                font_name: preview_font,
+                font_size,
+                line_height_factor: 1.75,
+                padding_left: 0.0,
+                padding_top: if is_centered_heading { 0.0 } else { pt },
+                padding_right: 0.0,
+                flat_char_offset,
+                content_key: None,
+                fence_open_line: None,
+                links: content.link_char_ranges(),
+            };
+            let (inlines_el, probe) = render_styled_inlines(
                 ctx,
                 content,
                 font_size,
                 el_range,
                 seg_extends,
                 centers_media,
+                heading_info,
             );
 
             if is_centered_heading {
                 // Center the heading box via flex layout rather than `text_center()` so
                 // `TextLayout::bounds().origin.x` matches the centered glyph origin and
                 // selection quads / hit-testing remain pixel-accurate.
-                let text_box = with_text_probe(
+                let text_box = attach_inline_probe(
                     div()
                         .max_w_full()
                         .text_size(ui_rem(font_size))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text_primary)
                         .child(inlines_el),
-                    TextRegionInfo {
-                        block_ix,
-                        text: content.plain_text(),
-                        font_name: preview_font,
-                        font_size,
-                        line_height_factor: 1.75,
-                        padding_left: 0.0,
-                        padding_top: 0.0,
-                        padding_right: 0.0,
-                        flat_char_offset,
-                        content_key: None,
-                        fence_open_line: None,
-                        links: content.link_char_ranges(),
-                    },
-                    text_layout,
-                    regions.clone(),
+                    probe,
+                    regions,
                 );
                 div()
                     .w_full()
@@ -1036,26 +1023,7 @@ fn render_block_element(
 
                 el = el.child(inlines_el);
 
-                with_text_probe(
-                    el,
-                    TextRegionInfo {
-                        block_ix,
-                        text: content.plain_text(),
-                        font_name: preview_font,
-                        font_size,
-                        line_height_factor: 1.75,
-                        padding_left: 0.0,
-                        padding_top: pt,
-                        padding_right: 0.0,
-                        flat_char_offset,
-                        content_key: None,
-                        fence_open_line: None,
-                        links: content.link_char_ranges(),
-                    },
-                    text_layout,
-                    regions.clone(),
-                )
-                .into_any_element()
+                attach_inline_probe(el, probe, regions).into_any_element()
             }
         }
         BlockElement::Paragraph(content) => {
@@ -1074,27 +1042,16 @@ fn render_block_element(
                         .as_ref()
                         .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
 
-            let (inlines_el, text_layout) = render_styled_inlines(
+            let (inlines_el, probe) = render_styled_inlines(
                 ctx,
                 content,
                 base_font_size,
                 el_range,
                 seg_extends,
                 centers_media,
-            );
-            let el = div()
-                .w_full()
-                .min_w(ui_rem(0.))
-                .text_size(ui_rem(base_font_size))
-                .line_height(relative(body_line_height))
-                .text_color(theme.text_primary)
-                .child(inlines_el);
-
-            with_text_probe(
-                el,
                 TextRegionInfo {
                     block_ix,
-                    text: content.plain_text(),
+                    text: content.plain_text().into(),
                     font_name: preview_font,
                     font_size: base_font_size,
                     line_height_factor: body_line_height,
@@ -1106,10 +1063,16 @@ fn render_block_element(
                     fence_open_line: None,
                     links: content.link_char_ranges(),
                 },
-                text_layout,
-                regions.clone(),
-            )
-            .into_any_element()
+            );
+            let el = div()
+                .w_full()
+                .min_w(ui_rem(0.))
+                .text_size(ui_rem(base_font_size))
+                .line_height(relative(body_line_height))
+                .text_color(theme.text_primary)
+                .child(inlines_el);
+
+            attach_inline_probe(el, probe, regions).into_any_element()
         }
         BlockElement::FencedCode { lang, code } => {
             let seg = ctx.segments.get(&path);
@@ -1243,18 +1206,16 @@ fn render_block_element(
                 let cell_start = cur_offset;
                 let cell_range = intersect_selection(selected_char_range.as_ref(), cell_start, len);
                 cur_offset += len + 1;
-                let (inlines_el, text_layout) =
-                    render_styled_inlines(ctx, h, base_font_size * 0.95, cell_range, false, false);
-                header_cells.push(with_text_probe(
-                    table_cell_box(div(), min_w, weight)
-                        .p_3()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(ui_rem(base_font_size * 0.95))
-                        .text_color(theme.text_primary)
-                        .child(inlines_el),
+                let (inlines_el, probe) = render_styled_inlines(
+                    ctx,
+                    h,
+                    base_font_size * 0.95,
+                    cell_range,
+                    false,
+                    false,
                     TextRegionInfo {
                         block_ix,
-                        text: text.clone(),
+                        text: text.into(),
                         font_name: preview_font,
                         font_size: base_font_size * 0.95,
                         line_height_factor: 1.75,
@@ -1266,8 +1227,16 @@ fn render_block_element(
                         fence_open_line: None,
                         links: h.link_char_ranges(),
                     },
-                    text_layout,
-                    regions.clone(),
+                );
+                header_cells.push(attach_inline_probe(
+                    table_cell_box(div(), min_w, weight)
+                        .p_3()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(ui_rem(base_font_size * 0.95))
+                        .text_color(theme.text_primary)
+                        .child(inlines_el),
+                    probe,
+                    regions,
                 ));
             }
 
@@ -1285,23 +1254,16 @@ fn render_block_element(
                     let cell_range =
                         intersect_selection(selected_char_range.as_ref(), cell_start, len);
                     cur_offset += len + 1;
-                    let (inlines_el, text_layout) = render_styled_inlines(
+                    let (inlines_el, probe) = render_styled_inlines(
                         ctx,
                         cell,
                         base_font_size * 0.95,
                         cell_range,
                         false,
                         false,
-                    );
-                    cells.push(with_text_probe(
-                        table_cell_box(div(), min_w, weight)
-                            .p_3()
-                            .text_size(ui_rem(base_font_size * 0.95))
-                            .text_color(theme.text_primary)
-                            .child(inlines_el),
                         TextRegionInfo {
                             block_ix,
-                            text: text.clone(),
+                            text: text.into(),
                             font_name: preview_font,
                             font_size: base_font_size * 0.95,
                             line_height_factor: 1.75,
@@ -1313,8 +1275,15 @@ fn render_block_element(
                             fence_open_line: None,
                             links: cell.link_char_ranges(),
                         },
-                        text_layout,
-                        regions.clone(),
+                    );
+                    cells.push(attach_inline_probe(
+                        table_cell_box(div(), min_w, weight)
+                            .p_3()
+                            .text_size(ui_rem(base_font_size * 0.95))
+                            .text_color(theme.text_primary)
+                            .child(inlines_el),
+                        probe,
+                        regions,
                     ));
                 }
                 row_cells.push(
@@ -1402,7 +1371,8 @@ fn render_styled_inlines(
     selected_char_range: Option<std::ops::Range<usize>>,
     extends_past_end: bool,
     centers_media: bool,
-) -> (AnyElement, Option<TextLayout>) {
+    info: TextRegionInfo,
+) -> (AnyElement, Option<(TextRegionInfo, TextLayout)>) {
     let theme = ctx.theme;
     let strings = ctx.strings;
     let selection_bg = ctx.selection_bg;
@@ -1424,24 +1394,90 @@ fn render_styled_inlines(
             extends_past_end,
         );
         let layout = styled.layout().clone();
-        return (styled.into_any_element(), Some(layout));
+        return (styled.into_any_element(), Some((info, layout)));
     }
+
+    // Mixed text and images: each run of consecutive non-image items becomes one
+    // text group with its own real `TextLayout` and probe; images stand alone.
+    // Whitespace-only runs (the soft break between two images) are not rendered,
+    // but their characters still advance the flat offset.
+    enum Segment<'a> {
+        Text(InlineGroup, usize),
+        Image(&'a InlineItem),
+    }
+    let mut segments = Vec::new();
+    let mut run: Vec<InlineItem> = Vec::new();
+    let mut run_start = 0;
     let mut offset = 0;
+    let flush = |run: &mut Vec<InlineItem>, run_start: usize, segments: &mut Vec<Segment>| {
+        if run.is_empty() {
+            return;
+        }
+        let text_group = InlineGroup(std::mem::take(run));
+        if !text_group.plain_text().trim().is_empty() {
+            segments.push(Segment::Text(text_group, run_start));
+        }
+    };
+    for item in &group.0 {
+        if matches!(item, InlineItem::Image { .. }) {
+            flush(&mut run, run_start, &mut segments);
+            segments.push(Segment::Image(item));
+        } else {
+            if run.is_empty() {
+                run_start = offset;
+            }
+            run.push(item.clone());
+        }
+        offset += item.plain_str().chars().count();
+    }
+    flush(&mut run, run_start, &mut segments);
+    let total_len = offset;
+
     let el = div()
         .w_full()
         .min_w(ui_rem(0.))
         .flex()
         .flex_col()
         .gap_2()
-        .children(group.0.iter().map(|item| {
-            let single = InlineGroup(vec![item.clone()]);
-            let len = single.plain_text().chars().count();
-            let local_selection = selected_char_range.as_ref().and_then(|range| {
-                let start = range.start.saturating_sub(offset).min(len);
-                let end = range.end.saturating_sub(offset).min(len);
-                (start < end).then_some(start..end)
-            });
-            offset += len;
+        .children(segments.into_iter().map(|segment| {
+            let item = match segment {
+                Segment::Text(text_group, start) => {
+                    let len = text_group.plain_char_count();
+                    let local_selection = selected_char_range.as_ref().and_then(|range| {
+                        let s = range.start.saturating_sub(start).min(len);
+                        let e = range.end.saturating_sub(start).min(len);
+                        (s < e).then_some(s..e)
+                    });
+                    let group_extends = local_selection.is_some()
+                        && selected_char_range.as_ref().is_some_and(|range| {
+                            range.end > start + len
+                                || (extends_past_end && start + len == total_len)
+                        });
+                    let styled = render_styled_text_only(
+                        &text_group,
+                        theme,
+                        font_size,
+                        local_selection,
+                        selection_bg,
+                        group_extends,
+                    );
+                    let layout = styled.layout().clone();
+                    let group_info = TextRegionInfo {
+                        text: text_group.plain_text().into(),
+                        flat_char_offset: info.flat_char_offset + start,
+                        links: text_group.link_char_ranges(),
+                        ..info.clone()
+                    };
+                    return with_text_probe(
+                        div().w_full().min_w(ui_rem(0.)).child(styled),
+                        group_info,
+                        layout,
+                        ctx.regions.clone(),
+                    )
+                    .into_any_element();
+                }
+                Segment::Image(item) => item,
+            };
             match item {
                 InlineItem::Image {
                     alt,
@@ -1631,19 +1667,24 @@ fn render_styled_inlines(
                         }
                     }
                 }
-                _ => render_styled_text_only(
-                    &single,
-                    theme,
-                    font_size,
-                    local_selection,
-                    selection_bg,
-                    false,
-                )
-                .into_any_element(),
+                _ => unreachable!("text runs are rendered above"),
             }
         }))
         .into_any_element();
     (el, None)
+}
+
+/// Attaches the single-region probe returned by `render_styled_inlines` for pure-text
+/// groups. Mixed text/image groups already probe each text run internally.
+fn attach_inline_probe(
+    el: gpui::Div,
+    probe: Option<(TextRegionInfo, TextLayout)>,
+    regions: &Arc<RegionsRegistry>,
+) -> gpui::Div {
+    match probe {
+        Some((info, layout)) => with_text_probe(el, info, layout, regions.clone()),
+        None => el,
+    }
 }
 
 pub fn render_styled_text_only(
@@ -2495,16 +2536,30 @@ fn render_list_element(
                             || selected_char_range
                                 .as_ref()
                                 .is_some_and(|r| seg.is_some_and(|s| r.end > s.char_range.end)));
-                    let (inlines_el, text_layout) = render_styled_inlines(
+                    let (inlines_el, probe) = render_styled_inlines(
                         ctx,
                         content,
                         base_font_size,
                         child_range,
                         seg_extends,
                         centers_media,
+                        TextRegionInfo {
+                            block_ix,
+                            text: content_text.into(),
+                            font_name: preview_font,
+                            font_size: base_font_size,
+                            line_height_factor: list_line_height,
+                            padding_left: 0.0,
+                            padding_top: 0.0,
+                            padding_right: 0.0,
+                            flat_char_offset,
+                            content_key: None,
+                            fence_open_line: None,
+                            links: content.link_char_ranges(),
+                        },
                     );
                     first_child_el = Some(
-                        with_text_probe(
+                        attach_inline_probe(
                             div()
                                 .flex_1()
                                 .min_w(ui_rem(0.))
@@ -2512,22 +2567,8 @@ fn render_list_element(
                                 .line_height(relative(list_line_height))
                                 .text_color(theme.text_primary)
                                 .child(inlines_el),
-                            TextRegionInfo {
-                                block_ix,
-                                text: content_text,
-                                font_name: preview_font,
-                                font_size: base_font_size,
-                                line_height_factor: list_line_height,
-                                padding_left: 0.0,
-                                padding_top: 0.0,
-                                padding_right: 0.0,
-                                flat_char_offset,
-                                content_key: None,
-                                fence_open_line: None,
-                                links: content.link_char_ranges(),
-                            },
-                            text_layout,
-                            regions.clone(),
+                            probe,
+                            regions,
                         )
                         .into_any_element(),
                     );
@@ -2829,7 +2870,7 @@ fn render_code_block(
         selection_bg,
         extends_past_end,
     );
-    let text_layout = Some(selectable.layout().clone());
+    let text_layout = selectable.layout().clone();
     let gutter_layout = selectable.layout().clone();
 
     let code_font_size = base_font_size;
@@ -2931,11 +2972,11 @@ fn render_code_block(
             .whitespace_nowrap();
     }
 
-    let content = with_text_probe_stateful(
+    let content = with_text_probe(
         content,
         TextRegionInfo {
             block_ix,
-            text: code.to_string(),
+            text: code.clone(),
             font_name: crate::platform::mono_font(),
             font_size: code_font_size,
             line_height_factor: crate::platform::preview_line_height(),
