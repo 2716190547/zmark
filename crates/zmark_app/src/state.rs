@@ -112,6 +112,8 @@ impl DocKey {
 pub struct OpenDoc {
     pub key: DocKey,
     pub doc: Document,
+    /// Explicitly reopened while an ancestor is hidden in the sidebar.
+    pub(crate) show_as_loose: bool,
     /// Undo history, cursor and selection while this document is in the background.
     pub session: Option<crate::editor_engine::EditorSession>,
 }
@@ -597,6 +599,7 @@ impl AppState {
         let open_docs = vec![OpenDoc {
             key: key.clone(),
             doc,
+            show_as_loose: false,
             session: None,
         }];
         let active = Some(key);
@@ -1039,6 +1042,13 @@ impl AppState {
             .filter_map(|od| match &od.key {
                 DocKey::Scratch(_) => None,
                 DocKey::Path(p) => {
+                    let hidden = &self.preferences.sidebar_hidden_paths;
+                    if hidden.contains(p) {
+                        return None;
+                    }
+                    if hidden.iter().any(|parent| p.starts_with(parent)) {
+                        return od.show_as_loose.then(|| od.key.clone());
+                    }
                     if !self.workspace_roots.iter().any(|root| {
                         !root.is_missing
                             && (p.starts_with(&root.path)
@@ -1692,12 +1702,14 @@ impl AppState {
             self.open_docs[0] = OpenDoc {
                 key: target_key.clone(),
                 doc: new_doc,
+                show_as_loose: false,
                 session: None,
             };
         } else {
             self.open_docs.push(OpenDoc {
                 key: target_key.clone(),
                 doc: new_doc,
+                show_as_loose: false,
                 session: None,
             });
         }
@@ -1844,6 +1856,7 @@ impl AppState {
         self.open_docs.push(OpenDoc {
             key: key.clone(),
             doc: scratch,
+            show_as_loose: false,
             session: None,
         });
         self.active = Some(key);
@@ -2036,6 +2049,7 @@ impl AppState {
         self.open_docs.push(OpenDoc {
             key: key.clone(),
             doc,
+            show_as_loose: false,
             session: None,
         });
         self.active = Some(key.clone());
@@ -2099,6 +2113,7 @@ impl AppState {
                 self.open_docs.push(OpenDoc {
                     key,
                     doc,
+                    show_as_loose: false,
                     session: None,
                 });
                 if let Some(root) = self.find_root_index_for_path(&path) {
@@ -2457,6 +2472,7 @@ impl AppState {
         }
 
         if let Some(od) = self.open_docs.iter_mut().find(|d| &d.key == key) {
+            od.show_as_loose &= od.key == new_key;
             od.key = new_key.clone();
         }
 
@@ -3292,6 +3308,7 @@ mod document_store_fixture_tests {
         state.open_docs.push(OpenDoc {
             key: scratch_zero.clone(),
             doc: scratch_doc,
+            show_as_loose: false,
             session: None,
         });
         state.active = Some(scratch_zero.clone());
@@ -3339,6 +3356,7 @@ mod document_store_fixture_tests {
         state.open_docs.push(OpenDoc {
             key: DocKey::Scratch(0),
             doc: Document::new_scratch(),
+            show_as_loose: false,
             session: None,
         });
         assert!(state.open_docs.iter().any(|d| d.key == DocKey::Scratch(0)));
@@ -3417,6 +3435,7 @@ mod document_store_fixture_tests {
         state.open_docs.push(OpenDoc {
             key: DocKey::Path(ext_path),
             doc: ext_doc,
+            show_as_loose: false,
             session: None,
         });
 
@@ -3429,6 +3448,7 @@ mod document_store_fixture_tests {
         state.open_docs.push(OpenDoc {
             key: DocKey::Scratch(99),
             doc: scratch_doc,
+            show_as_loose: false,
             session: None,
         });
 

@@ -820,13 +820,6 @@ pub fn render_drawer_with_search(
                         .iter()
                         .filter_map(|k| match k {
                             DocKey::Path(p) => {
-                                if search
-                                    .hidden_paths
-                                    .iter()
-                                    .any(|hidden| p.starts_with(hidden))
-                                {
-                                    return None;
-                                }
                                 if is_searching {
                                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                                     if !name.to_lowercase().contains(&q_lower) {

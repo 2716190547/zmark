@@ -3945,20 +3945,26 @@ impl WorkspaceView {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.restore_sidebar_path(path, cx);
-        if self.state.find_root_index_for_path(path).is_some() {
-            self.state.expand_to_file(path);
-            self.state.persist_expanded_folders();
-            return Ok(());
+        if self.state.find_root_index_for_path(path).is_none() {
+            self.state
+                .add_workspace_root(path.to_path_buf())
+                .map_err(|error| format_root_add_error(self.state.strings, error))?;
         }
-        match self.state.add_workspace_root(path.to_path_buf()) {
-            Ok(_) => {
-                self.state.expand_to_file(path);
-                self.state.persist_expanded_folders();
-                Ok(())
-            }
-            Err(error) => Err(format_root_add_error(self.state.strings, error)),
+        // Explicitly adding a folder restores its entire subtree and the route to it.
+        let paths: Vec<_> = self
+            .state
+            .preferences
+            .sidebar_hidden_paths
+            .iter()
+            .filter(|hidden| path.starts_with(hidden) || hidden.starts_with(path))
+            .cloned()
+            .collect();
+        if !paths.is_empty() {
+            self.persist_sidebar_hidden(paths, false, cx);
         }
+        self.state.expand_to_file(path);
+        self.state.persist_expanded_folders();
+        Ok(())
     }
 
     /// Open files or folders handed to ZMark from outside (drag and drop, Finder "Open With").
@@ -3981,9 +3987,8 @@ impl WorkspaceView {
                     }
                 }
             } else {
-                match self.state.load_file(path.clone()) {
+                match self.open_sidebar_file(path.clone(), cx) {
                     Ok(()) => {
-                        self.restore_sidebar_path(&path, cx);
                         opened_file = true;
                     }
                     Err(error) => errors.push(format!(
@@ -4012,18 +4017,28 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(crate) fn restore_sidebar_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let paths = self
-            .state
-            .preferences
-            .sidebar_hidden_paths
-            .iter()
-            .filter(|hidden| path.starts_with(hidden))
-            .cloned()
-            .collect::<Vec<_>>();
-        if !paths.is_empty() {
-            self.persist_sidebar_hidden(paths, false, cx);
+    pub(crate) fn open_sidebar_file(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        self.state.load_file(path)?;
+        let Some(crate::state::DocKey::Path(path)) = self.state.active.clone() else {
+            return Ok(());
+        };
+        if self.state.preferences.sidebar_hidden_paths.contains(&path) {
+            self.persist_sidebar_hidden(vec![path.clone()], false, cx);
         }
+        let hidden = &self.state.preferences.sidebar_hidden_paths;
+        if hidden.iter().any(|parent| path.starts_with(parent)) {
+            for doc in &mut self.state.open_docs {
+                if doc.key.as_path() == Some(&path) {
+                    doc.show_as_loose = true;
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn persist_sidebar_hidden(
@@ -4054,6 +4069,14 @@ impl WorkspaceView {
             .save_to_path(&self.state.preferences_path)
         {
             Ok(()) => {
+                let hidden = &self.state.preferences.sidebar_hidden_paths;
+                for doc in &mut self.state.open_docs {
+                    if doc.show_as_loose {
+                        doc.show_as_loose = doc.key.as_path().is_some_and(|p| {
+                            hidden.iter().any(|parent| parent != p && p.starts_with(parent))
+                        });
+                    }
+                }
                 self.sidebar_selection.lock().unwrap().clear();
                 self.error_banner = None;
                 self.sidebar_undo_task = None;
@@ -7145,8 +7168,7 @@ impl Render for WorkspaceView {
                     if let Ok(Ok(Some(mut paths))) = rx.await {
                         if let Some(path) = paths.pop() {
                             let _ = this.update(app, |this, cx| {
-                                this.restore_sidebar_path(&path, cx);
-                                match this.state.load_file(path) {
+                                match this.open_sidebar_file(path, cx) {
                                     Ok(()) => this.on_document_swapped(None, cx),
                                     Err(error) => {
                                         this.error_banner = Some(format!("打开失败：{error}"))

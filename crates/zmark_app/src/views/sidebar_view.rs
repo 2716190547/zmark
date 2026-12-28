@@ -273,8 +273,7 @@ impl Render for SidebarView {
                             let _ = this.update(app, |this, cx| {
                                 let path = path.canonicalize().unwrap_or(path);
                                 if path.is_file() {
-                                    this.restore_sidebar_path(&path, cx);
-                                    match this.state.load_file(path) {
+                                    match this.open_sidebar_file(path, cx) {
                                         Ok(()) => this.on_document_swapped(None, cx),
                                         Err(e) => this.error_banner = Some(e.to_string()),
                                     }
