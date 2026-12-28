@@ -202,6 +202,7 @@ pub(crate) fn normalize_svg_css(svg: &str) -> Cow<'_, str> {
 fn needs_normalization(svg: &str) -> bool {
     contains_ascii_ci(svg, "var(")
         || contains_ascii_ci(svg, "color-mix(")
+        || contains_ascii_ci(svg, "light-dark(")
         || contains_non_canonical_currentcolor(svg)
         || (contains_ascii_ci(svg, "<style")
             && (contains_ascii_ci(svg, ":is(")
@@ -1194,6 +1195,21 @@ fn rewrite_stylesheet(
 }
 
 fn normalize_declaration_value(value: &str, vars: &HashMap<String, String>) -> String {
+    // draw.io embeds light-mode PNG labels. Match the canvas and vector colors
+    // to those labels, including when the app itself uses a dark theme.
+    let value = value.trim();
+    let value = if value
+        .get(..11)
+        .is_some_and(|s| s.eq_ignore_ascii_case("light-dark("))
+        && value.ends_with(')')
+    {
+        match split_top_level(&value[11..value.len() - 1], ',').as_slice() {
+            [light, _] => light.trim(),
+            _ => value,
+        }
+    } else {
+        value
+    };
     let mut cur = substitute_vars(value, vars);
     for _ in 0..MAX_COLOR_MIX_DEPTH {
         let next = evaluate_color_mix(&cur);
@@ -1354,6 +1370,7 @@ fn find_inline_style_rewrites(
                 let raw_val = &svg[val_start..val_end];
                 if contains_ascii_ci(raw_val, "var(")
                     || contains_ascii_ci(raw_val, "color-mix(")
+                    || contains_ascii_ci(raw_val, "light-dark(")
                     || contains_non_canonical_currentcolor(raw_val)
                 {
                     let decoded = unescape_xml_entities(raw_val);

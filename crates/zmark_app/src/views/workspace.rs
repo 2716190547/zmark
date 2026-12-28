@@ -758,9 +758,16 @@ impl WorkspaceView {
                         Some(crate::local_images::ImageState::Waiting)
                     )
                 })
-                .map(|url| (images.generation, url.clone(), images.document.clone()))
+                .map(|url| {
+                    (
+                        images.generation,
+                        url.clone(),
+                        images.document.clone(),
+                        images.cancel.clone(),
+                    )
+                })
         };
-        let Some((generation, url, document)) = next else {
+        let Some((generation, url, document, cancel)) = next else {
             return;
         };
         let renderer = cx.svg_renderer();
@@ -769,8 +776,11 @@ impl WorkspaceView {
             let (mut result, candidates) = app
                 .background_executor()
                 .spawn(async move {
-                    let mut result =
-                        crate::local_images::load_image(&load_url, document.as_deref());
+                    let mut result = crate::local_images::load_cancellable(
+                        &load_url,
+                        document.as_deref(),
+                        &cancel,
+                    );
                     // Cap oversized SVGs in preview at MAX_TEXTURE_SIDE (matching raster images);
                     // the unscaled SVG snapshot stays on disk for sharp Lightbox crops.
                     if let Ok(image) = &mut result {
@@ -2908,6 +2918,10 @@ impl WorkspaceView {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         self.lightbox_sharp_cancel = Some(cancel.clone());
+        let diagram = self
+            .lightbox_local_image
+            .as_ref()
+            .and_then(|image| image.diagram.clone());
         let natural = self.lightbox.natural_size;
         let renderer = cx.svg_renderer();
         let render_lock = self.lightbox_render_lock.clone();
@@ -2924,6 +2938,18 @@ impl WorkspaceView {
                     let _guard = render_lock.lock().await;
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                         return None;
+                    }
+                    if let Some(diagram) = diagram {
+                        let region = crop.map(|crop| crop.region);
+                        let px = match (region, diagram.layer_size) {
+                            (Some(region), Some(layer)) => {
+                                crate::views::lightbox::clamp_isolated_crop_px(
+                                    layer, region, want,
+                                )
+                            }
+                            _ => want,
+                        };
+                        return Some((px, diagram.render(px, region)?));
                     }
                     let mut bytes = std::fs::read(&bg_path).ok()?;
                     if cancel.load(std::sync::atomic::Ordering::Relaxed) {

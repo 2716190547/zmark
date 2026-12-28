@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 
 #[cfg(target_os = "macos")]
 mod native;
+mod svg;
 mod svg_css;
 
 pub const MAX_INPUT_BYTES: u64 = 20 * 1024 * 1024;
@@ -80,6 +81,7 @@ pub fn fit_within(width: u32, height: u32, max_side: u32) -> (u32, u32) {
 
 #[derive(Debug)]
 pub struct LocalImage {
+    pub(crate) diagram: Option<Arc<svg::Diagram>>,
     pub snapshot: Option<NamedTempFile>,
     pub render: Option<Arc<gpui::RenderImage>>,
     pub source_path: PathBuf,
@@ -131,40 +133,40 @@ fn load_embedded_svg_asset(reference: &str) -> Result<Arc<LocalImage>, String> {
         .load(rel)
         .map_err(|e| format!("无法读取内置图标：{e}"))?
         .ok_or_else(|| format!("未找到内置 SVG 资源：{rel}"))?;
-    load_svg_bytes(bytes.as_ref(), PathBuf::from(rel))
+    load_svg_bytes(bytes.as_ref(), PathBuf::from(rel), &AtomicBool::default())
 }
 
-fn load_svg_bytes(bytes: &[u8], source_path: PathBuf) -> Result<Arc<LocalImage>, String> {
+fn load_svg_bytes(
+    bytes: &[u8],
+    source_path: PathBuf,
+    cancel: &AtomicBool,
+) -> Result<Arc<LocalImage>, String> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err("图片文件超过 20MiB".into());
     }
-    let forbidden = Arc::new(AtomicBool::new(false));
-    let data_flag = forbidden.clone();
-    let string_flag = forbidden.clone();
-    let mut options = usvg::Options::default();
-    options.image_href_resolver = usvg::ImageHrefResolver {
-        resolve_data: Box::new(move |_, _, _| {
-            data_flag.store(true, Ordering::Relaxed);
-            None
-        }),
-        resolve_string: Box::new(move |_, _| {
-            string_flag.store(true, Ordering::Relaxed);
-            None
-        }),
-    };
     let raw_svg = std::str::from_utf8(bytes).map_err(|_| "不支持此图片格式，SVG 须为 UTF-8")?;
     let normalized = svg_css::normalize_svg_css(raw_svg);
     let svg_str = normalized.as_ref();
-    let tree = usvg::Tree::from_str(svg_str, &options)
-        .map_err(|e| format!("图片损坏或格式不支持：{e}"))?;
-    if forbidden.load(Ordering::Relaxed) {
-        return Err("不支持 SVG 内嵌位图或外部图像".into());
-    }
+    let (tree, png_bytes) = svg::parse(svg_str, cancel)?;
     let natural_size = (tree.size().width(), tree.size().height());
-    // GPUI's resource loader rasterizes SVG at 2x. Budget the real bitmap.
-    let w = (tree.size().width() * 2.0) as u32;
-    let h = (tree.size().height() * 2.0) as u32;
-    let decoded_bytes = check_dimensions(w, h)?;
+    if natural_size.0.max(natural_size.1) > 1_000_000.0 {
+        return Err("SVG 画布最长边超过 100 万像素".into());
+    }
+    let mut w = (natural_size.0 * 2.0).ceil() as u32;
+    let mut h = (natural_size.1 * 2.0).ceil() as u32;
+    // GPUI's default loader creates a full 2x bitmap. For oversized canvases
+    // and embedded PNGs, supply a bounded texture directly, even on first paint.
+    let diagram = if w.max(h) > 4000 || png_bytes > 0 {
+        (w, h) = fit_within(w, h, MAX_TEXTURE_SIDE);
+        Some(Arc::new(svg::Diagram::new(tree)))
+    } else {
+        None
+    };
+    let decoded_bytes = check_dimensions(w, h)? + png_bytes;
+    let render = diagram
+        .as_ref()
+        .map(|svg| svg.render((w, h), None).ok_or("SVG 预览渲染失败"))
+        .transpose()?;
     let mut snapshot = tempfile::Builder::new()
         .prefix("zmark-image-")
         .suffix(".svg")
@@ -174,8 +176,9 @@ fn load_svg_bytes(bytes: &[u8], source_path: PathBuf) -> Result<Arc<LocalImage>,
         .write_all(svg_str.as_bytes())
         .map_err(|e| format!("图片快照写入失败：{e}"))?;
     Ok(Arc::new(LocalImage {
+        diagram,
         snapshot: Some(snapshot),
-        render: None,
+        render,
         source_path,
         width: w,
         height: h,
@@ -185,6 +188,14 @@ fn load_svg_bytes(bytes: &[u8], source_path: PathBuf) -> Result<Arc<LocalImage>,
 }
 
 pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalImage>, String> {
+    load_cancellable(reference, document, &AtomicBool::default())
+}
+
+pub(crate) fn load_cancellable(
+    reference: &str,
+    document: Option<&Path>,
+    cancel: &AtomicBool,
+) -> Result<Arc<LocalImage>, String> {
     if reference.starts_with(EMBEDDED_ASSET_SCHEME) {
         return load_embedded_svg_asset(reference);
     }
@@ -218,6 +229,7 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
                     let decoded_bytes = check_dimensions(width, height)?;
                     let render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
                     return Ok(Arc::new(LocalImage {
+                        diagram: None,
                         snapshot: None,
                         render: Some(render),
                         source_path: path,
@@ -263,6 +275,7 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
             }
             let render = Arc::new(gpui::RenderImage::new(vec![image::Frame::new(pixels)]));
             return Ok(Arc::new(LocalImage {
+                diagram: None,
                 snapshot: None,
                 render: Some(render),
                 source_path: path,
@@ -273,7 +286,7 @@ pub fn load_image(reference: &str, document: Option<&Path>) -> Result<Arc<LocalI
             }));
         }
         Ok(_) => return Err("不支持此图片格式".into()),
-        Err(_) => load_svg_bytes(&bytes, path),
+        Err(_) => load_svg_bytes(&bytes, path, cancel),
     }
 }
 
@@ -293,6 +306,7 @@ pub type SharedImages = Arc<Mutex<LocalImages>>;
 #[derive(Default)]
 pub struct LocalImages {
     pub generation: u64,
+    pub(crate) cancel: Arc<AtomicBool>,
     pub document: Option<PathBuf>,
     identity: Option<(Option<crate::state::DocKey>, Option<PathBuf>)>,
     pub wanted: BTreeSet<String>,
@@ -308,14 +322,20 @@ pub struct LocalImages {
 impl LocalImages {
     pub fn refresh(&mut self) {
         self.identity = None;
-        self.generation = self.generation.wrapping_add(1);
+        self.next_generation();
         self.wanted.clear();
+    }
+
+    fn next_generation(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.cancel = Arc::default();
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn begin_frame(&mut self, key: Option<crate::state::DocKey>, path: Option<PathBuf>) {
         let identity = Some((key, path.clone()));
         if identity != self.identity {
-            self.generation = self.generation.wrapping_add(1);
+            self.next_generation();
             self.document = path;
             self.identity = identity;
             if let Some((_, _, image)) = self.loading.take() {

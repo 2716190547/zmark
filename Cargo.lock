@@ -8771,6 +8771,7 @@ dependencies = [
  "objc",
  "percent-encoding",
  "raw-window-handle",
+ "resvg",
  "ring",
  "semver",
  "serde_json",
