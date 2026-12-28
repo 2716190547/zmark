@@ -4,7 +4,7 @@
 
 本版已包含 [v0.2.23-beta.4](v0.2.23-beta.4.md)、[v0.2.23-beta.3](v0.2.23-beta.3.md)、[v0.2.23-beta.2](v0.2.23-beta.2.md) 与 [v0.2.23-beta.1](v0.2.23-beta.1.md) 的功能。历史稳定版见 [v0.2.22](v0.2.22.md) 和 [v0.2.21](v0.2.21.md)。
 
-当前无高于 0.2.23 的测试版；已开启「接收 Beta 测试版更新」的客户端会自动选择较新的稳定版。
+当前测试版 [v0.2.24-beta.1](v0.2.24-beta.1.md) 改进大尺寸 SVG 与 draw.io 图片显示，修复侧边栏重新加入文件和文件夹的行为。
 
 从 0.2.13 起，安装包、签名更新清单和发布说明统一发布在公开源码仓库 [`2716190547/zmark` 的 Releases](https://github.com/2716190547/zmark/releases)。历史版本的发行位置和旧客户端的升级路径见 [ADR 0038](../adr/0038-move-releases-into-the-source-repository.md)。`dev` 是当前开发分支，Release 标签由 `scripts/release.sh` 固定到实际构建的已推送 source commit。
 

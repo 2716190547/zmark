@@ -2943,9 +2943,7 @@ impl WorkspaceView {
                         let region = crop.map(|crop| crop.region);
                         let px = match (region, diagram.layer_size) {
                             (Some(region), Some(layer)) => {
-                                crate::views::lightbox::clamp_isolated_crop_px(
-                                    layer, region, want,
-                                )
+                                crate::views::lightbox::clamp_isolated_crop_px(layer, region, want)
                             }
                             _ => want,
                         };
@@ -4099,7 +4097,9 @@ impl WorkspaceView {
                 for doc in &mut self.state.open_docs {
                     if doc.show_as_loose {
                         doc.show_as_loose = doc.key.as_path().is_some_and(|p| {
-                            hidden.iter().any(|parent| parent != p && p.starts_with(parent))
+                            hidden
+                                .iter()
+                                .any(|parent| parent != p && p.starts_with(parent))
                         });
                     }
                 }

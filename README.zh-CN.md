@@ -94,6 +94,8 @@ ZMark/
 
 ## 下载与安装
 
+[**v0.2.24-beta.1 测试版**](docs/releases/v0.2.24-beta.1.md) 支持超大 SVG 预览和 draw.io 内嵌 PNG 标签。单独打开文件时保留父目录的隐藏状态，重新加入文件夹时恢复其中已移除的侧边栏条目。
+
 **稳定版 `v0.2.23`** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，新增侧边栏与分屏比例记忆、可选自动滚动、显示帧驱动滚动动画、AccessKit 跨平台正文辅助功能与第三方划词取词支持、本地 SVG 现代 CSS 归一化（`var()`、`color-mix()`、`:is()`/`:where()`/`:root`、`currentcolor`），并优化图文混排选区、编辑器局部更新、后台磁盘检查提示降噪与 Windows 路径显示，包含 `v0.2.23-beta.1`–`beta.4` 的全部功能。[版本更新说明](docs/releases/v0.2.23.md)
 
 macOS 和 Windows 用户可在「设置 → 关于」检查更新，并可通过「接收 Beta 测试版更新」订阅后续测试版。

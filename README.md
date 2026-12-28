@@ -94,6 +94,8 @@ ZMark/
 
 ## Download and Install
 
+[**v0.2.24-beta.1**](docs/releases/v0.2.24-beta.1.md) adds large SVG previews and draw.io embedded PNG labels. Opening a file keeps hidden parent folders hidden. Adding a folder again restores its removed sidebar entries.
+
 **Stable release `v0.2.23`** upgrades to official GPUI 0.3.0 / `gpui-component` 1.1.0 and adds persisted sidebar and split layout, opt-in auto-scroll, display-frame scroll animations, AccessKit text selection for third-party dictionary/translation tools (macOS Accessibility API & Windows UI Automation), local SVG modern CSS normalization (`var()`, `color-mix()`, `:is()`/`:where()`/`:root`, `currentcolor`), quieter background disk checks, and cleaner Windows path display. It includes everything from `v0.2.23-beta.1`–`beta.4`. [Release notes](docs/releases/v0.2.23.md)
 
 On macOS and Windows, you can check for updates from **Settings → About**, and opt in to future prereleases with **Receive Beta Updates**.
