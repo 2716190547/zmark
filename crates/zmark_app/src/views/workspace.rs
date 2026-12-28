@@ -15,7 +15,9 @@ use crate::actions::{
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
 use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::editor::render_editor_pane;
-use crate::views::lightbox::{LightboxEffects, LightboxOverlayView, LightboxState};
+use crate::views::lightbox::{
+    LightboxEffects, LightboxOverlayView, LightboxState, SharpMotion, SharpRequest,
+};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
@@ -284,11 +286,8 @@ pub struct WorkspaceView {
     pub local_image_task: Option<gpui::Task<()>>,
     /// Crisp re-rasterization of the open SVG lightbox at its current zoom, with its pixel size.
     pub lightbox_sharp: Option<(Arc<gpui::RenderImage>, (u32, u32))>,
-    pub lightbox_sharp_want: (u32, u32),
-    pub(crate) lightbox_sharp_rendered_want: (u32, u32),
-    /// Visible slice the pending/current sharp image covers when the whole diagram is
-    /// over the raster budget; `None` means it covers the whole diagram.
-    pub lightbox_sharp_want_crop: Option<crate::views::lightbox::SharpCrop>,
+    sharp_motion: SharpMotion,
+    last_sharp_request: Option<SharpRequest>,
     pub lightbox_sharp_crop: Option<crate::views::lightbox::SharpCrop>,
     pub lightbox_fallback: Option<Arc<gpui::RenderImage>>,
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
@@ -519,9 +518,8 @@ impl WorkspaceView {
             )),
             local_image_task: None,
             lightbox_sharp: None,
-            lightbox_sharp_want: (0, 0),
-            lightbox_sharp_rendered_want: (0, 0),
-            lightbox_sharp_want_crop: None,
+            sharp_motion: SharpMotion::default(),
+            last_sharp_request: None,
             lightbox_sharp_crop: None,
             lightbox_fallback: None,
             lightbox_local_image: None,
@@ -559,6 +557,7 @@ impl WorkspaceView {
         };
 
         cx.on_release(|view, cx| {
+            view.cancel_lightbox_work();
             let mut images = view.local_images.lock().unwrap();
             for (_, state) in std::mem::take(&mut images.entries) {
                 if let crate::local_images::ImageState::Ready(image) = state {
@@ -2413,14 +2412,7 @@ impl WorkspaceView {
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
         self.reveal_active_tab();
-        self.lightbox_sharp_task = None;
-        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.lightbox_sharp_rendered_want = (0, 0);
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
-        self.lightbox_sharp_crop = None;
+        self.reset_lightbox_work();
         if let Some((image, _)) = self.lightbox_sharp.take() {
             drop_image_with_optional_window(cx, image, window.as_deref_mut(), self.window_handle);
         }
@@ -2818,104 +2810,110 @@ impl WorkspaceView {
         self.lightbox_overlay.update(cx, |_, cx| cx.notify());
     }
 
-    /// Drops the crisp re-render and cancels any pending one.
-    fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
+    fn cancel_lightbox_work(&mut self) {
         self.lightbox_sharp_task = None;
+        self.sharp_motion.wake = None;
         if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.store(true, Ordering::Relaxed);
         }
-        self.lightbox_sharp_rendered_want = (0, 0);
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
+    }
+
+    fn reset_lightbox_work(&mut self) {
+        self.cancel_lightbox_work();
+        self.sharp_motion = SharpMotion::default();
+        self.last_sharp_request = None;
         self.lightbox_sharp_crop = None;
+    }
+
+    fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
+        self.reset_lightbox_work();
         if let Some((image, _)) = self.lightbox_sharp.take() {
             crate::views::lightbox::drop_image_from_atlas(cx, image, window);
         }
     }
 
-    /// After zoom settles, re-rasterizes the SVG at zoom x screen scale so enlarged
-    /// diagrams stay sharp. The old image stays on screen until the new one is ready.
+    fn sharp_ready(&self, request: SharpRequest, scale: f32) -> bool {
+        // An exact match also terminates retries for filter-limited output.
+        if self.last_sharp_request == Some(request) {
+            return true;
+        }
+        match (self.lightbox_sharp_crop, request.crop) {
+            (Some(current), Some(wanted)) => crate::views::lightbox::sharp_crop_covers_viewport(
+                &self.lightbox,
+                scale,
+                current,
+                wanted,
+            ),
+            _ => false,
+        }
+    }
+
+    /// The task slot holds either one wake-up or one rasterization. The view
+    /// itself stores the latest position, so no queue of stale crops is needed.
     pub(crate) fn schedule_lightbox_sharp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let scale_factor = window.scale_factor();
-        let crop = crate::views::lightbox::sharp_crop(&self.lightbox, scale_factor);
-        let want = match crop {
-            Some(crop) => crop.px,
-            None => crate::views::lightbox::sharp_target_px(&self.lightbox, scale_factor),
-        };
-        let effective_fallback = self.lightbox_fallback.as_ref().or_else(|| {
+        let scale = window.scale_factor();
+        let full = SharpRequest::new(&self.lightbox, scale);
+        let fallback = self.lightbox_fallback.as_ref().or_else(|| {
             self.lightbox_local_image
                 .as_ref()
                 .and_then(|img| img.render.as_ref())
         });
-        // Reuse the already-decoded preview raster when it covers the actual display need.
-        let fallback_covers_want = crop.is_none()
-            && effective_fallback.is_some_and(|fb| {
-                let s = fb.size(0);
-                crate::views::lightbox::fallback_covers_sharp_target(
-                    &self.lightbox,
-                    scale_factor,
-                    (s.width.0, s.height.0),
-                )
-            });
-        if want == (0, 0) || fallback_covers_want {
-            if self.lightbox_sharp.is_some() || self.lightbox_sharp_task.is_some() {
-                self.clear_lightbox_sharp(window, cx);
-            }
-            return;
-        }
-        if self.lightbox.is_dragging
-            && (self.lightbox_sharp.is_some() || effective_fallback.is_some())
+        if full.px == (0, 0)
+            || (full.crop.is_none()
+                && fallback.is_some_and(|fb| {
+                    let s = fb.size(0);
+                    crate::views::lightbox::fallback_covers_sharp_target(
+                        &self.lightbox,
+                        scale,
+                        (s.width.0, s.height.0),
+                    )
+                }))
         {
-            self.lightbox_sharp_task = None;
-            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            self.lightbox_sharp_want = (0, 0);
-            self.lightbox_sharp_want_crop = None;
+            self.clear_lightbox_sharp(window, cx);
             return;
         }
-        if let (Some(wanted_crop), Some(current_crop)) = (crop, self.lightbox_sharp_crop) {
-            if self.lightbox_sharp.is_some()
-                && crate::views::lightbox::sharp_crop_covers_viewport(
-                    &self.lightbox,
-                    scale_factor,
-                    current_crop,
-                    wanted_crop,
-                )
-            {
-                self.lightbox_sharp_task = None;
-                if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+
+        let now = cx.background_executor().now();
+        self.sharp_motion.sample(&self.lightbox, now);
+        if self.sharp_ready(full, scale) {
+            self.cancel_lightbox_work();
+            return;
+        }
+        if self.lightbox_sharp_cancel.is_some() {
+            // Completion wakes the overlay even when the result is obsolete.
+            return;
+        }
+        let mut request = full;
+        if let Some(idle) = self.sharp_motion.idle_deadline(now) {
+            request = full.moving(&self.lightbox, scale, &self.sharp_motion);
+            let wake = if self.sharp_ready(request, scale) {
+                idle
+            } else {
+                self.sharp_motion.next_refresh(now).min(idle)
+            };
+            if wake > now {
+                if self.sharp_motion.wake.is_some_and(|t| t <= wake) {
+                    return;
                 }
-                self.lightbox_sharp_want = self.lightbox_sharp_rendered_want;
-                self.lightbox_sharp_want_crop = Some(current_crop);
+                self.sharp_motion.wake = Some(wake);
+                let timer = cx.background_executor().timer(wake - now);
+                self.lightbox_sharp_task = Some(cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.sharp_motion.wake = None;
+                        this.lightbox_sharp_task = None;
+                        this.notify_lightbox(cx);
+                    });
+                }));
                 return;
             }
-        }
-        let current = self
-            .lightbox_sharp
-            .as_ref()
-            .map(|_| self.lightbox_sharp_rendered_want);
-        let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
-        if pending {
-            return;
-        }
-        let immediate = self.lightbox_sharp.is_none() && self.lightbox_sharp_want == (0, 0);
-        self.lightbox_sharp_want = want;
-        self.lightbox_sharp_want_crop = crop;
-        if Some(want) == current && crop == self.lightbox_sharp_crop {
-            self.lightbox_sharp_task = None;
-            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            return;
         }
         let Some(path) = self.lightbox.svg_path.clone() else {
             return;
         };
-        if let Some(prev_cancel) = self.lightbox_sharp_cancel.take() {
-            prev_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.sharp_motion.wake = None;
+        self.sharp_motion.last_start = Some(now);
+        let SharpRequest { px: want, crop } = request;
         let cancel = Arc::new(AtomicBool::new(false));
         self.lightbox_sharp_cancel = Some(cancel.clone());
         let diagram = self
@@ -2926,39 +2924,37 @@ impl WorkspaceView {
         let renderer = cx.svg_renderer();
         let render_lock = self.lightbox_render_lock.clone();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
-            if !immediate {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(180))
-                    .await;
-            }
-            let bg_path = path.clone();
+            let worker_cancel = cancel.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let _guard = render_lock.lock().await;
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     if let Some(diagram) = diagram {
                         let region = crop.map(|crop| crop.region);
-                        let px = match (region, diagram.layer_size) {
+                        let px = match (region, diagram.filter_size) {
                             (Some(region), Some(layer)) => {
-                                crate::views::lightbox::clamp_isolated_crop_px(layer, region, want)
+                                crate::views::lightbox::clamp_filter_crop_px(layer, region, want)
                             }
                             _ => want,
                         };
                         return Some((px, diagram.render(px, region)?));
                     }
-                    let mut bytes = std::fs::read(&bg_path).ok()?;
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut bytes = std::fs::read(&path).ok()?;
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     let mut render_px = want;
                     if let Some(crop) = crop {
                         let (x, y, w, h) = crop.region;
                         let text = String::from_utf8(bytes).ok()?;
-                        if crate::views::lightbox::svg_may_isolate_layers(&text) {
-                            render_px = crate::views::lightbox::clamp_isolated_crop_px(
+                        if text.contains("<filter")
+                            || text.contains("filter=")
+                            || text.contains("filter:")
+                        {
+                            render_px = crate::views::lightbox::clamp_filter_crop_px(
                                 natural,
                                 crop.region,
                                 want,
@@ -2973,7 +2969,7 @@ impl WorkspaceView {
                     }
                     let svg = renderer.parse_svg(&bytes).ok()?;
                     drop(bytes);
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     let image = render_svg_exact(&renderer, &svg, render_px.0, render_px.1)?;
@@ -2982,24 +2978,37 @@ impl WorkspaceView {
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A newer request or a closed lightbox makes this result stale.
-                if this.lightbox_sharp_want != want
-                    || this.lightbox_sharp_want_crop != crop
-                    || !this.lightbox.is_open
+                if !this.lightbox.is_open
+                    || !this
+                        .lightbox_sharp_cancel
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &cancel))
                 {
-                    if let Some((_, image)) = result {
-                        crate::views::lightbox::drop_image_from_atlas(cx, image, window);
-                    }
                     return;
                 }
-                if let Some((render_px, image)) = result {
-                    this.lightbox_sharp_crop = crop;
-                    this.lightbox_sharp_rendered_want = want;
-                    if let Some((old, _)) = this.lightbox_sharp.replace((image, render_px)) {
-                        crate::views::lightbox::drop_image_from_atlas(cx, old, window);
+                this.lightbox_sharp_task = None;
+                this.lightbox_sharp_cancel = None;
+                let now = cx.background_executor().now();
+                this.sharp_motion.sample(&this.lightbox, now);
+                let target = SharpRequest::new(&this.lightbox, window.scale_factor());
+                let moving = this.sharp_motion.idle_deadline(now).is_some();
+                if request == target || (moving && request.overlaps_view(&this.lightbox)) {
+                    if let Some((render_px, image)) = result {
+                        // Reuse other regions based on the density actually produced.
+                        this.lightbox_sharp_crop = crop.map(|mut c| {
+                            c.px = render_px;
+                            c
+                        });
+                        this.last_sharp_request = Some(request);
+                        if let Some((old, _)) = this.lightbox_sharp.replace((image, render_px)) {
+                            crate::views::lightbox::drop_image_from_atlas(cx, old, window);
+                        }
+                    } else if request == target {
+                        // A failed static target should not create a retry loop.
+                        return;
                     }
-                    this.notify_lightbox(cx);
                 }
+                this.notify_lightbox(cx);
             });
         }));
     }
@@ -3092,12 +3101,7 @@ impl WorkspaceView {
             return;
         }
         // Cancel any pending background rasterization immediately on dismiss.
-        self.lightbox_sharp_task = None;
-        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
+        self.cancel_lightbox_work();
         self.lightbox.end_drag();
         self.end_source_drag();
         self.end_preview_selection();

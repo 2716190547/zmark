@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::*;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use zmark_core::i18n::I18nStrings;
 
 use crate::theme::ThemeColors;
@@ -318,6 +319,109 @@ pub struct SharpCrop {
     pub px: (u32, u32),
 }
 
+/// One view sample drives both pointer and trackpad gestures. Only input changes
+/// extend the idle deadline, never a repaint caused by a completed raster.
+#[derive(Default)]
+pub(crate) struct SharpMotion {
+    previous: Option<(f32, f32, f32, bool)>,
+    changed: Option<Instant>,
+    fast: bool,
+    direction: (f32, f32),
+    pub last_start: Option<Instant>,
+    pub wake: Option<Instant>,
+}
+
+impl SharpMotion {
+    pub fn sample(&mut self, state: &LightboxState, now: Instant) {
+        let view = (state.pan_x, state.pan_y, state.zoom, state.is_dragging);
+        let Some((x, y, zoom, dragging)) = self.previous.replace(view) else {
+            return;
+        };
+        if dragging && !state.is_dragging {
+            self.changed = None;
+        } else if (x, y, zoom) != (view.0, view.1, view.2) {
+            let elapsed = self.changed.map_or(1. / 60., |t| {
+                now.saturating_duration_since(t)
+                    .as_secs_f32()
+                    .clamp(0.004, 0.05)
+            });
+            self.fast = zoom != view.2 || (x - view.0).hypot(y - view.1) > 900. * elapsed;
+            // The viewport travels opposite to the card. Bias the existing
+            // overscan margin without increasing its total size.
+            self.direction = if zoom == view.2 {
+                ((x - view.0).clamp(-1., 1.), (y - view.1).clamp(-1., 1.))
+            } else {
+                (0., 0.)
+            };
+            self.changed = Some(now);
+        }
+    }
+
+    pub fn idle_deadline(&self, now: Instant) -> Option<Instant> {
+        self.changed
+            .map(|t| t + Duration::from_millis(100))
+            .filter(|t| *t > now)
+    }
+
+    pub fn next_refresh(&self, now: Instant) -> Instant {
+        let interval = Duration::from_millis(if self.fast { 120 } else { 80 });
+        self.last_start.map_or(now, |start| start + interval)
+    }
+
+    fn pixel_budget(&self) -> f32 {
+        if self.fast {
+            1_500_000.
+        } else {
+            2_000_000.
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct SharpRequest {
+    pub px: (u32, u32),
+    pub crop: Option<SharpCrop>,
+}
+
+impl SharpRequest {
+    pub fn new(state: &LightboxState, scale: f32) -> Self {
+        let crop = sharp_crop(state, scale);
+        let px = crop.map_or_else(|| sharp_target_px(state, scale), |c| c.px);
+        Self { px, crop }
+    }
+
+    pub fn moving(mut self, state: &LightboxState, scale: f32, motion: &SharpMotion) -> Self {
+        let budget = motion.pixel_budget();
+        if self.crop.is_some() {
+            if let Some(crop) = crop_with_budget(state, scale, budget, motion.direction) {
+                self.crop = Some(crop);
+                self.px = crop.px;
+            }
+        } else {
+            let (w, h) = (self.px.0 as f32, self.px.1 as f32);
+            if w * h > budget {
+                let shrink = (budget / (w * h)).sqrt();
+                self.px = ((w * shrink) as u32, (h * shrink) as u32);
+            }
+        }
+        self
+    }
+
+    /// While moving, a late crop is still useful if at least half of the visible
+    /// image is covered. It is always painted at its original diagram coordinates.
+    pub fn overlaps_view(&self, state: &LightboxState) -> bool {
+        let Some(crop) = self.crop else { return true };
+        let Some(((x0, x1), (y0, y1))) = visible_display_rect(state) else {
+            return false;
+        };
+        let (x, y, w, h) = crop.region;
+        let z = state.zoom;
+        let width = (x1.min((x + w) * z) - x0.max(x * z)).max(0.);
+        let height = (y1.min((y + h) * z) - y0.max(y * z)).max(0.);
+        width * height >= 0.5 * (x1 - x0) * (y1 - y0)
+    }
+}
+
 const CROP_STEP: f32 = 128.0;
 const CROP_SLACK: f32 = 0.12;
 
@@ -353,6 +457,15 @@ fn visible_display_rect(state: &LightboxState) -> Option<((f32, f32), (f32, f32)
 /// covered), rasterized as densely as the budget allows. `None` when the whole diagram fits
 /// the budget, is already on screen, or nothing is on screen.
 pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop> {
+    crop_with_budget(state, scale_factor, SHARP_MAX_PIXELS, (0., 0.))
+}
+
+fn crop_with_budget(
+    state: &LightboxState,
+    scale_factor: f32,
+    budget: f32,
+    direction: (f32, f32),
+) -> Option<SharpCrop> {
     let is_svg = state.svg_path.as_deref().is_some_and(is_svg_path);
     if !state.is_open || !is_svg || !scale_factor.is_finite() || scale_factor <= 0.0 {
         return None;
@@ -377,17 +490,17 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     let (mut y0, mut y1) = visible_y;
     for fraction in [1.0, 0.5, 0.25] {
         let step = CROP_STEP * fraction;
-        let expand = |(lo, hi): (f32, f32), viewport: f32, extent: f32| {
+        let expand = |(lo, hi): (f32, f32), viewport: f32, extent: f32, bias: f32| {
             let margin = viewport * CROP_SLACK * fraction;
-            let start = ((lo - margin) / step).floor() * step;
-            let end = ((hi + margin) / step).ceil() * step;
+            let start = ((lo - margin * (1. - bias)) / step).floor() * step;
+            let end = ((hi + margin * (1. + bias)) / step).ceil() * step;
             (start.max(0.0), end.min(extent))
         };
-        let x = expand(visible_x, vw, disp_w);
-        let y = expand(visible_y, vh, disp_h);
+        let x = expand(visible_x, vw, disp_w, direction.0);
+        let y = expand(visible_y, vh, disp_h, direction.1);
         let w = (x.1 - x.0) * scale_factor;
         let h = (y.1 - y.0) * scale_factor;
-        if w.max(h) <= SHARP_MAX_SIDE && w * h <= SHARP_MAX_PIXELS {
+        if w.max(h) <= SHARP_MAX_SIDE && w * h <= budget {
             (x0, x1) = x;
             (y0, y1) = y;
             break;
@@ -396,7 +509,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
 
     let (w, h) = ((x1 - x0) * scale_factor, (y1 - y0) * scale_factor);
     let shrink = (SHARP_MAX_SIDE / w.max(h))
-        .min((SHARP_MAX_PIXELS / (w * h)).sqrt())
+        .min((budget / (w * h)).sqrt())
         .min(1.0);
     Some(SharpCrop {
         region: (x0 / zoom, y0 / zoom, (x1 - x0) / zoom, (y1 - y0) / zoom),
@@ -408,7 +521,7 @@ pub fn sharp_crop(state: &LightboxState, scale_factor: f32) -> Option<SharpCrop>
     })
 }
 
-/// Returns true if `current` already covers the visible viewport at a comparable density to `wanted`.
+/// A higher density is also usable, especially when motion lowers the pixel budget.
 pub fn sharp_crop_covers_viewport(
     state: &LightboxState,
     _scale_factor: f32,
@@ -443,7 +556,7 @@ pub fn sharp_crop_covers_viewport(
     }
     let rx = cur_dx / want_dx;
     let ry = cur_dy / want_dy;
-    (0.90..=1.25).contains(&rx) && (0.90..=1.25).contains(&ry)
+    rx >= 0.999 && ry >= 0.999
 }
 
 /// Returns true if an existing fallback raster already covers the actual physical display need.
@@ -474,36 +587,7 @@ pub fn fallback_covers_sharp_target(
     (fb_px.0 as f32) * 1.15 >= need_w && (fb_px.1 as f32) * 1.15 >= need_h
 }
 
-pub(crate) fn svg_may_isolate_layers(svg: &str) -> bool {
-    for needle in [
-        "<clipPath",
-        "clip-path",
-        "<mask",
-        "mask=",
-        "mask:",
-        "<filter",
-        "filter=",
-        "filter:",
-    ] {
-        if svg.contains(needle) {
-            return true;
-        }
-    }
-    let bytes = svg.as_bytes();
-    for needle in ["opacity=", "opacity:"] {
-        let mut start = 0;
-        while let Some(rel) = svg[start..].find(needle) {
-            let idx = start + rel;
-            if idx == 0 || bytes[idx - 1] != b'-' {
-                return true;
-            }
-            start = idx + needle.len();
-        }
-    }
-    false
-}
-
-pub(crate) fn clamp_isolated_crop_px(
+pub(crate) fn clamp_filter_crop_px(
     natural: (f32, f32),
     region: (f32, f32, f32, f32),
     px: (u32, u32),

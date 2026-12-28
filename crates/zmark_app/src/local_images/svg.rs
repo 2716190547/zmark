@@ -87,15 +87,15 @@ pub(super) fn parse(xml: &str, cancel: &AtomicBool) -> Result<(usvg::Tree, u64),
 #[derive(Debug)]
 pub(crate) struct Diagram {
     tree: usvg::Tree,
-    pub(crate) layer_size: Option<(f32, f32)>,
+    pub(crate) filter_size: Option<(f32, f32)>,
 }
 
 impl Diagram {
     pub(super) fn new(tree: usvg::Tree) -> Self {
-        // Metadata and CSS may contain "opacity" without creating a layer.
-        // Only bound the offscreen layers the renderer actually needs.
+        // Unfiltered layers are clipped to their destination in our resvg patch.
+        // Only filters need a potentially larger, offscreen input buffer.
         fn visit(group: &usvg::Group, size: &mut (f32, f32)) {
-            if group.should_isolate() {
+            if !group.filters().is_empty() {
                 let bbox = group.abs_layer_bounding_box();
                 size.0 = size.0.max(bbox.width());
                 size.1 = size.1.max(bbox.height());
@@ -110,7 +110,7 @@ impl Diagram {
         visit(tree.root(), &mut size);
         Self {
             tree,
-            layer_size: (size.0 > 0.).then_some(size),
+            filter_size: (size.0 > 0.).then_some(size),
         }
     }
 
@@ -144,13 +144,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_clipped_layer_is_local_but_filters_keep_their_guard() {
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="22400" height="11600">
+          <clipPath id="left"><rect width="20010" height="11600"/></clipPath>
+          <g clip-path="url(#left)" opacity=".5">
+            <rect width="22400" height="11600" fill="red"/>
+          </g></svg>"#;
+        let diagram = Diagram::new(parse(xml, &AtomicBool::default()).unwrap().0);
+        assert!(diagram.filter_size.is_none());
+        let image = diagram
+            .render((100, 100), Some((20000., 10000., 20., 20.)))
+            .unwrap();
+        let bytes = image.as_bytes(0).unwrap();
+        assert!((126..=129).contains(&bytes[3]));
+        assert_eq!(bytes[99 * 4 + 3], 0);
+
+        let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="22400" height="11600">
+          <filter id="blur"><feGaussianBlur stdDeviation="3"/></filter>
+          <g filter="url(#blur)"><rect width="22400" height="11600"/></g></svg>"#;
+        let diagram = Diagram::new(parse(xml, &AtomicBool::default()).unwrap().0);
+        assert!(diagram.filter_size.is_some());
+    }
+
+    #[test]
     fn metadata_does_not_shrink_a_sharp_crop_and_coordinates_are_local() {
         let xml = r#"<svg xmlns="http://www.w3.org/2000/svg" width="22400" height="11600" content="opacity=70">
             <rect x="20000" y="10000" width="10" height="10" fill="red"/>
         </svg>"#;
         let (tree, _) = parse(xml, &AtomicBool::default()).unwrap();
         let diagram = Diagram::new(tree);
-        assert!(diagram.layer_size.is_none());
+        assert!(diagram.filter_size.is_none());
         let render = diagram
             .render((100, 100), Some((20000., 10000., 20., 20.)))
             .unwrap();

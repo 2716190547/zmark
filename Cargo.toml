@@ -10,6 +10,8 @@ resolver = "2"
 # byte and slices keywords by byte length). The vendored copy advances by one
 # char and slices with `get`; remove once upstream fixes it.
 [patch.crates-io]
+# Bound unfiltered layers to the destination even for highly zoomed SVGs.
+resvg = { path = "vendor/resvg" }
 rusty-mermaid-diagrams = { path = "vendor/rusty-mermaid-diagrams" }
 rusty-mermaid-dagre = { path = "vendor/rusty-mermaid-dagre" }
 
