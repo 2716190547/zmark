@@ -468,6 +468,25 @@ impl ParsedDocument {
         end_block: usize,
         end_char: usize,
     ) -> String {
+        self.extract_plain_text_with_offsets(
+            start_block,
+            start_char,
+            end_block,
+            end_char,
+            |_, _, _| {},
+        )
+    }
+
+    /// As for copying, reporting each nonempty block's output byte offset,
+    /// block index and starting character after inserting separators.
+    pub fn extract_plain_text_with_offsets(
+        &self,
+        start_block: usize,
+        start_char: usize,
+        end_block: usize,
+        end_char: usize,
+        mut record: impl FnMut(usize, usize, usize),
+    ) -> String {
         if self.blocks.is_empty() {
             return String::new();
         }
@@ -488,7 +507,8 @@ impl ParsedDocument {
             return String::new();
         }
 
-        let mut non_empty: Vec<(&BlockElement, String)> = Vec::new();
+        let mut result = String::new();
+        let mut previous: Option<&BlockElement> = None;
         for (idx, block) in self
             .blocks
             .iter()
@@ -515,19 +535,10 @@ impl ParsedDocument {
                 .skip(c_start)
                 .take(c_end - c_start)
                 .collect();
-            if !text.is_empty() {
-                non_empty.push((block, text));
+            if text.is_empty() {
+                continue;
             }
-        }
-
-        if non_empty.is_empty() {
-            return String::new();
-        }
-
-        let mut result = String::new();
-        for (i, (block, text)) in non_empty.iter().enumerate() {
-            if i > 0 {
-                let prev_block = non_empty[i - 1].0;
+            if let Some(prev_block) = previous {
                 let sep = if matches!(prev_block, BlockElement::List { .. })
                     && matches!(block, BlockElement::List { .. })
                 {
@@ -543,7 +554,9 @@ impl ParsedDocument {
                 };
                 result.push_str(sep);
             }
-            result.push_str(text);
+            record(result.len(), idx, c_start);
+            result.push_str(&text);
+            previous = Some(block);
         }
         result
     }

@@ -8774,6 +8774,7 @@ dependencies = [
  "semver",
  "serde_json",
  "tempfile",
+ "unicode-segmentation",
  "usvg",
  "zmark_core",
 ]
