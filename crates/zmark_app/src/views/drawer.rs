@@ -2291,6 +2291,7 @@ fn path_context_menu<E: InteractiveElement + ParentElement + Styled + IntoElemen
                 PopupMenuItem::element(move |_, _| {
                     div().text_color(danger).child(strings.trash_file)
                 })
+                .accessibility_label(strings.trash_file)
                 .on_click(move |_, window, cx| callback(&path, window, cx)),
             );
         }

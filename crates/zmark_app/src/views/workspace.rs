@@ -2376,7 +2376,6 @@ impl WorkspaceView {
             .child(
                 gpui_component::scroll::Scrollbar::vertical(handle)
                     .id(id)
-                    .mode(gpui_component::scroll::ScrollbarMode::Hover)
                     .viewport_from_layout()
                     .styles(|styles| {
                         styles

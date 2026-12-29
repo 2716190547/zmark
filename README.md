@@ -67,7 +67,7 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.2.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
 | **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
