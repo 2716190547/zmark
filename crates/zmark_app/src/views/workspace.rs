@@ -143,6 +143,13 @@ impl Render for WorkspaceCanvasView {
     }
 }
 
+struct SourceTop {
+    offset: Pixels,
+    line: usize,
+    column: usize,
+    fraction: f32,
+}
+
 pub struct WorkspaceView {
     pub state: AppState,
     pub(crate) sidebar_selection: crate::views::sidebar_selection::SharedSelection,
@@ -270,6 +277,9 @@ pub struct WorkspaceView {
     pub source_autoscroll_task: Option<frame_loop::FrameLoop>,
     source_focus_subscription: Option<Subscription>,
     pub document_layout_cache: crate::views::editor::DocumentLayoutCache,
+    editor_reflow: Option<crate::views::editor::Reflow>,
+    cached_row_height: f32,
+    source_top: Option<SourceTop>,
     pub cached_visual_rev: usize,
     pub cached_visual_width_bits: u64,
     pub cached_visual_font_bits: u32,
@@ -506,6 +516,9 @@ impl WorkspaceView {
             source_autoscroll_task: None,
             source_focus_subscription: None,
             document_layout_cache: crate::views::editor::DocumentLayoutCache::new(),
+            editor_reflow: None,
+            cached_row_height: 0.,
+            source_top: None,
             cached_visual_rev: usize::MAX,
             cached_visual_width_bits: 0,
             cached_visual_font_bits: 0,
@@ -1351,6 +1364,15 @@ impl WorkspaceView {
         &mut self,
         window: &Window,
     ) -> Arc<Vec<crate::editor_engine::VisualLine>> {
+        self.layout_source(window, false)
+    }
+
+    fn layout_source(
+        &mut self,
+        window: &Window,
+        frame: bool,
+    ) -> Arc<Vec<crate::editor_engine::VisualLine>> {
+        use crate::views::editor::{calculate_line_row_height, Reflow};
         let max_width_px = self.compute_editor_max_width_px(window);
         let font_size = self.editor_font_size();
         let rev = self.state.editor.revision;
@@ -1364,15 +1386,112 @@ impl WorkspaceView {
                     &self.state.doc().parsed.code_blocks,
                 ));
 
-        if !self.cached_visual_lines.is_empty()
-            && self.cached_visual_rev == rev
-            && self.cached_visual_width_bits == width_bits
-            && self.cached_visual_font_bits == font_bits
-            && !ast_blocks_changed
+        let row_height = calculate_line_row_height(font_size, self.state.preferences.line_height);
+        let same_text = self.cached_visual_rev == rev
+            && !self.cached_visual_lines.is_empty()
+            && !ast_blocks_changed;
+        let font_changed = self.cached_visual_font_bits != font_bits;
+        let rewrap = font_changed || self.cached_visual_width_bits != width_bits;
+        if same_text
+            && !rewrap
+            && self.cached_row_height == row_height
+            && (!frame || self.editor_reflow.is_none())
         {
             return self.cached_visual_lines.clone();
         }
 
+        let handle = self.editor_scroll_handle.0.borrow().base_handle.clone();
+        let scroll = handle.offset();
+        // Keep the original character through successive zoom steps. Taking
+        // each newly wrapped row's start would drift left on every step.
+        let previous = self.source_top.take();
+        let anchor = same_text.then(|| {
+            previous
+                .filter(|a| a.offset == scroll.y)
+                .unwrap_or_else(|| {
+                    let top = (-f32::from(scroll.y) / self.cached_row_height.max(1.)).max(0.);
+                    let row = &self.cached_visual_lines
+                        [(top as usize).min(self.cached_visual_lines.len() - 1)];
+                    SourceTop {
+                        offset: scroll.y,
+                        line: row.physical_line_idx,
+                        column: row.char_start,
+                        fraction: top.fract(),
+                    }
+                })
+        });
+        let line_count = self.state.editor.lines.len();
+        if let Some(top) = anchor.as_ref().filter(|_| {
+            frame
+                && self.source_composition.is_none()
+                && self.document_layout_cache.entries.len() == line_count
+        }) {
+            if rewrap {
+                self.editor_reflow = Some(Reflow::new(
+                    line_count,
+                    font_changed,
+                    self.editor_reflow.take(),
+                ));
+            }
+            if let Some(pass) = &mut self.editor_reflow {
+                let height = f32::from(window.viewport_size().height);
+                let rows = (height / row_height).ceil() as usize + 2;
+                let visible = top.line.saturating_sub(2)..(top.line + rows).min(line_count);
+                let cache = &mut self.document_layout_cache;
+                cache.cached_font_bits = font_bits;
+                cache.cached_width_bits = max_width_px.round().to_bits();
+                if pass.step(
+                    cache,
+                    &self.state.editor.lines,
+                    visible,
+                    window.text_system(),
+                    max_width_px,
+                    font_size,
+                ) {
+                    self.cached_visual_lines = Arc::new(cache.visual_lines());
+                    if let Some(drag) = &mut self.source_drag {
+                        drag.column_positions.clear();
+                    }
+                }
+                if pass.finished() {
+                    self.editor_reflow = None;
+                }
+            }
+        } else {
+            // An edit, IME change or synchronous layout must never reuse mixed geometry.
+            if self.editor_reflow.take().is_some() {
+                self.document_layout_cache.entries.clear();
+            }
+            self.refresh_source_layout(window, max_width_px, font_size, ast_blocks_changed);
+        }
+
+        if let Some(mut top) = anchor {
+            if !self.editor_scrollbar_dragging.get() && !self.preview_list.is_scrollbar_dragging() {
+                let (row, _) = crate::editor_engine::physical_to_visual(
+                    top.line,
+                    top.column,
+                    &self.cached_visual_lines,
+                );
+                top.offset = px(-(row as f32 + top.fraction) * row_height);
+                handle.set_offset(point(scroll.x, top.offset));
+                self.source_top = Some(top);
+            }
+        }
+        self.cached_row_height = row_height;
+        self.cached_visual_rev = rev;
+        self.cached_visual_width_bits = width_bits;
+        self.cached_visual_font_bits = font_bits;
+        self.cached_visual_lines.clone()
+    }
+
+    fn refresh_source_layout(
+        &mut self,
+        window: &Window,
+        max_width_px: f32,
+        font_size: f32,
+        ast_blocks_changed: bool,
+    ) {
+        let rev = self.state.editor.revision;
         if !self.state.parse_is_stale() {
             if ast_blocks_changed || self.source_code_blocks.is_empty() {
                 self.source_code_blocks = self.state.doc().parsed.code_blocks.clone();
@@ -1397,12 +1516,7 @@ impl WorkspaceView {
             max_width_px,
             font_size,
         );
-        let lines_arc = Arc::new(lines);
-        self.cached_visual_rev = rev;
-        self.cached_visual_width_bits = width_bits;
-        self.cached_visual_font_bits = font_bits;
-        self.cached_visual_lines = lines_arc.clone();
-        lines_arc
+        self.cached_visual_lines = Arc::new(lines);
     }
 
     pub fn process_visible_syntax_defer(&mut self, cx: &mut Context<Self>) {
@@ -2407,6 +2521,7 @@ impl WorkspaceView {
     /// Reclaims GPU texture memory by dropping any active HiDPI lightbox image.
     pub fn on_document_swapped(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
         self.finish_auto_scroll();
+        self.cached_visual_rev = usize::MAX;
         // The open block belongs to the outgoing document.
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
@@ -5783,7 +5898,11 @@ impl WorkspaceView {
         }
 
         let visual_lines = if self.state.view_mode != ViewMode::Preview {
-            self.compute_visual_lines(window)
+            let lines = self.layout_source(window, true);
+            if self.editor_reflow.is_some() {
+                window.request_animation_frame();
+            }
+            lines
         } else {
             self.cached_visual_lines.clone()
         };
@@ -7880,6 +7999,56 @@ pub fn outline_scroll_ease(t: f32) -> f32 {
 #[cfg(test)]
 mod scroll_tests {
     use super::{outline_scroll_duration_ms, outline_scroll_ease, projected_scroll_offset};
+
+    #[gpui::test]
+    fn reflow_preserves_top_character_and_matches_fresh_layout(cx: &mut gpui::TestAppContext) {
+        use super::{AppState, ViewMode, WorkspaceView};
+        use crate::views::editor::DocumentLayoutCache;
+        use gpui::{point, px};
+        use zmark_core::document::Document;
+
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let text = "中文🙂 abc ".repeat(180) + &"\n短行".repeat(600);
+            let mut state = AppState::new_isolated(Document::new_scratch_with_text(text));
+            state.view_mode = ViewMode::Source;
+            WorkspaceView::new(state, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |ws, _| {
+                ws.state.preferences.ui_zoom = 100;
+                let initial = ws.compute_visual_lines(window);
+                let handle = ws.editor_scroll_handle.0.borrow().base_handle.clone();
+                let y = 4.25 * ws.cached_row_height;
+                handle.set_offset(point(px(0.), px(-y)));
+                for zoom in [130, 110, 100] {
+                    ws.state.preferences.ui_zoom = zoom;
+                    ws.layout_source(window, true);
+                    let row = (-f32::from(handle.offset().y) / ws.cached_row_height) as usize;
+                    let line = &ws.cached_visual_lines[row];
+                    assert_eq!(line.physical_line_idx, 0);
+                    assert!((line.char_start..line.char_start + line.char_len)
+                        .contains(&initial[4].char_start));
+                }
+                for _ in 0..=ws.state.editor.lines.len() {
+                    if ws.editor_reflow.is_none() {
+                        break;
+                    }
+                    ws.layout_source(window, true);
+                }
+                assert!(ws.editor_reflow.is_none());
+                assert!((f32::from(handle.offset().y) + y).abs() < 0.1);
+                let lines = &ws.state.editor.lines;
+                let fresh = DocumentLayoutCache::new().update(
+                    window.text_system(),
+                    lines,
+                    &ws.compute_fenced_lines(lines.len()),
+                    ws.compute_editor_max_width_px(window),
+                    ws.editor_font_size(),
+                );
+                assert_eq!(*ws.cached_visual_lines, fresh);
+            });
+        });
+    }
 
     #[test]
     fn wheel_projection_matches_scroll_direction_and_clamps_at_edges() {

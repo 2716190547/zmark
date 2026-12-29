@@ -815,7 +815,6 @@ impl DocumentLayoutCache {
         };
         self.entries = new_entries;
 
-        let mut visual_lines = Vec::new();
         let mut offset = 0;
         self.line_offsets = Arc::new(
             self.entries
@@ -831,6 +830,11 @@ impl DocumentLayoutCache {
                 })
                 .collect(),
         );
+        self.visual_lines()
+    }
+
+    pub(crate) fn visual_lines(&self) -> Vec<VisualLine> {
+        let mut visual_lines = Vec::with_capacity(self.entries.len());
         for (phys_idx, entry) in self.entries.iter().enumerate() {
             for (subline_idx, span) in entry.spans.iter().enumerate() {
                 visual_lines.push(VisualLine {
@@ -852,6 +856,93 @@ impl DocumentLayoutCache {
             });
         }
         visual_lines
+    }
+}
+
+/// Geometry-only rewrap. Unvisited rows keep their old spans as estimates.
+/// Text offsets and fence membership stay valid for the entire pass.
+pub(crate) struct Reflow {
+    pending: Vec<bool>,
+    next: usize,
+    font_changed: bool,
+}
+
+impl Reflow {
+    pub(crate) fn new(count: usize, font_changed: bool, previous: Option<Self>) -> Self {
+        Self {
+            pending: vec![true; count],
+            next: 0,
+            // A resize can interrupt a font change before all widths are current.
+            font_changed: font_changed || previous.is_some_and(|pass| pass.font_changed),
+        }
+    }
+
+    /// Returns whether the visual row index needs rebuilding.
+    pub(crate) fn step(
+        &mut self,
+        cache: &mut DocumentLayoutCache,
+        lines: &[String],
+        visible: std::ops::Range<usize>,
+        text_system: &gpui::WindowTextSystem,
+        width: f32,
+        font_size: f32,
+    ) -> bool {
+        let start = std::time::Instant::now();
+        let mut mono = None;
+        let mut changed = false;
+        let mut shaped = 0;
+        let mut wrap = |i: usize| {
+            let old = &mut cache.entries[i];
+            if !self.font_changed && old.natural_width_px <= width {
+                if old.spans.len() > 1 {
+                    let last = old.spans.last().unwrap();
+                    old.spans[0].char_len = last.char_start + last.char_len;
+                    old.spans.truncate(1);
+                    changed = true;
+                }
+                return;
+            }
+            let entry = shape_single_line_with_budget(
+                text_system,
+                i,
+                &lines[i],
+                old.is_fenced,
+                lines.len(),
+                width,
+                font_size,
+                &mut mono,
+            );
+            changed |= old.spans != entry.spans;
+            *old = entry;
+            shaped += 1;
+        };
+        for i in visible {
+            if self.pending[i] {
+                wrap(i);
+                self.pending[i] = false;
+            }
+        }
+        // Always advance at least one row even after an expensive viewport.
+        while self.next < lines.len() {
+            let i = self.next;
+            self.next += 1;
+            if self.pending[i] {
+                wrap(i);
+                self.pending[i] = false;
+                if start.elapsed() >= std::time::Duration::from_millis(4) {
+                    break;
+                }
+            }
+        }
+        cache.metrics = VisualLayoutMetrics {
+            shaped_lines_count: shaped,
+            reused_lines_count: lines.len() - shaped,
+        };
+        changed
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        self.next == self.pending.len()
     }
 }
 
