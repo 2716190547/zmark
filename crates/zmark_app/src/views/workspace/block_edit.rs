@@ -11,8 +11,7 @@ use super::{SourceRow, WorkspaceView};
 use crate::editor_engine::VisualLine;
 use crate::state::ViewMode;
 use crate::views::editor::{
-    calculate_line_row_height, slice_tokens_for_visual_subline, token_char_positions,
-    tokenize_markdown_line,
+    calculate_line_row_height, token_char_positions, tokenize_markdown_line, TokenCursor,
 };
 use gpui::*;
 use std::{ops::Range, sync::Arc};
@@ -778,9 +777,9 @@ impl WorkspaceView {
                         text_width,
                         font_size,
                     );
+                    let mut cursor = TokenCursor::default();
                     for v in wrapped {
-                        let sub =
-                            slice_tokens_for_visual_subline(&tokens, v.char_start, v.char_len);
+                        let sub = cursor.slice(&tokens, v.char_start, v.char_len);
                         let positions =
                             Arc::new(token_char_positions(window.text_system(), &sub, font_size));
                         rows.push((v.clone(), line_offset + v.char_start, sub, positions));
