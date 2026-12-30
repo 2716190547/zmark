@@ -83,6 +83,7 @@ ZMark/
 │   ├── zmark_app/         # GPUI 桌面工作台、源码/分屏/预览、侧栏与大纲、灯箱与设置窗口
 │   └── release_tool/      # 发行打包与签名更新清单工具
 ├── vendor/
+│   ├── resvg/                   # 高倍缩放 SVG 无滤镜图层可见区裁剪补丁
 │   ├── rusty-mermaid-dagre/     # 复合分组标题间距与 Dagre 布局留白修正
 │   └── rusty-mermaid-diagrams/  # 修复 Mermaid 非 ASCII / 中文字符切片越界问题的本地补丁
 ├── packaging/             # macOS Bundle、Windows Inno Setup 与 Linux 桌面打包配置
@@ -94,9 +95,7 @@ ZMark/
 
 ## 下载与安装
 
-[**v0.2.24-beta.2 测试版**](docs/releases/v0.2.24-beta.2.md) 在灯箱拖动和缩放时持续更新 SVG 细节，改善含透明、裁剪或遮罩图层的大图在高倍放大时的清晰度。
-
-**稳定版 `v0.2.23`** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，新增侧边栏与分屏比例记忆、可选自动滚动、显示帧驱动滚动动画、AccessKit 跨平台正文辅助功能与第三方划词取词支持、本地 SVG 现代 CSS 归一化（`var()`、`color-mix()`、`:is()`/`:where()`/`:root`、`currentcolor`），并优化图文混排选区、编辑器局部更新、后台磁盘检查提示降噪与 Windows 路径显示，包含 `v0.2.23-beta.1`–`beta.4` 的全部功能。[版本更新说明](docs/releases/v0.2.23.md)
+**稳定版 `v0.2.24`** 升级 GPUI Kit 至 `1.2.0`，改善大尺寸 SVG 预览与灯箱拖动/缩放清晰度（无滤镜图层按可见区裁剪），支持 draw.io 内嵌 PNG 标签，修复侧边栏单独打开文件与重新加入文件夹时的显示逻辑，优化编辑器 UTF-8 流式换行、可见行优先重排与缩放锚定，尊重原生窗口菜单与系统滚动条偏好，并将 AccessKit 文本选区精确映射回源码、行内与预览位置。包含 `v0.2.24-beta.1`–`beta.2` 的全部功能。[版本更新说明](docs/releases/v0.2.24.md)
 
 macOS 和 Windows 用户可在「设置 → 关于」检查更新，并可通过「接收 Beta 测试版更新」订阅后续测试版。
 
