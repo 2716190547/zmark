@@ -556,3 +556,76 @@ fn wheel_zoom_is_reversible_and_ignores_invalid_deltas() {
     state.apply_scroll_zoom(f32::INFINITY);
     assert!((state.zoom - original).abs() < 0.00001);
 }
+
+#[gpui::test]
+async fn large_translucent_svg_refreshes_during_drag_and_refines_without_delay(
+    cx: &mut TestAppContext,
+) {
+    use std::time::Duration;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.svg");
+    std::fs::write(
+        &path,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="22400" height="11600">
+        <g opacity=".5"><rect width="22400" height="11600" fill="red"/></g>
+    </svg>"#,
+    )
+    .unwrap();
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let mut state = AppState::new_isolated(Document::new_scratch());
+        state.preferences.reduce_motion = true;
+        WorkspaceView::new(state, cx)
+    });
+    cx.simulate_resize(size(px(1800.), px(1100.)));
+    cx.update(|window, cx| {
+        view.update(cx, |ws, cx| {
+            ws.open_image_lightbox(path, window, cx);
+            ws.lightbox.set_zoom(5.);
+            ws.lightbox.start_drag(0., 0.);
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    cx.run_until_parked();
+    let initial = cx.update(|_, cx| view.read(cx).lightbox_sharp_crop.unwrap());
+    let pixels = |c: zmark_app::views::lightbox::SharpCrop| c.px.0 * c.px.1;
+    assert!(
+        pixels(initial) >= 1_950_000,
+        "large opacity group must not shrink the crop"
+    );
+    for step in 1..=4 {
+        cx.executor().advance_clock(Duration::from_millis(30));
+        cx.update(|window, cx| {
+            view.update(cx, |ws, cx| {
+                ws.lightbox.update_drag(180. * step as f32, 0.);
+                cx.notify();
+            });
+            let _ = window.draw(cx);
+        });
+        cx.run_until_parked();
+    }
+    cx.update(|window, cx| {
+        let moving = view.read(cx).lightbox_sharp_crop.unwrap();
+        assert!(moving.region.0 < initial.region.0);
+        assert!((1_450_000..=1_500_000).contains(&pixels(moving)));
+        view.update(cx, |ws, cx| {
+            ws.lightbox.end_drag();
+            cx.notify();
+        });
+        let _ = window.draw(cx);
+    });
+    // No fake-clock advance after release.
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let ws = view.read(cx);
+        let final_crop = ws.lightbox_sharp_crop.unwrap();
+        assert_eq!(
+            Some(final_crop),
+            zmark_app::views::lightbox::sharp_crop(&ws.lightbox, window.scale_factor())
+        );
+        let (image, actual) = ws.lightbox_sharp.as_ref().unwrap();
+        assert_eq!(*actual, final_crop.px);
+        assert!((126..=129).contains(&image.as_bytes(0).unwrap()[3]));
+        view.update(cx, |ws, cx| ws.close_lightbox(window, cx));
+    });
+}

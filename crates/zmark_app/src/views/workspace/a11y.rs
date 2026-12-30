@@ -10,12 +10,14 @@
 
 use super::{SourceRow, WorkspaceView};
 use crate::state::ViewMode;
-use crate::views::preview::{serialize_preview_selection, TextLayoutRegion};
+use crate::views::preview::{PreviewCharPosition, PreviewSelection, TextLayoutRegion};
 use gpui::{
     accesskit::{Node, NodeId, Rect, Role, TextDirection, TextPosition, TextSelection},
     prelude::*,
     AnyElement, Bounds, Context, Pixels, Window,
 };
+use std::{cell::OnceCell, rc::Rc};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// AccessKit stores per-run character lengths/positions/widths in `u8`-indexed slices.
 const MAX_A11Y_RUN_CHARS: usize = u8::MAX as usize;
@@ -23,7 +25,25 @@ const MAX_A11Y_RUN_CHARS: usize = u8::MAX as usize;
 /// Upper bound on fallback selection text copied into AccessKit for huge documents.
 const MAX_A11Y_FALLBACK_BYTES: usize = 1024 * 1024;
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Origin {
+    Source(usize),
+    Preview(PreviewCharPosition),
+}
+
+impl Origin {
+    fn advance(self, count: usize) -> Self {
+        match self {
+            Self::Source(start) => Self::Source(start + count),
+            Self::Preview(p) => {
+                Self::Preview(PreviewCharPosition::new(p.block_ix, p.char_offset + count))
+            }
+        }
+    }
+}
+
 struct A11yRun {
+    origin: Origin,
     text: String,
     lengths: Vec<u8>,
     /// Physical-pixel bounds relative to the window client area (top-left, Y-down).
@@ -56,6 +76,7 @@ struct LogicalChar {
 
 fn push_chunked_line_runs(
     runs: &mut Vec<A11yRun>,
+    origin: Origin,
     chars: &[LogicalChar],
     line_left: f32,
     line_top: f32,
@@ -111,6 +132,7 @@ fn push_chunked_line_runs(
                 runs[prev].next_on_line = Some(run_idx);
             }
             runs.push(A11yRun {
+                origin: origin.advance(start),
                 text,
                 lengths,
                 bounds: Some(rect),
@@ -162,6 +184,8 @@ fn truncate_utf8_boundary(s: &str, max_bytes: usize) -> &str {
 
 fn build_fallback_runs(
     raw_text: &str,
+    mut origin: Origin,
+    mut blocks: &[(usize, Origin)],
     bounds: Option<Bounds<Pixels>>,
     scale: f32,
 ) -> (Vec<A11yRun>, (usize, usize)) {
@@ -170,6 +194,7 @@ fn build_fallback_runs(
     let mut runs: Vec<A11yRun> = Vec::new();
     let mut last_end = (0usize, 0usize);
 
+    let mut byte = 0;
     let mut line_start = 0usize;
     let bytes = text.as_bytes();
     while line_start < bytes.len() || runs.is_empty() {
@@ -210,8 +235,18 @@ fn build_fallback_runs(
             } else {
                 (None, None)
             };
+            // Block separators always end in a newline, so a new block
+            // starts on a run boundary even when its first line is long.
+            if let Some(&(start, next)) = blocks.first() {
+                if start == byte {
+                    origin = next;
+                    blocks = &blocks[1..];
+                }
+            }
+            byte += chunk_text.len();
             last_end = (run_idx, lengths.len());
             runs.push(A11yRun {
+                origin,
                 text: chunk_text,
                 lengths,
                 bounds: rect,
@@ -220,6 +255,7 @@ fn build_fallback_runs(
                 previous_on_line: prev_run_idx,
                 next_on_line: None,
             });
+            origin = origin.advance(last_end.1);
             prev_run_idx = Some(run_idx);
         }
 
@@ -232,15 +268,52 @@ fn build_fallback_runs(
     (runs, last_end)
 }
 
-fn emit_a11y_snapshot(snapshot: A11yTextSnapshot, builder: &mut gpui::A11ySubtreeBuilder) {
+struct GivenRun {
+    id: NodeId,
+    origin: Origin,
+    len: usize,
+    newline: bool,
+}
+
+fn resolve(runs: &[GivenRun], pos: TextPosition) -> Option<Origin> {
+    let index = runs.iter().position(|run| run.id == pos.node)?;
+    let run = &runs[index];
+    if pos.character_index > run.len {
+        return None;
+    }
+    if run.newline && pos.character_index == run.len {
+        if let (Origin::Preview(a), Some(Origin::Preview(b))) =
+            (run.origin, runs.get(index + 1).map(|next| next.origin))
+        {
+            if a.block_ix != b.block_ix {
+                return Some(Origin::Preview(b));
+            }
+        }
+    }
+    Some(run.origin.advance(pos.character_index))
+}
+
+fn emit_a11y_snapshot(
+    snapshot: A11yTextSnapshot,
+    builder: &mut gpui::A11ySubtreeBuilder,
+    version: u64,
+) -> Vec<GivenRun> {
     let parent = builder.parent_node();
     parent.set_label(snapshot.label);
     if snapshot.role == Role::Document {
         parent.set_read_only();
     }
 
-    let node_ids: Vec<NodeId> = (0..snapshot.runs.len())
-        .map(|i| builder.synthetic_node_id(i))
+    let given: Vec<_> = snapshot
+        .runs
+        .iter()
+        .enumerate()
+        .map(|(i, run)| GivenRun {
+            id: builder.synthetic_node_id((version, i, run.origin, &run.text)),
+            origin: run.origin,
+            len: run.lengths.len(),
+            newline: run.text.ends_with('\n'),
+        })
         .collect();
 
     for (i, run) in snapshot.runs.into_iter().enumerate() {
@@ -255,19 +328,26 @@ fn emit_a11y_snapshot(snapshot: A11yTextSnapshot, builder: &mut gpui::A11ySubtre
             node.set_character_positions(positions);
             node.set_character_widths(widths);
         }
-        if let Some(prev) = run.previous_on_line.and_then(|idx| node_ids.get(idx)) {
+        if let Some(prev) = run
+            .previous_on_line
+            .and_then(|idx| given.get(idx).map(|r| &r.id))
+        {
             node.set_previous_on_line(*prev);
         }
-        if let Some(next) = run.next_on_line.and_then(|idx| node_ids.get(idx)) {
+        if let Some(next) = run
+            .next_on_line
+            .and_then(|idx| given.get(idx).map(|r| &r.id))
+        {
             node.set_next_on_line(*next);
         }
-        builder.push_child(node_ids[i], node);
+        builder.push_child(given[i].id, node);
     }
 
     if let Some(((anchor_run, anchor_char), (focus_run, focus_char))) = snapshot.selection {
-        if let (Some(&anchor_node), Some(&focus_node)) =
-            (node_ids.get(anchor_run), node_ids.get(focus_run))
-        {
+        if let (Some(&anchor_node), Some(&focus_node)) = (
+            given.get(anchor_run).map(|r| &r.id),
+            given.get(focus_run).map(|r| &r.id),
+        ) {
             builder.parent_node().set_text_selection(TextSelection {
                 anchor: TextPosition {
                     node: anchor_node,
@@ -280,6 +360,7 @@ fn emit_a11y_snapshot(snapshot: A11yTextSnapshot, builder: &mut gpui::A11ySubtre
             });
         }
     }
+    given
 }
 
 /// Maps a local character offset inside a single `TextLayoutRegion` or `SourceRow`
@@ -413,6 +494,10 @@ fn build_preview_runs(
                 let sub_y = hard_line_y + line_height * (sub_ix as f32);
                 let pushed = push_chunked_line_runs(
                     &mut runs,
+                    Origin::Preview(PreviewCharPosition::new(
+                        region.block_ix,
+                        sub_line_char_start,
+                    )),
                     &logical_chars,
                     base_x,
                     sub_y,
@@ -519,7 +604,7 @@ fn build_preview_runs(
     }
 
     let mapped_selection = match (anchor_pos, head_pos) {
-        (Some(a), Some(h)) if a != h => Some((a, h)),
+        (Some(a), Some(h)) => Some((a, h)),
         _ => None,
     };
 
@@ -536,7 +621,7 @@ fn build_source_runs(
     selection: Option<(usize, usize)>,
     selection_reversed: bool,
     caret_offset: usize,
-    total_lines: usize,
+    display: &super::DisplayLines,
     scale: f32,
 ) -> (
     Vec<A11yRun>,
@@ -595,12 +680,18 @@ fn build_source_runs(
             char_count += 1;
         }
 
-        let next_diff_line = rows
-            .get(ix + 1)
-            .is_some_and(|next| next.visual.physical_line_idx != row.visual.physical_line_idx);
-        let is_last_visible_eof =
-            ix + 1 == rows.len() && row.visual.physical_line_idx + 1 >= total_lines;
-        let append_nl = next_diff_line || (ix + 1 == rows.len() && !is_last_visible_eof);
+        // The viewport can end halfway through a soft-wrapped line.
+        // Do not expose a phantom newline that would select a hidden character.
+        let phys = row.visual.physical_line_idx;
+        let append_nl = rows.get(ix + 1).map_or_else(
+            || {
+                phys + 1 < display.len()
+                    && display.get(phys).is_some_and(|text| {
+                        row.visual.char_start + char_count == text.chars().count()
+                    })
+            },
+            |next| next.visual.physical_line_idx != phys,
+        );
 
         let end_x = logical_chars
             .last()
@@ -616,6 +707,7 @@ fn build_source_runs(
 
         let pushed = push_chunked_line_runs(
             &mut runs,
+            Origin::Source(row.offset),
             &logical_chars,
             row_left,
             row_top,
@@ -680,7 +772,120 @@ fn build_source_runs(
     (runs, mapped, visible_sel_bounds, collected_selected)
 }
 
+// AccessKit positions count the scalar lengths we emitted. Keep a caret
+// outside combining sequences, flags and joined emoji, including across runs.
+fn snap_column(text: &str, column: usize) -> usize {
+    if text.is_ascii() {
+        return column.min(text.len());
+    }
+    let mut start = 0;
+    for cluster in text.graphemes(true) {
+        let end = start + cluster.chars().count();
+        if column < end {
+            break;
+        }
+        start = end;
+    }
+    start
+}
+
 impl WorkspaceView {
+    fn a11y_preview_active(&self) -> bool {
+        self.block_edit.is_none()
+            && (self.state.view_mode == ViewMode::Preview
+                || (self.state.view_mode == ViewMode::Split && self.preview_focused))
+    }
+
+    fn a11y_version(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        self.state.active.hash(&mut hash);
+        self.state.editor.revision.hash(&mut hash);
+        self.state.doc().parse_revision().hash(&mut hash);
+        std::mem::discriminant(&self.state.view_mode).hash(&mut hash);
+        self.a11y_preview_active().hash(&mut hash);
+        self.block_edit
+            .as_ref()
+            .map(|edit| (edit.start_line, edit.tail, edit.start_offset))
+            .hash(&mut hash);
+        self.source_composition.is_some().hash(&mut hash);
+        hash.finish()
+    }
+
+    fn a11y_source_offset(&self, offset: usize) -> Option<usize> {
+        let editor = &self.state.editor;
+        if offset > editor.char_count {
+            return None;
+        }
+        let (line, col) = editor.position_for_offset(offset);
+        if let Some(edit) = &self.block_edit {
+            if !(edit.start_line..=edit.end_line(editor.lines.len())?).contains(&line) {
+                return None;
+            }
+        }
+        let snapped = snap_column(&editor.lines[line], col.min(editor.line_len(line)));
+        Some(offset - col + snapped)
+    }
+
+    fn apply_a11y_selection(
+        &mut self,
+        version: u64,
+        anchor: Origin,
+        head: Origin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.active.is_none()
+            || self.lightbox.is_open
+            || self.source_composition.is_some()
+            || self.state.pending_close.is_some()
+            || self.state.pending_remove_root.is_some()
+            || self.a11y_version() != version
+        {
+            return;
+        }
+        match (anchor, head) {
+            (Origin::Source(a), Origin::Source(h)) if !self.a11y_preview_active() => {
+                let (Some(a), Some(h)) = (self.a11y_source_offset(a), self.a11y_source_offset(h))
+                else {
+                    return;
+                };
+                self.end_source_drag();
+                self.preview_selection = None;
+                self.state
+                    .editor
+                    .set_selection_offsets(a.min(h), a.max(h), h < a);
+                if a == h {
+                    self.state.editor.clear_selection();
+                }
+                window.notify_text_selection_changed(&self.focus_handle);
+            }
+            (Origin::Preview(a), Origin::Preview(h)) if self.a11y_preview_active() => {
+                let snap = |pos: PreviewCharPosition| {
+                    let text = self
+                        .state
+                        .doc()
+                        .parsed
+                        .blocks
+                        .get(pos.block_ix)?
+                        .to_plain_text();
+                    Some(PreviewCharPosition::new(
+                        pos.block_ix,
+                        snap_column(&text, pos.char_offset),
+                    ))
+                };
+                let (Some(a), Some(h)) = (snap(a), snap(h)) else {
+                    return;
+                };
+                self.preview_selection = Some(PreviewSelection::new(a, h));
+            }
+            _ => return,
+        }
+        self.stop_auto_scroll(cx);
+        self.end_preview_selection();
+        cx.notify();
+    }
+
     fn a11y_document_label(&self) -> String {
         self.state
             .doc()
@@ -698,8 +903,25 @@ impl WorkspaceView {
         regions.sort_by_key(|r| (r.block_ix, r.flat_char_offset));
 
         let selection = self.preview_selection;
+        let mut blocks = Vec::new();
         let canonical = selection
-            .map(|sel| serialize_preview_selection(&self.state.doc().parsed, sel))
+            .map(|sel| {
+                let (a, b) = sel.normalized();
+                self.state.doc().parsed.extract_plain_text_with_offsets(
+                    a.block_ix,
+                    a.char_offset,
+                    b.block_ix,
+                    b.char_offset,
+                    |byte, block, offset| {
+                        if byte < MAX_A11Y_FALLBACK_BYTES {
+                            blocks.push((
+                                byte,
+                                Origin::Preview(PreviewCharPosition::new(block, offset)),
+                            ));
+                        }
+                    },
+                )
+            })
             .filter(|s| !s.is_empty());
 
         let (mut runs, mut mapped_sel, visible_sel_bounds, collected) =
@@ -709,8 +931,13 @@ impl WorkspaceView {
             let exact_match = mapped_sel.is_some() && collected == *exact_text;
             if !exact_match {
                 let fallback_bounds = visible_sel_bounds.or(Some(bounds));
-                let (fallback_runs, end_pos) =
-                    build_fallback_runs(exact_text, fallback_bounds, scale);
+                let (fallback_runs, end_pos) = build_fallback_runs(
+                    exact_text,
+                    blocks.first()?.1,
+                    &blocks,
+                    fallback_bounds,
+                    scale,
+                );
                 let reversed = selection.is_some_and(|s| s.head < s.anchor);
                 runs = fallback_runs;
                 mapped_sel = if reversed {
@@ -719,8 +946,6 @@ impl WorkspaceView {
                     Some(((0, 0), end_pos))
                 };
             }
-        } else {
-            mapped_sel = None;
         }
 
         if runs.is_empty() {
@@ -753,7 +978,7 @@ impl WorkspaceView {
             .state
             .editor
             .offset_for_position(self.state.editor.cursor());
-        let total_lines = self.source_display_lines().len();
+        let display = self.source_display_lines();
 
         let canonical = selection
             .filter(|(s, e)| s < e)
@@ -761,7 +986,7 @@ impl WorkspaceView {
             .filter(|s| !s.is_empty());
 
         let (mut runs, mut mapped_sel, visible_sel_bounds, collected) =
-            build_source_runs(&rows, selection, reversed, caret, total_lines, scale);
+            build_source_runs(&rows, selection, reversed, caret, &display, scale);
 
         if let Some(ref exact_text) = canonical {
             let truncated = truncate_utf8_boundary(exact_text, MAX_A11Y_FALLBACK_BYTES);
@@ -770,8 +995,13 @@ impl WorkspaceView {
                 && mapped_sel.is_some_and(|(a, b)| a != b);
             if !exact_match {
                 let fallback_bounds = visible_sel_bounds.or(Some(bounds));
-                let (fallback_runs, end_pos) =
-                    build_fallback_runs(truncated, fallback_bounds, scale);
+                let (fallback_runs, end_pos) = build_fallback_runs(
+                    truncated,
+                    Origin::Source(selection?.0),
+                    &[],
+                    fallback_bounds,
+                    scale,
+                );
                 runs = fallback_runs;
                 mapped_sel = if reversed {
                     Some((end_pos, (0, 0)))
@@ -798,19 +1028,14 @@ impl WorkspaceView {
     pub(super) fn render_a11y_text_bridge(
         &self,
         window: &Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         crate::platform::install_macos_a11y_focus_forwarder();
         if !window.is_a11y_active() || self.state.active.is_none() || self.lightbox.is_open {
             return None;
         }
 
-        let preview_active = self.state.view_mode == ViewMode::Preview
-            || (self.state.view_mode == ViewMode::Split
-                && self.preview_focused
-                && self.block_edit.is_none());
-
-        let snapshot = if preview_active {
+        let snapshot = if self.a11y_preview_active() {
             self.build_preview_a11y_snapshot(window)
         } else {
             self.build_source_a11y_snapshot(window)
@@ -821,6 +1046,10 @@ impl WorkspaceView {
             && self.state.pending_close.is_none()
             && self.state.pending_remove_root.is_none();
 
+        let version = self.a11y_version();
+        let given = Rc::new(OnceCell::new());
+        let emitted = given.clone();
+        let view = cx.weak_entity();
         let id = snapshot.id;
         let role = snapshot.role;
         let bounds = snapshot.bounds;
@@ -835,8 +1064,109 @@ impl WorkspaceView {
                 .w(bounds.size.width)
                 .h(bounds.size.height)
                 .when(claim_focus, |el| el.aria_active_descendant())
-                .a11y_synthetic_children(move |builder| emit_a11y_snapshot(snapshot, builder))
+                .a11y_synthetic_children(move |builder| {
+                    let _ = emitted.set(emit_a11y_snapshot(snapshot, builder, version));
+                })
+                .on_a11y_action(
+                    gpui::AccessibleAction::SetTextSelection,
+                    move |data, window, cx| {
+                        let (
+                            Some(gpui::accesskit::ActionData::SetTextSelection(selection)),
+                            Some(runs),
+                        ) = (data, given.get())
+                        else {
+                            return;
+                        };
+                        let (Some(a), Some(h)) = (
+                            resolve(runs, selection.anchor),
+                            resolve(runs, selection.focus),
+                        ) else {
+                            return;
+                        };
+                        let _ = view.update(cx, |ws, cx| {
+                            ws.apply_a11y_selection(version, a, h, window, cx)
+                        });
+                    },
+                )
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use zmark_core::document::Document;
+
+    #[test]
+    fn preview_fallback_maps_chunks_and_rejects_unknown_positions() {
+        let first = Origin::Preview(PreviewCharPosition::new(2, 7));
+        let second = Origin::Preview(PreviewCharPosition::new(4, 0));
+        let prefix = "中".repeat(260) + "\n\n";
+        let (runs, _) = build_fallback_runs(
+            &format!("{prefix}尾"),
+            first,
+            &[(0, first), (prefix.len(), second)],
+            None,
+            1.,
+        );
+        assert_eq!(runs[1].origin, first.advance(255));
+        assert_eq!(runs.last().unwrap().origin, second);
+        let given: Vec<_> = runs
+            .iter()
+            .enumerate()
+            .map(|(i, r)| GivenRun {
+                id: NodeId(i as u64),
+                origin: r.origin,
+                len: r.lengths.len(),
+                newline: r.text.ends_with('\n'),
+            })
+            .collect();
+        let pos = |node, character_index| TextPosition {
+            node: NodeId(node),
+            character_index,
+        };
+        assert_eq!(resolve(&given, pos(2, 1)), Some(second));
+        assert_eq!(resolve(&given, pos(0, 256)), None);
+        assert_eq!(resolve(&given, pos(99, 0)), None);
+    }
+
+    #[gpui::test]
+    fn reverse_selection_caret_and_stale_actions(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut state =
+                AppState::new_isolated(Document::new_scratch_with_text("甲👩‍💻乙".into()));
+            state.view_mode = ViewMode::Source;
+            WorkspaceView::new(state, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |ws, cx| {
+                let version = ws.a11y_version();
+                let set = |ws: &mut WorkspaceView,
+                           a,
+                           h,
+                           window: &mut Window,
+                           cx: &mut Context<WorkspaceView>| {
+                    ws.apply_a11y_selection(
+                        version,
+                        Origin::Source(a),
+                        Origin::Source(h),
+                        window,
+                        cx,
+                    );
+                };
+                set(ws, 4, 2, window, cx);
+                assert_eq!(ws.state.editor.selected_text().as_deref(), Some("👩‍💻"));
+                assert!(ws.state.editor.selection_reversed());
+                set(ws, 1, 1, window, cx);
+                assert_eq!(ws.state.editor.cursor(), (0, 1));
+                assert!(ws.state.editor.selection().is_none());
+                ws.state.editor.insert_text("新");
+                let cursor = ws.state.editor.cursor();
+                set(ws, 0, 0, window, cx);
+                assert_eq!(ws.state.editor.cursor(), cursor);
+            });
+        });
     }
 }

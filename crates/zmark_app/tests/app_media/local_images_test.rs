@@ -170,7 +170,7 @@ fn input_decode_and_svg_budgets_fail_with_reasons() {
             true,
         ),
         (
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="2001" height="20"/>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000001" height="20"/>"#,
             false,
         ),
         (
@@ -190,6 +190,50 @@ fn input_decode_and_svg_budgets_fail_with_reasons() {
             assert_eq!(std::fs::read(image.path()).unwrap(), body.as_bytes());
         }
     }
+}
+
+#[test]
+fn oversized_svg_keeps_natural_size_but_only_allocates_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.svg");
+    for (w, h) in [(2001, 20), (22400, 11600)] {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="red"/></svg>"#
+        );
+        std::fs::write(&path, &svg).unwrap();
+        let image = load_image(path.to_str().unwrap(), None).unwrap();
+        assert_eq!(image.natural_size, (w as f32, h as f32));
+        assert_eq!(
+            (image.width, image.height),
+            fit_within(w, h, MAX_TEXTURE_SIDE)
+        );
+        assert_eq!(
+            image.decoded_bytes,
+            check_dimensions(image.width, image.height).unwrap()
+        );
+        assert_eq!(std::fs::read_to_string(image.path()).unwrap(), svg);
+        assert_eq!(
+            &image.render.as_ref().unwrap().as_bytes(0).unwrap()[..4],
+            &[0, 0, 255, 255]
+        );
+    }
+}
+
+#[test]
+fn drawio_switch_paints_the_png_fallback_over_the_light_canvas() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("文字.drawio.svg");
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">
+        <rect width="10" height="10" style="fill: light-dark(#ffffff, var(--dark, #121212));"/>
+        <switch>
+          <foreignObject requiredFeatures="http://www.w3.org/TR/SVG11/feature#Extensibility" width="10" height="10"/>
+          <image width="5" height="5" xlink:href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="/>
+        </switch></svg>"##;
+    std::fs::write(&path, svg).unwrap();
+    let image = load_image(path.to_str().unwrap(), None).unwrap();
+    let pixels = image.render.as_ref().unwrap().as_bytes(0).unwrap();
+    assert_eq!(&pixels[84..88], &[0, 0, 255, 255]);
+    assert_eq!(&pixels[pixels.len() - 4..], &[255; 4]);
 }
 
 #[test]

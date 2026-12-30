@@ -67,7 +67,7 @@ flowchart LR
 | 层级 | 核心组件 | 在 ZMark 中的职责 |
 | --- | --- | --- |
 | **语言与工具链** | **Rust `1.100.0`** | 统一产出 macOS、Windows 与 Linux 原生二进制（版本由 `rust-toolchain.toml` 锁定）。 |
-| **桌面 UI 引擎** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
+| **桌面 UI 引擎** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.2.0`) | GPU 硬件加速窗口绘制、跨平台文字排版、动作级快捷键分发与取色器组件。 |
 | **Markdown 与同步锚点** | **`pulldown-cmark 0.13`** (SIMD) | 高性能 CommonMark / GFM 解析并生成源码行锚点，驱动分屏平滑对齐滚动。 |
 | **代码语法高亮** | **`syntect 5.3`** + **`two-face 0.5.2`** | 覆盖主流编程语言与标记语言高亮（macOS 启用 `onig`，Windows/Linux 启用 `fancy-regex`）。 |
 | **Mermaid 与矢量渲染** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | 本地将 Mermaid 转为 SVG（附带仓库内中文 UTF-8 修复补丁）并按显示尺寸 HiDPI 栅格化。 |
@@ -83,6 +83,7 @@ ZMark/
 │   ├── zmark_app/         # GPUI 桌面工作台、源码/分屏/预览、侧栏与大纲、灯箱与设置窗口
 │   └── release_tool/      # 发行打包与签名更新清单工具
 ├── vendor/
+│   ├── resvg/                   # 高倍缩放 SVG 无滤镜图层可见区裁剪补丁
 │   ├── rusty-mermaid-dagre/     # 复合分组标题间距与 Dagre 布局留白修正
 │   └── rusty-mermaid-diagrams/  # 修复 Mermaid 非 ASCII / 中文字符切片越界问题的本地补丁
 ├── packaging/             # macOS Bundle、Windows Inno Setup 与 Linux 桌面打包配置
@@ -94,7 +95,7 @@ ZMark/
 
 ## 下载与安装
 
-**稳定版 `v0.2.23`** 升级至官方 GPUI 0.3.0 与 `gpui-component` 1.1.0，新增侧边栏与分屏比例记忆、可选自动滚动、显示帧驱动滚动动画、AccessKit 跨平台正文辅助功能与第三方划词取词支持、本地 SVG 现代 CSS 归一化（`var()`、`color-mix()`、`:is()`/`:where()`/`:root`、`currentcolor`），并优化图文混排选区、编辑器局部更新、后台磁盘检查提示降噪与 Windows 路径显示，包含 `v0.2.23-beta.1`–`beta.4` 的全部功能。[版本更新说明](docs/releases/v0.2.23.md)
+**稳定版 `v0.2.24`** 升级 GPUI Kit 至 `1.2.0`，改善大尺寸 SVG 预览与灯箱拖动/缩放清晰度（无滤镜图层按可见区裁剪），支持 draw.io 内嵌 PNG 标签，修复侧边栏单独打开文件与重新加入文件夹时的显示逻辑，优化编辑器 UTF-8 流式换行、可见行优先重排与缩放锚定，尊重原生窗口菜单与系统滚动条偏好，并将 AccessKit 文本选区精确映射回源码、行内与预览位置。包含 `v0.2.24-beta.1`–`beta.2` 的全部功能。[版本更新说明](docs/releases/v0.2.24.md)
 
 macOS 和 Windows 用户可在「设置 → 关于」检查更新，并可通过「接收 Beta 测试版更新」订阅后续测试版。
 

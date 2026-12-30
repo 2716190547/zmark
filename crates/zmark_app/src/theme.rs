@@ -38,7 +38,11 @@ fn readable<const N: usize>(fg: Hsla, backgrounds: [Hsla; N], minimum: f64) -> H
 pub fn init_components(cx: &mut App) {
     if !cx.has_global::<gpui_component::Theme>() {
         gpui_component::init(cx);
-        gpui_component::Theme::set_scrollbar_mode(gpui_component::scroll::ScrollbarMode::Hover, cx);
+        // Keep hover discovery for auto-hidden scrollbars and respect system Always.
+        use gpui_component::{scroll::ScrollbarMode, Theme};
+        if Theme::global(cx).scrollbar_mode == ScrollbarMode::Scrolling {
+            Theme::set_scrollbar_mode(ScrollbarMode::Hover, cx);
+        }
         cx.bind_keys([KeyBinding::new(
             "escape",
             crate::actions::CancelRename,
@@ -79,7 +83,7 @@ fn sync_component_font(cx: &mut App) {
 }
 
 pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window, cx: &mut App) {
-    use gpui_component::{scroll::ScrollbarMode, Theme, ThemeMode};
+    use gpui_component::{Theme, ThemeMode};
     let mode = if theme.is_dark {
         ThemeMode::Dark
     } else {
@@ -107,13 +111,9 @@ pub fn sync_component_theme(theme: &ThemeColors, zoom: f32, window: &mut Window,
     colors.scrollbar_thumb = theme.text_muted.opacity(0.45);
     colors.scrollbar_thumb_hover = theme.text_muted.opacity(0.75);
     let rem_size = px(crate::views::BASE_REM_SIZE * zoom);
-    if colors != Theme::global(cx).colors
-        || Theme::global(cx).scrollbar_mode != ScrollbarMode::Hover
-        || Theme::global(cx).font_size != rem_size
-    {
+    if colors != Theme::global(cx).colors || Theme::global(cx).font_size != rem_size {
         Theme::update(cx, |native| {
             native.colors = colors;
-            native.scrollbar_mode = ScrollbarMode::Hover;
             native.font_size = rem_size;
         });
     }

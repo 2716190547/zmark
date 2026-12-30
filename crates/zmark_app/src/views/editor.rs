@@ -815,7 +815,6 @@ impl DocumentLayoutCache {
         };
         self.entries = new_entries;
 
-        let mut visual_lines = Vec::new();
         let mut offset = 0;
         self.line_offsets = Arc::new(
             self.entries
@@ -831,6 +830,11 @@ impl DocumentLayoutCache {
                 })
                 .collect(),
         );
+        self.visual_lines()
+    }
+
+    pub(crate) fn visual_lines(&self) -> Vec<VisualLine> {
+        let mut visual_lines = Vec::with_capacity(self.entries.len());
         for (phys_idx, entry) in self.entries.iter().enumerate() {
             for (subline_idx, span) in entry.spans.iter().enumerate() {
                 visual_lines.push(VisualLine {
@@ -855,6 +859,93 @@ impl DocumentLayoutCache {
     }
 }
 
+/// Geometry-only rewrap. Unvisited rows keep their old spans as estimates.
+/// Text offsets and fence membership stay valid for the entire pass.
+pub(crate) struct Reflow {
+    pending: Vec<bool>,
+    next: usize,
+    font_changed: bool,
+}
+
+impl Reflow {
+    pub(crate) fn new(count: usize, font_changed: bool, previous: Option<Self>) -> Self {
+        Self {
+            pending: vec![true; count],
+            next: 0,
+            // A resize can interrupt a font change before all widths are current.
+            font_changed: font_changed || previous.is_some_and(|pass| pass.font_changed),
+        }
+    }
+
+    /// Returns whether the visual row index needs rebuilding.
+    pub(crate) fn step(
+        &mut self,
+        cache: &mut DocumentLayoutCache,
+        lines: &[String],
+        visible: std::ops::Range<usize>,
+        text_system: &gpui::WindowTextSystem,
+        width: f32,
+        font_size: f32,
+    ) -> bool {
+        let start = std::time::Instant::now();
+        let mut mono = None;
+        let mut changed = false;
+        let mut shaped = 0;
+        let mut wrap = |i: usize| {
+            let old = &mut cache.entries[i];
+            if !self.font_changed && old.natural_width_px <= width {
+                if old.spans.len() > 1 {
+                    let last = old.spans.last().unwrap();
+                    old.spans[0].char_len = last.char_start + last.char_len;
+                    old.spans.truncate(1);
+                    changed = true;
+                }
+                return;
+            }
+            let entry = shape_single_line_with_budget(
+                text_system,
+                i,
+                &lines[i],
+                old.is_fenced,
+                lines.len(),
+                width,
+                font_size,
+                &mut mono,
+            );
+            changed |= old.spans != entry.spans;
+            *old = entry;
+            shaped += 1;
+        };
+        for i in visible {
+            if self.pending[i] {
+                wrap(i);
+                self.pending[i] = false;
+            }
+        }
+        // Always advance at least one row even after an expensive viewport.
+        while self.next < lines.len() {
+            let i = self.next;
+            self.next += 1;
+            if self.pending[i] {
+                wrap(i);
+                self.pending[i] = false;
+                if start.elapsed() >= std::time::Duration::from_millis(4) {
+                    break;
+                }
+            }
+        }
+        cache.metrics = VisualLayoutMetrics {
+            shaped_lines_count: shaped,
+            reused_lines_count: lines.len() - shaped,
+        };
+        changed
+    }
+
+    pub(crate) fn finished(&self) -> bool {
+        self.next == self.pending.len()
+    }
+}
+
 /// Computes the horizontal pixel offset where the cursor should be rendered for `char_col`
 /// within `subline_str` using GPUI's text system and actual font metrics.
 #[allow(dead_code)]
@@ -876,52 +967,62 @@ pub fn slice_tokens_for_visual_subline(
     sub_start: usize,
     sub_len: usize,
 ) -> Vec<MarkdownToken> {
-    if tokens.is_empty() || sub_len == 0 {
-        return Vec::new();
-    }
-    let sub_end = sub_start + sub_len;
-    let mut sliced = Vec::new();
-    let mut tok_start = 0;
+    TokenCursor::default().slice(tokens, sub_start, sub_len)
+}
 
-    for tok in tokens {
-        let tok_char_count = tok.text.chars().count();
-        let tok_end = tok_start + tok_char_count;
+/// One cursor per physical line. Adjacent visual rows resume at the last
+/// UTF-8 boundary, even when a single token spans the entire viewport.
+#[derive(Default)]
+pub(crate) struct TokenCursor {
+    token: usize,
+    byte: usize,
+    column: usize,
+}
 
-        if tok_end > sub_start && tok_start < sub_end {
-            let c_start = sub_start.saturating_sub(tok_start);
-            let c_end = (sub_end.saturating_sub(tok_start)).min(tok_char_count);
-            if c_end > c_start {
-                let sub_text: String = tok
-                    .text
-                    .chars()
-                    .skip(c_start)
-                    .take(c_end - c_start)
-                    .collect();
-                let kind = match tok.kind {
-                    MarkdownTokenKind::InlineCode => {
-                        let is_start = c_start == 0;
-                        let is_end = c_end == tok_char_count;
-                        if is_start && is_end {
-                            MarkdownTokenKind::InlineCode
-                        } else if is_start {
-                            MarkdownTokenKind::InlineCodeSplitLeft
-                        } else if is_end {
-                            MarkdownTokenKind::InlineCodeSplitRight
-                        } else {
-                            MarkdownTokenKind::InlineCode
-                        }
+impl TokenCursor {
+    pub(crate) fn slice(
+        &mut self,
+        tokens: &[MarkdownToken],
+        start: usize,
+        len: usize,
+    ) -> Vec<MarkdownToken> {
+        if start < self.column {
+            *self = Self::default();
+        }
+        let end = start.saturating_add(len);
+        let mut result = Vec::new();
+        while self.column < end && self.token < tokens.len() {
+            let token = &tokens[self.token];
+            let mut chars = token.text[self.byte..].chars();
+            if self.column < start {
+                self.column += chars.by_ref().take(start - self.column).count();
+            }
+            let from = token.text.len() - chars.as_str().len();
+            self.column += chars.by_ref().take(end - self.column).count();
+            self.byte = token.text.len() - chars.as_str().len();
+            let finished = self.byte == token.text.len();
+            if self.byte > from {
+                let kind = match (&token.kind, from == 0, finished) {
+                    (MarkdownTokenKind::InlineCode, true, false) => {
+                        MarkdownTokenKind::InlineCodeSplitLeft
                     }
-                    _ => tok.kind.clone(),
+                    (MarkdownTokenKind::InlineCode, false, true) => {
+                        MarkdownTokenKind::InlineCodeSplitRight
+                    }
+                    _ => token.kind.clone(),
                 };
-                sliced.push(MarkdownToken {
-                    text: sub_text,
+                result.push(MarkdownToken {
+                    text: token.text[from..self.byte].to_owned(),
                     kind,
                 });
             }
+            if finished {
+                self.token += 1;
+                self.byte = 0;
+            }
         }
-        tok_start = tok_end;
+        result
     }
-    sliced
 }
 
 pub(crate) fn append_source_row_layers(
@@ -1117,6 +1218,7 @@ pub fn render_editor_pane(
                     }
                 }
 
+                let mut token_cursor = TokenCursor::default();
                 let mut cached_phys_tokens: Option<(usize, Vec<MarkdownToken>)> = None;
                 range
                     .map(|vis_idx| {
@@ -1164,6 +1266,7 @@ pub fn render_editor_pane(
                                             &block_spans,
                                         )
                                     };
+                                token_cursor = TokenCursor::default();
                                 cached_phys_tokens = Some((phys_idx, tokens));
                                 &cached_phys_tokens.as_ref().unwrap().1
                             }
@@ -1173,8 +1276,7 @@ pub fn render_editor_pane(
                         } else {
                             (0, phys_line_str.chars().count())
                         };
-                        let tokens =
-                            slice_tokens_for_visual_subline(phys_tokens, sub_start, sub_len);
+                        let tokens = token_cursor.slice(phys_tokens, sub_start, sub_len);
 
                         let row_h = calculate_line_row_height(font_size, sanitized_lh);
                         let click_left = list_source.clone();
@@ -1427,8 +1529,24 @@ pub fn render_editor_pane(
 }
 
 #[cfg(test)]
-mod gutter_tests {
-    use super::gutter_visible;
+mod tests {
+    use super::{gutter_visible, tokenize_inline, MarkdownTokenKind, TokenCursor};
+
+    #[test]
+    fn token_cursor_resumes_inside_utf8_and_rewinds_for_earlier_rows() {
+        let prefix = "中🙂".repeat(4096);
+        let tokens = tokenize_inline(&format!("{prefix}`甲🙂乙`尾"));
+        let mut cursor = TokenCursor::default();
+        let left = cursor.slice(&tokens, 8191, 3);
+        assert_eq!(left[0].text, "🙂");
+        assert_eq!(left[1].text, "`甲");
+        assert_eq!(left[1].kind, MarkdownTokenKind::InlineCodeSplitLeft);
+        let right = cursor.slice(&tokens, 8194, 4);
+        assert_eq!(right[0].text, "🙂乙`");
+        assert_eq!(right[0].kind, MarkdownTokenKind::InlineCodeSplitRight);
+        assert_eq!(right[1].text, "尾");
+        assert_eq!(cursor.slice(&tokens, 0, 2)[0].text, "中🙂");
+    }
 
     #[test]
     fn line_numbers_follow_the_preference_and_first_subline() {

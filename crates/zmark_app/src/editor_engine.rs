@@ -55,39 +55,20 @@ where
     F: FnMut(usize, char) -> f32,
 {
     let max_width = max_width.max(1.0);
-    let chars: Vec<char> = line_str.chars().collect();
-    if chars.is_empty() {
-        return vec![VisualLine {
-            physical_line_idx,
-            subline_idx: 0,
-            char_start: 0,
-            char_len: 0,
-            is_first: true,
-        }];
-    }
-
+    let mut remaining = line_str;
     let mut visual_lines = Vec::new();
     let mut subline_idx = 0;
     let mut char_start = 0;
     let mut current_idx = 0;
     let mut current_width = 0.0;
-    let mut last_break_char = None;
+    // Remember the UTF-8 suffix at a word boundary so wrapping can rewind
+    // without allocating a second, UTF-32 copy of the physical line.
+    let mut last_break = None;
 
-    while current_idx < chars.len() {
-        let ch = chars[current_idx];
+    while let Some(ch) = remaining.chars().next() {
         let w = char_measure(current_idx, ch);
-
         if current_width + w > max_width && current_width > 0.0 {
-            let break_at = if let Some(b) = last_break_char {
-                if b > char_start && b <= current_idx {
-                    b
-                } else {
-                    current_idx
-                }
-            } else {
-                current_idx
-            };
-
+            let (break_at, suffix) = last_break.take().unwrap_or((current_idx, remaining));
             visual_lines.push(VisualLine {
                 physical_line_idx,
                 subline_idx,
@@ -100,10 +81,11 @@ where
             char_start = break_at;
             current_idx = break_at;
             current_width = 0.0;
-            last_break_char = None;
+            remaining = suffix;
             continue;
         }
 
+        remaining = &remaining[ch.len_utf8()..];
         current_width += w;
         current_idx += 1;
 
@@ -117,19 +99,18 @@ where
             || ch == '.'
             || ch == ';'
         {
-            last_break_char = Some(current_idx);
+            last_break = Some((current_idx, remaining));
         }
     }
 
-    if char_start < chars.len() || visual_lines.is_empty() {
-        visual_lines.push(VisualLine {
-            physical_line_idx,
-            subline_idx,
-            char_start,
-            char_len: chars.len() - char_start,
-            is_first: subline_idx == 0,
-        });
-    }
+    // Empty physical lines also occupy one visual row.
+    visual_lines.push(VisualLine {
+        physical_line_idx,
+        subline_idx,
+        char_start,
+        char_len: current_idx - char_start,
+        is_first: subline_idx == 0,
+    });
 
     visual_lines
 }
@@ -946,6 +927,16 @@ fn trim_stack(stack: &mut Vec<EditorSnapshot>, bytes: &mut usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapping_rewinds_to_the_utf8_boundary_before_a_word() {
+        let rows = wrap_line_to_visual(7, "中abc🙂", 4);
+        let spans: Vec<_> = rows.iter().map(|r| (r.char_start, r.char_len)).collect();
+        assert_eq!(spans, [(0, 1), (1, 3), (4, 1)]);
+        let empty = wrap_line_to_visual(7, "", 4);
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].char_len, 0);
+    }
 
     #[test]
     fn undo_stack_respects_byte_budget() {

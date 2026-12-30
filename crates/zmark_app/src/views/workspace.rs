@@ -15,7 +15,9 @@ use crate::actions::{
 use crate::state::{parse_debounce, AppState, CloseDecision, ViewMode};
 use crate::updater::{PreparedUpdate, UpdateConfig, UpdateStatus};
 use crate::views::editor::render_editor_pane;
-use crate::views::lightbox::{LightboxEffects, LightboxOverlayView, LightboxState};
+use crate::views::lightbox::{
+    LightboxEffects, LightboxOverlayView, LightboxState, SharpMotion, SharpRequest,
+};
 use crate::views::preview::PreviewScrollState;
 use crate::views::settings::SettingsWindowView;
 use crate::views::{ui_px, ui_rem};
@@ -139,6 +141,13 @@ impl Render for WorkspaceCanvasView {
         };
         workspace.update(cx, |ws, ws_cx| ws.render_canvas(window, ws_cx))
     }
+}
+
+struct SourceTop {
+    offset: Pixels,
+    line: usize,
+    column: usize,
+    fraction: f32,
 }
 
 pub struct WorkspaceView {
@@ -268,6 +277,9 @@ pub struct WorkspaceView {
     pub source_autoscroll_task: Option<frame_loop::FrameLoop>,
     source_focus_subscription: Option<Subscription>,
     pub document_layout_cache: crate::views::editor::DocumentLayoutCache,
+    editor_reflow: Option<crate::views::editor::Reflow>,
+    cached_row_height: f32,
+    source_top: Option<SourceTop>,
     pub cached_visual_rev: usize,
     pub cached_visual_width_bits: u64,
     pub cached_visual_font_bits: u32,
@@ -284,11 +296,8 @@ pub struct WorkspaceView {
     pub local_image_task: Option<gpui::Task<()>>,
     /// Crisp re-rasterization of the open SVG lightbox at its current zoom, with its pixel size.
     pub lightbox_sharp: Option<(Arc<gpui::RenderImage>, (u32, u32))>,
-    pub lightbox_sharp_want: (u32, u32),
-    pub(crate) lightbox_sharp_rendered_want: (u32, u32),
-    /// Visible slice the pending/current sharp image covers when the whole diagram is
-    /// over the raster budget; `None` means it covers the whole diagram.
-    pub lightbox_sharp_want_crop: Option<crate::views::lightbox::SharpCrop>,
+    sharp_motion: SharpMotion,
+    last_sharp_request: Option<SharpRequest>,
     pub lightbox_sharp_crop: Option<crate::views::lightbox::SharpCrop>,
     pub lightbox_fallback: Option<Arc<gpui::RenderImage>>,
     pub lightbox_local_image: Option<Arc<crate::local_images::LocalImage>>,
@@ -507,6 +516,9 @@ impl WorkspaceView {
             source_autoscroll_task: None,
             source_focus_subscription: None,
             document_layout_cache: crate::views::editor::DocumentLayoutCache::new(),
+            editor_reflow: None,
+            cached_row_height: 0.,
+            source_top: None,
             cached_visual_rev: usize::MAX,
             cached_visual_width_bits: 0,
             cached_visual_font_bits: 0,
@@ -519,9 +531,8 @@ impl WorkspaceView {
             )),
             local_image_task: None,
             lightbox_sharp: None,
-            lightbox_sharp_want: (0, 0),
-            lightbox_sharp_rendered_want: (0, 0),
-            lightbox_sharp_want_crop: None,
+            sharp_motion: SharpMotion::default(),
+            last_sharp_request: None,
             lightbox_sharp_crop: None,
             lightbox_fallback: None,
             lightbox_local_image: None,
@@ -559,6 +570,7 @@ impl WorkspaceView {
         };
 
         cx.on_release(|view, cx| {
+            view.cancel_lightbox_work();
             let mut images = view.local_images.lock().unwrap();
             for (_, state) in std::mem::take(&mut images.entries) {
                 if let crate::local_images::ImageState::Ready(image) = state {
@@ -758,9 +770,16 @@ impl WorkspaceView {
                         Some(crate::local_images::ImageState::Waiting)
                     )
                 })
-                .map(|url| (images.generation, url.clone(), images.document.clone()))
+                .map(|url| {
+                    (
+                        images.generation,
+                        url.clone(),
+                        images.document.clone(),
+                        images.cancel.clone(),
+                    )
+                })
         };
-        let Some((generation, url, document)) = next else {
+        let Some((generation, url, document, cancel)) = next else {
             return;
         };
         let renderer = cx.svg_renderer();
@@ -769,8 +788,11 @@ impl WorkspaceView {
             let (mut result, candidates) = app
                 .background_executor()
                 .spawn(async move {
-                    let mut result =
-                        crate::local_images::load_image(&load_url, document.as_deref());
+                    let mut result = crate::local_images::load_cancellable(
+                        &load_url,
+                        document.as_deref(),
+                        &cancel,
+                    );
                     // Cap oversized SVGs in preview at MAX_TEXTURE_SIDE (matching raster images);
                     // the unscaled SVG snapshot stays on disk for sharp Lightbox crops.
                     if let Ok(image) = &mut result {
@@ -1342,6 +1364,15 @@ impl WorkspaceView {
         &mut self,
         window: &Window,
     ) -> Arc<Vec<crate::editor_engine::VisualLine>> {
+        self.layout_source(window, false)
+    }
+
+    fn layout_source(
+        &mut self,
+        window: &Window,
+        frame: bool,
+    ) -> Arc<Vec<crate::editor_engine::VisualLine>> {
+        use crate::views::editor::{calculate_line_row_height, Reflow};
         let max_width_px = self.compute_editor_max_width_px(window);
         let font_size = self.editor_font_size();
         let rev = self.state.editor.revision;
@@ -1355,15 +1386,112 @@ impl WorkspaceView {
                     &self.state.doc().parsed.code_blocks,
                 ));
 
-        if !self.cached_visual_lines.is_empty()
-            && self.cached_visual_rev == rev
-            && self.cached_visual_width_bits == width_bits
-            && self.cached_visual_font_bits == font_bits
-            && !ast_blocks_changed
+        let row_height = calculate_line_row_height(font_size, self.state.preferences.line_height);
+        let same_text = self.cached_visual_rev == rev
+            && !self.cached_visual_lines.is_empty()
+            && !ast_blocks_changed;
+        let font_changed = self.cached_visual_font_bits != font_bits;
+        let rewrap = font_changed || self.cached_visual_width_bits != width_bits;
+        if same_text
+            && !rewrap
+            && self.cached_row_height == row_height
+            && (!frame || self.editor_reflow.is_none())
         {
             return self.cached_visual_lines.clone();
         }
 
+        let handle = self.editor_scroll_handle.0.borrow().base_handle.clone();
+        let scroll = handle.offset();
+        // Keep the original character through successive zoom steps. Taking
+        // each newly wrapped row's start would drift left on every step.
+        let previous = self.source_top.take();
+        let anchor = same_text.then(|| {
+            previous
+                .filter(|a| a.offset == scroll.y)
+                .unwrap_or_else(|| {
+                    let top = (-f32::from(scroll.y) / self.cached_row_height.max(1.)).max(0.);
+                    let row = &self.cached_visual_lines
+                        [(top as usize).min(self.cached_visual_lines.len() - 1)];
+                    SourceTop {
+                        offset: scroll.y,
+                        line: row.physical_line_idx,
+                        column: row.char_start,
+                        fraction: top.fract(),
+                    }
+                })
+        });
+        let line_count = self.state.editor.lines.len();
+        if let Some(top) = anchor.as_ref().filter(|_| {
+            frame
+                && self.source_composition.is_none()
+                && self.document_layout_cache.entries.len() == line_count
+        }) {
+            if rewrap {
+                self.editor_reflow = Some(Reflow::new(
+                    line_count,
+                    font_changed,
+                    self.editor_reflow.take(),
+                ));
+            }
+            if let Some(pass) = &mut self.editor_reflow {
+                let height = f32::from(window.viewport_size().height);
+                let rows = (height / row_height).ceil() as usize + 2;
+                let visible = top.line.saturating_sub(2)..(top.line + rows).min(line_count);
+                let cache = &mut self.document_layout_cache;
+                cache.cached_font_bits = font_bits;
+                cache.cached_width_bits = max_width_px.round().to_bits();
+                if pass.step(
+                    cache,
+                    &self.state.editor.lines,
+                    visible,
+                    window.text_system(),
+                    max_width_px,
+                    font_size,
+                ) {
+                    self.cached_visual_lines = Arc::new(cache.visual_lines());
+                    if let Some(drag) = &mut self.source_drag {
+                        drag.column_positions.clear();
+                    }
+                }
+                if pass.finished() {
+                    self.editor_reflow = None;
+                }
+            }
+        } else {
+            // An edit, IME change or synchronous layout must never reuse mixed geometry.
+            if self.editor_reflow.take().is_some() {
+                self.document_layout_cache.entries.clear();
+            }
+            self.refresh_source_layout(window, max_width_px, font_size, ast_blocks_changed);
+        }
+
+        if let Some(mut top) = anchor {
+            if !self.editor_scrollbar_dragging.get() && !self.preview_list.is_scrollbar_dragging() {
+                let (row, _) = crate::editor_engine::physical_to_visual(
+                    top.line,
+                    top.column,
+                    &self.cached_visual_lines,
+                );
+                top.offset = px(-(row as f32 + top.fraction) * row_height);
+                handle.set_offset(point(scroll.x, top.offset));
+                self.source_top = Some(top);
+            }
+        }
+        self.cached_row_height = row_height;
+        self.cached_visual_rev = rev;
+        self.cached_visual_width_bits = width_bits;
+        self.cached_visual_font_bits = font_bits;
+        self.cached_visual_lines.clone()
+    }
+
+    fn refresh_source_layout(
+        &mut self,
+        window: &Window,
+        max_width_px: f32,
+        font_size: f32,
+        ast_blocks_changed: bool,
+    ) {
+        let rev = self.state.editor.revision;
         if !self.state.parse_is_stale() {
             if ast_blocks_changed || self.source_code_blocks.is_empty() {
                 self.source_code_blocks = self.state.doc().parsed.code_blocks.clone();
@@ -1388,12 +1516,7 @@ impl WorkspaceView {
             max_width_px,
             font_size,
         );
-        let lines_arc = Arc::new(lines);
-        self.cached_visual_rev = rev;
-        self.cached_visual_width_bits = width_bits;
-        self.cached_visual_font_bits = font_bits;
-        self.cached_visual_lines = lines_arc.clone();
-        lines_arc
+        self.cached_visual_lines = Arc::new(lines);
     }
 
     pub fn process_visible_syntax_defer(&mut self, cx: &mut Context<Self>) {
@@ -2367,7 +2490,6 @@ impl WorkspaceView {
             .child(
                 gpui_component::scroll::Scrollbar::vertical(handle)
                     .id(id)
-                    .mode(gpui_component::scroll::ScrollbarMode::Hover)
                     .viewport_from_layout()
                     .styles(|styles| {
                         styles
@@ -2399,18 +2521,12 @@ impl WorkspaceView {
     /// Reclaims GPU texture memory by dropping any active HiDPI lightbox image.
     pub fn on_document_swapped(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
         self.finish_auto_scroll();
+        self.cached_visual_rev = usize::MAX;
         // The open block belongs to the outgoing document.
         self.discard_block_edit();
         self.release_hidden_diagrams = true;
         self.reveal_active_tab();
-        self.lightbox_sharp_task = None;
-        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        self.lightbox_sharp_rendered_want = (0, 0);
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
-        self.lightbox_sharp_crop = None;
+        self.reset_lightbox_work();
         if let Some((image, _)) = self.lightbox_sharp.take() {
             drop_image_with_optional_window(cx, image, window.as_deref_mut(), self.window_handle);
         }
@@ -2808,133 +2924,151 @@ impl WorkspaceView {
         self.lightbox_overlay.update(cx, |_, cx| cx.notify());
     }
 
-    /// Drops the crisp re-render and cancels any pending one.
-    fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
+    fn cancel_lightbox_work(&mut self) {
         self.lightbox_sharp_task = None;
+        self.sharp_motion.wake = None;
         if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.store(true, Ordering::Relaxed);
         }
-        self.lightbox_sharp_rendered_want = (0, 0);
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
+    }
+
+    fn reset_lightbox_work(&mut self) {
+        self.cancel_lightbox_work();
+        self.sharp_motion = SharpMotion::default();
+        self.last_sharp_request = None;
         self.lightbox_sharp_crop = None;
+    }
+
+    fn clear_lightbox_sharp(&mut self, window: &mut Window, cx: &mut App) {
+        self.reset_lightbox_work();
         if let Some((image, _)) = self.lightbox_sharp.take() {
             crate::views::lightbox::drop_image_from_atlas(cx, image, window);
         }
     }
 
-    /// After zoom settles, re-rasterizes the SVG at zoom x screen scale so enlarged
-    /// diagrams stay sharp. The old image stays on screen until the new one is ready.
+    fn sharp_ready(&self, request: SharpRequest, scale: f32) -> bool {
+        // An exact match also terminates retries for filter-limited output.
+        if self.last_sharp_request == Some(request) {
+            return true;
+        }
+        match (self.lightbox_sharp_crop, request.crop) {
+            (Some(current), Some(wanted)) => crate::views::lightbox::sharp_crop_covers_viewport(
+                &self.lightbox,
+                scale,
+                current,
+                wanted,
+            ),
+            _ => false,
+        }
+    }
+
+    /// The task slot holds either one wake-up or one rasterization. The view
+    /// itself stores the latest position, so no queue of stale crops is needed.
     pub(crate) fn schedule_lightbox_sharp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let scale_factor = window.scale_factor();
-        let crop = crate::views::lightbox::sharp_crop(&self.lightbox, scale_factor);
-        let want = match crop {
-            Some(crop) => crop.px,
-            None => crate::views::lightbox::sharp_target_px(&self.lightbox, scale_factor),
-        };
-        let effective_fallback = self.lightbox_fallback.as_ref().or_else(|| {
+        let scale = window.scale_factor();
+        let full = SharpRequest::new(&self.lightbox, scale);
+        let fallback = self.lightbox_fallback.as_ref().or_else(|| {
             self.lightbox_local_image
                 .as_ref()
                 .and_then(|img| img.render.as_ref())
         });
-        // Reuse the already-decoded preview raster when it covers the actual display need.
-        let fallback_covers_want = crop.is_none()
-            && effective_fallback.is_some_and(|fb| {
-                let s = fb.size(0);
-                crate::views::lightbox::fallback_covers_sharp_target(
-                    &self.lightbox,
-                    scale_factor,
-                    (s.width.0, s.height.0),
-                )
-            });
-        if want == (0, 0) || fallback_covers_want {
-            if self.lightbox_sharp.is_some() || self.lightbox_sharp_task.is_some() {
-                self.clear_lightbox_sharp(window, cx);
-            }
-            return;
-        }
-        if self.lightbox.is_dragging
-            && (self.lightbox_sharp.is_some() || effective_fallback.is_some())
+        if full.px == (0, 0)
+            || (full.crop.is_none()
+                && fallback.is_some_and(|fb| {
+                    let s = fb.size(0);
+                    crate::views::lightbox::fallback_covers_sharp_target(
+                        &self.lightbox,
+                        scale,
+                        (s.width.0, s.height.0),
+                    )
+                }))
         {
-            self.lightbox_sharp_task = None;
-            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            self.lightbox_sharp_want = (0, 0);
-            self.lightbox_sharp_want_crop = None;
+            self.clear_lightbox_sharp(window, cx);
             return;
         }
-        if let (Some(wanted_crop), Some(current_crop)) = (crop, self.lightbox_sharp_crop) {
-            if self.lightbox_sharp.is_some()
-                && crate::views::lightbox::sharp_crop_covers_viewport(
-                    &self.lightbox,
-                    scale_factor,
-                    current_crop,
-                    wanted_crop,
-                )
-            {
-                self.lightbox_sharp_task = None;
-                if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+
+        let now = cx.background_executor().now();
+        self.sharp_motion.sample(&self.lightbox, now);
+        if self.sharp_ready(full, scale) {
+            self.cancel_lightbox_work();
+            return;
+        }
+        if self.lightbox_sharp_cancel.is_some() {
+            // Completion wakes the overlay even when the result is obsolete.
+            return;
+        }
+        let mut request = full;
+        if let Some(idle) = self.sharp_motion.idle_deadline(now) {
+            request = full.moving(&self.lightbox, scale, &self.sharp_motion);
+            let wake = if self.sharp_ready(request, scale) {
+                idle
+            } else {
+                self.sharp_motion.next_refresh(now).min(idle)
+            };
+            if wake > now {
+                if self.sharp_motion.wake.is_some_and(|t| t <= wake) {
+                    return;
                 }
-                self.lightbox_sharp_want = self.lightbox_sharp_rendered_want;
-                self.lightbox_sharp_want_crop = Some(current_crop);
+                self.sharp_motion.wake = Some(wake);
+                let timer = cx.background_executor().timer(wake - now);
+                self.lightbox_sharp_task = Some(cx.spawn(async move |this, cx| {
+                    timer.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.sharp_motion.wake = None;
+                        this.lightbox_sharp_task = None;
+                        this.notify_lightbox(cx);
+                    });
+                }));
                 return;
             }
-        }
-        let current = self
-            .lightbox_sharp
-            .as_ref()
-            .map(|_| self.lightbox_sharp_rendered_want);
-        let pending = want == self.lightbox_sharp_want && crop == self.lightbox_sharp_want_crop;
-        if pending {
-            return;
-        }
-        let immediate = self.lightbox_sharp.is_none() && self.lightbox_sharp_want == (0, 0);
-        self.lightbox_sharp_want = want;
-        self.lightbox_sharp_want_crop = crop;
-        if Some(want) == current && crop == self.lightbox_sharp_crop {
-            self.lightbox_sharp_task = None;
-            if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            return;
         }
         let Some(path) = self.lightbox.svg_path.clone() else {
             return;
         };
-        if let Some(prev_cancel) = self.lightbox_sharp_cancel.take() {
-            prev_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.sharp_motion.wake = None;
+        self.sharp_motion.last_start = Some(now);
+        let SharpRequest { px: want, crop } = request;
         let cancel = Arc::new(AtomicBool::new(false));
         self.lightbox_sharp_cancel = Some(cancel.clone());
+        let diagram = self
+            .lightbox_local_image
+            .as_ref()
+            .and_then(|image| image.diagram.clone());
         let natural = self.lightbox.natural_size;
         let renderer = cx.svg_renderer();
         let render_lock = self.lightbox_render_lock.clone();
         self.lightbox_sharp_task = Some(cx.spawn_in(window, async move |this, cx| {
-            if !immediate {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(180))
-                    .await;
-            }
-            let bg_path = path.clone();
+            let worker_cancel = cancel.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let _guard = render_lock.lock().await;
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
-                    let mut bytes = std::fs::read(&bg_path).ok()?;
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(diagram) = diagram {
+                        let region = crop.map(|crop| crop.region);
+                        let px = match (region, diagram.filter_size) {
+                            (Some(region), Some(layer)) => {
+                                crate::views::lightbox::clamp_filter_crop_px(layer, region, want)
+                            }
+                            _ => want,
+                        };
+                        return Some((px, diagram.render(px, region)?));
+                    }
+                    let mut bytes = std::fs::read(&path).ok()?;
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     let mut render_px = want;
                     if let Some(crop) = crop {
                         let (x, y, w, h) = crop.region;
                         let text = String::from_utf8(bytes).ok()?;
-                        if crate::views::lightbox::svg_may_isolate_layers(&text) {
-                            render_px = crate::views::lightbox::clamp_isolated_crop_px(
+                        if text.contains("<filter")
+                            || text.contains("filter=")
+                            || text.contains("filter:")
+                        {
+                            render_px = crate::views::lightbox::clamp_filter_crop_px(
                                 natural,
                                 crop.region,
                                 want,
@@ -2949,7 +3083,7 @@ impl WorkspaceView {
                     }
                     let svg = renderer.parse_svg(&bytes).ok()?;
                     drop(bytes);
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if worker_cancel.load(Ordering::Relaxed) {
                         return None;
                     }
                     let image = render_svg_exact(&renderer, &svg, render_px.0, render_px.1)?;
@@ -2958,24 +3092,37 @@ impl WorkspaceView {
                 })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
-                // A newer request or a closed lightbox makes this result stale.
-                if this.lightbox_sharp_want != want
-                    || this.lightbox_sharp_want_crop != crop
-                    || !this.lightbox.is_open
+                if !this.lightbox.is_open
+                    || !this
+                        .lightbox_sharp_cancel
+                        .as_ref()
+                        .is_some_and(|active| Arc::ptr_eq(active, &cancel))
                 {
-                    if let Some((_, image)) = result {
-                        crate::views::lightbox::drop_image_from_atlas(cx, image, window);
-                    }
                     return;
                 }
-                if let Some((render_px, image)) = result {
-                    this.lightbox_sharp_crop = crop;
-                    this.lightbox_sharp_rendered_want = want;
-                    if let Some((old, _)) = this.lightbox_sharp.replace((image, render_px)) {
-                        crate::views::lightbox::drop_image_from_atlas(cx, old, window);
+                this.lightbox_sharp_task = None;
+                this.lightbox_sharp_cancel = None;
+                let now = cx.background_executor().now();
+                this.sharp_motion.sample(&this.lightbox, now);
+                let target = SharpRequest::new(&this.lightbox, window.scale_factor());
+                let moving = this.sharp_motion.idle_deadline(now).is_some();
+                if request == target || (moving && request.overlaps_view(&this.lightbox)) {
+                    if let Some((render_px, image)) = result {
+                        // Reuse other regions based on the density actually produced.
+                        this.lightbox_sharp_crop = crop.map(|mut c| {
+                            c.px = render_px;
+                            c
+                        });
+                        this.last_sharp_request = Some(request);
+                        if let Some((old, _)) = this.lightbox_sharp.replace((image, render_px)) {
+                            crate::views::lightbox::drop_image_from_atlas(cx, old, window);
+                        }
+                    } else if request == target {
+                        // A failed static target should not create a retry loop.
+                        return;
                     }
-                    this.notify_lightbox(cx);
                 }
+                this.notify_lightbox(cx);
             });
         }));
     }
@@ -3068,12 +3215,7 @@ impl WorkspaceView {
             return;
         }
         // Cancel any pending background rasterization immediately on dismiss.
-        self.lightbox_sharp_task = None;
-        if let Some(cancel) = self.lightbox_sharp_cancel.take() {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.lightbox_sharp_want = (0, 0);
-        self.lightbox_sharp_want_crop = None;
+        self.cancel_lightbox_work();
         self.lightbox.end_drag();
         self.end_source_drag();
         self.end_preview_selection();
@@ -3945,20 +4087,26 @@ impl WorkspaceView {
         path: &Path,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.restore_sidebar_path(path, cx);
-        if self.state.find_root_index_for_path(path).is_some() {
-            self.state.expand_to_file(path);
-            self.state.persist_expanded_folders();
-            return Ok(());
+        if self.state.find_root_index_for_path(path).is_none() {
+            self.state
+                .add_workspace_root(path.to_path_buf())
+                .map_err(|error| format_root_add_error(self.state.strings, error))?;
         }
-        match self.state.add_workspace_root(path.to_path_buf()) {
-            Ok(_) => {
-                self.state.expand_to_file(path);
-                self.state.persist_expanded_folders();
-                Ok(())
-            }
-            Err(error) => Err(format_root_add_error(self.state.strings, error)),
+        // Explicitly adding a folder restores its entire subtree and the route to it.
+        let paths: Vec<_> = self
+            .state
+            .preferences
+            .sidebar_hidden_paths
+            .iter()
+            .filter(|hidden| path.starts_with(hidden) || hidden.starts_with(path))
+            .cloned()
+            .collect();
+        if !paths.is_empty() {
+            self.persist_sidebar_hidden(paths, false, cx);
         }
+        self.state.expand_to_file(path);
+        self.state.persist_expanded_folders();
+        Ok(())
     }
 
     /// Open files or folders handed to ZMark from outside (drag and drop, Finder "Open With").
@@ -3981,9 +4129,8 @@ impl WorkspaceView {
                     }
                 }
             } else {
-                match self.state.load_file(path.clone()) {
+                match self.open_sidebar_file(path.clone(), cx) {
                     Ok(()) => {
-                        self.restore_sidebar_path(&path, cx);
                         opened_file = true;
                     }
                     Err(error) => errors.push(format!(
@@ -4012,18 +4159,28 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(crate) fn restore_sidebar_path(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let paths = self
-            .state
-            .preferences
-            .sidebar_hidden_paths
-            .iter()
-            .filter(|hidden| path.starts_with(hidden))
-            .cloned()
-            .collect::<Vec<_>>();
-        if !paths.is_empty() {
-            self.persist_sidebar_hidden(paths, false, cx);
+    pub(crate) fn open_sidebar_file(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        self.state.load_file(path)?;
+        let Some(crate::state::DocKey::Path(path)) = self.state.active.clone() else {
+            return Ok(());
+        };
+        if self.state.preferences.sidebar_hidden_paths.contains(&path) {
+            self.persist_sidebar_hidden(vec![path.clone()], false, cx);
         }
+        let hidden = &self.state.preferences.sidebar_hidden_paths;
+        if hidden.iter().any(|parent| path.starts_with(parent)) {
+            for doc in &mut self.state.open_docs {
+                if doc.key.as_path() == Some(&path) {
+                    doc.show_as_loose = true;
+                    break;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn persist_sidebar_hidden(
@@ -4054,6 +4211,16 @@ impl WorkspaceView {
             .save_to_path(&self.state.preferences_path)
         {
             Ok(()) => {
+                let hidden = &self.state.preferences.sidebar_hidden_paths;
+                for doc in &mut self.state.open_docs {
+                    if doc.show_as_loose {
+                        doc.show_as_loose = doc.key.as_path().is_some_and(|p| {
+                            hidden
+                                .iter()
+                                .any(|parent| parent != p && p.starts_with(parent))
+                        });
+                    }
+                }
                 self.sidebar_selection.lock().unwrap().clear();
                 self.error_banner = None;
                 self.sidebar_undo_task = None;
@@ -5731,7 +5898,11 @@ impl WorkspaceView {
         }
 
         let visual_lines = if self.state.view_mode != ViewMode::Preview {
-            self.compute_visual_lines(window)
+            let lines = self.layout_source(window, true);
+            if self.editor_reflow.is_some() {
+                window.request_animation_frame();
+            }
+            lines
         } else {
             self.cached_visual_lines.clone()
         };
@@ -7145,8 +7316,7 @@ impl Render for WorkspaceView {
                     if let Ok(Ok(Some(mut paths))) = rx.await {
                         if let Some(path) = paths.pop() {
                             let _ = this.update(app, |this, cx| {
-                                this.restore_sidebar_path(&path, cx);
-                                match this.state.load_file(path) {
+                                match this.open_sidebar_file(path, cx) {
                                     Ok(()) => this.on_document_swapped(None, cx),
                                     Err(error) => {
                                         this.error_banner = Some(format!("打开失败：{error}"))
@@ -7829,6 +7999,56 @@ pub fn outline_scroll_ease(t: f32) -> f32 {
 #[cfg(test)]
 mod scroll_tests {
     use super::{outline_scroll_duration_ms, outline_scroll_ease, projected_scroll_offset};
+
+    #[gpui::test]
+    fn reflow_preserves_top_character_and_matches_fresh_layout(cx: &mut gpui::TestAppContext) {
+        use super::{AppState, ViewMode, WorkspaceView};
+        use crate::views::editor::DocumentLayoutCache;
+        use gpui::{point, px};
+        use zmark_core::document::Document;
+
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let text = "中文🙂 abc ".repeat(180) + &"\n短行".repeat(600);
+            let mut state = AppState::new_isolated(Document::new_scratch_with_text(text));
+            state.view_mode = ViewMode::Source;
+            WorkspaceView::new(state, cx)
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |ws, _| {
+                ws.state.preferences.ui_zoom = 100;
+                let initial = ws.compute_visual_lines(window);
+                let handle = ws.editor_scroll_handle.0.borrow().base_handle.clone();
+                let y = 4.25 * ws.cached_row_height;
+                handle.set_offset(point(px(0.), px(-y)));
+                for zoom in [130, 110, 100] {
+                    ws.state.preferences.ui_zoom = zoom;
+                    ws.layout_source(window, true);
+                    let row = (-f32::from(handle.offset().y) / ws.cached_row_height) as usize;
+                    let line = &ws.cached_visual_lines[row];
+                    assert_eq!(line.physical_line_idx, 0);
+                    assert!((line.char_start..line.char_start + line.char_len)
+                        .contains(&initial[4].char_start));
+                }
+                for _ in 0..=ws.state.editor.lines.len() {
+                    if ws.editor_reflow.is_none() {
+                        break;
+                    }
+                    ws.layout_source(window, true);
+                }
+                assert!(ws.editor_reflow.is_none());
+                assert!((f32::from(handle.offset().y) + y).abs() < 0.1);
+                let lines = &ws.state.editor.lines;
+                let fresh = DocumentLayoutCache::new().update(
+                    window.text_system(),
+                    lines,
+                    &ws.compute_fenced_lines(lines.len()),
+                    ws.compute_editor_max_width_px(window),
+                    ws.editor_font_size(),
+                );
+                assert_eq!(*ws.cached_visual_lines, fresh);
+            });
+        });
+    }
 
     #[test]
     fn wheel_projection_matches_scroll_direction_and_clamps_at_edges() {

@@ -67,7 +67,7 @@ flowchart LR
 | Layer | Technology | Role in ZMark |
 | --- | --- | --- |
 | **Language & Toolchain** | **Rust `1.100.0`** | Memory-safe native binaries across macOS, Windows, and Linux (`rust-toolchain.toml`). |
-| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.1.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
+| **Desktop UI Framework** | **GPUI** (`gpui =0.3.0`, `gpui-component =1.2.0`) | GPU-accelerated native windowing, text layout, action keymaps, color pickers, and custom themes. |
 | **Markdown AST & Anchors** | **`pulldown-cmark 0.13`** (SIMD) | Fast CommonMark/GFM parsing mapped to source line anchors for split scroll synchronization. |
 | **Code Syntax Highlighting** | **`syntect 5.3`** + **`two-face 0.5.2`** | Broad multi-language syntax grammar support (`onig` on macOS, `fancy-regex` on Windows/Linux). |
 | **Diagram Rendering** | **`rusty-mermaid 0.2.0`** + **`resvg / usvg 0.49`** | Pure-local Mermaid flowchart-to-SVG compilation (with vendored UTF-8 fix) and crisp HiDPI rasterization. |
@@ -83,6 +83,7 @@ ZMark/
 │   ├── zmark_app/         # GPUI desktop workspace, split editor/preview, sidebar drawer, lightbox, settings
 │   └── release_tool/      # Release packaging & signed update feed utilities
 ├── vendor/
+│   ├── resvg/                   # Destination-clipped layer rendering patch for zoomed SVGs
 │   ├── rusty-mermaid-dagre/     # Compound group title spacing during Dagre layout
 │   └── rusty-mermaid-diagrams/  # Vendored UTF-8/CJK char-slicing fix for Mermaid parsing
 ├── packaging/             # macOS, Windows Inno Setup, and Linux desktop metadata
@@ -94,7 +95,7 @@ ZMark/
 
 ## Download and Install
 
-**Stable release `v0.2.23`** upgrades to official GPUI 0.3.0 / `gpui-component` 1.1.0 and adds persisted sidebar and split layout, opt-in auto-scroll, display-frame scroll animations, AccessKit text selection for third-party dictionary/translation tools (macOS Accessibility API & Windows UI Automation), local SVG modern CSS normalization (`var()`, `color-mix()`, `:is()`/`:where()`/`:root`, `currentcolor`), quieter background disk checks, and cleaner Windows path display. It includes everything from `v0.2.23-beta.1`–`beta.4`. [Release notes](docs/releases/v0.2.23.md)
+**Stable release `v0.2.24`** upgrades GPUI Kit to `1.2.0`, sharpens large SVG previews and lightbox panning/zooming with clipped layer rendering, adds draw.io embedded PNG label support, fixes sidebar visibility when reopening individual files or parent folders, optimizes streaming UTF-8 wrapping, visible-first reflow, and source-anchored zoom, respects native Window menu and scrollbar preferences, and maps AccessKit text selections back to source, inline, and preview positions. It includes everything from `v0.2.24-beta.1`–`beta.2`. [Release notes](docs/releases/v0.2.24.md)
 
 On macOS and Windows, you can check for updates from **Settings → About**, and opt in to future prereleases with **Receive Beta Updates**.
 

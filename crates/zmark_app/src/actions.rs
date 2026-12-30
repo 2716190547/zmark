@@ -235,6 +235,7 @@ pub fn sync_key_bindings(preferences: &Preferences, cx: &mut App) {
 /// Installs the native macOS/application menu bar in the active locale.
 pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
     let zh = locale.resolve() == SupportedLocale::ZhCn;
+    let window_menu = if zh { "窗口" } else { "Window" };
     cx.set_menus(vec![
         Menu::new("ZMark").items([
             MenuItem::action(if zh { "关于 ZMark" } else { "About ZMark" }, OpenAbout),
@@ -383,7 +384,7 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
                 ToggleFullScreen,
             ),
         ]),
-        Menu::new(if zh { "窗口" } else { "Window" }).items([
+        Menu::new(window_menu).items([
             MenuItem::action(if zh { "最小化" } else { "Minimize" }, MinimizeWindow),
             MenuItem::action(if zh { "缩放" } else { "Zoom" }, ZoomWindow),
         ]),
@@ -402,6 +403,9 @@ pub fn sync_app_menus(locale: SupportedLocale, cx: &mut App) {
             ),
         ]),
     ]);
+    if zh {
+        gpui_component::menu::set_window_menu(window_menu, cx);
+    }
 }
 
 fn parse_ctx(expr: &'static str) -> Option<std::rc::Rc<KeyBindingContextPredicate>> {
